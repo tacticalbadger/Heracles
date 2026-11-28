@@ -45,6 +45,13 @@ cp macos/Icon/Assets.car macos/Icon/Heracles.icns "$APP/Contents/Resources/"
     -c "Add :SUFeedURL string $UPDATE_FEED_URL" \
     -c "Add :SUPublicEDKey string $UPDATE_PUBLIC_KEY" "$APP/Contents/Info.plist"
 
+# The app Heracles is registered as on GitHub, for the GitHub board. A
+# bundle without these two says it cannot connect, and why.
+. macos/github-config.sh
+/usr/libexec/PlistBuddy \
+    -c "Add :HeraclesGitHubClientID string $GITHUB_APP_CLIENT_ID" \
+    -c "Add :HeraclesGitHubAppSlug string $GITHUB_APP_SLUG" "$APP/Contents/Info.plist"
+
 # Sparkle (over-the-air updates) is a framework with two helper programs
 # inside. It is taken from the package's own copy, which holds both
 # processors' code whichever of them the app was built for.

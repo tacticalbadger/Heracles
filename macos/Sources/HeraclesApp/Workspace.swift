@@ -78,7 +78,7 @@ public final class Workspace {
     /// beside it if not, and in the first notebook when nothing is open.
     private var parentForNewNotes: String? {
         guard let active = activeNote, !active.trashed else { return nil }
-        return active.kind == .todoList ? active.parentId : active.id
+        return active.kind == .todoList || active.kind == .githubBoard ? active.parentId : active.id
     }
 
     @discardableResult
@@ -88,6 +88,14 @@ public final class Workspace {
             tree.open(note.id)
         }
         return note
+    }
+
+    /// Show the GitHub board, making it the first time: there is one to a
+    /// library, and this is the way to it.
+    public func openGitHubBoard() {
+        if let board = model.attempt({ try model.store.openGithubBoard() }) {
+            tree.open(board.id)
+        }
     }
 
     // MARK: Import and export
@@ -166,7 +174,7 @@ public final class Workspace {
     }
 
     public func duplicateActive() {
-        if let note = activeNote, let copy = model.duplicate(note.id) { tree.open(copy.id) }
+        if let note = activeNote, note.kind != .githubBoard, let copy = model.duplicate(note.id) { tree.open(copy.id) }
     }
 
     public func toggleFavoriteActive() {

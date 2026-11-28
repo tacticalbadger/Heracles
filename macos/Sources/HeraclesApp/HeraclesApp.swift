@@ -67,6 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        // Back from the browser, say: what changed on GitHub meanwhile is
+        // looked for, if the board is showing.
+        Self.model?.github.appBecameActive()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model = Self.model else { return .terminateNow }
         // A title, or a field of a task, is handed over when the keyboard
@@ -78,6 +84,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A moment for the fields to notice that the keyboard has gone.
             try? await Task.sleep(for: .milliseconds(50))
             await model.flushEditors()
+            // What has been sent to GitHub is given a few seconds to be
+            // answered. What is not answered by then is seen at the next
+            // look: nothing of it was recorded on the asking.
+            for _ in 0..<50 where model.github.busy > 0 {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -101,6 +113,8 @@ public struct HeraclesApp: App {
             let model = try AppModel(store: Store(dataDir: directory.path))
             let report = model.importLegacyLibraryIfNeeded(from: AppModel.legacyDatabase(in: directory))
             AppDelegate.model = model
+            // Whether this run may talk to GitHub is decided here, once.
+            model.startGitHub(AppModel.gitHubPolicy)
             _model = State(initialValue: model)
             _importReport = State(initialValue: report)
         } catch {

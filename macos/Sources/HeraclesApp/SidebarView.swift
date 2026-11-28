@@ -9,6 +9,7 @@ extension Note {
         case .section: "folder"
         case .page: "doc.text"
         case .todoList: "checklist"
+        case .githubBoard: "rectangle.split.3x1"
         }
     }
 
@@ -150,14 +151,17 @@ struct SidebarView: View {
                 if model.emptyTrash().contains(where: { $0 == selection }) { selection = nil }
             }
         } else {
-            if note.kind != .todoList {
+            if note.kind != .todoList, note.kind != .githubBoard {
                 Button("New Page Inside") { create(.page, in: note) }
                 Button("New To-Do List Inside") { create(.todoList, in: note) }
                 Divider()
             }
             Button("Rename…") { startRenaming(note) }
-            Button("Duplicate") {
-                if let copy = model.duplicate(note.id) { selection = copy.id }
+            // The GitHub board is one to a library: its cards are issues.
+            if note.kind != .githubBoard {
+                Button("Duplicate") {
+                    if let copy = model.duplicate(note.id) { selection = copy.id }
+                }
             }
             Button(note.favorited ? "Remove from Favorites" : "Add to Favorites") {
                 model.setFavorited(note.id, !note.favorited)

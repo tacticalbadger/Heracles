@@ -11,7 +11,9 @@
 # and ends: that File has New Window and it opens another window on the
 # library, that Format has Divider, and that a task opens in a window of
 # its own, one for each task, which follows the task's name and closes when
-# the task is deleted or its list goes to the trash.
+# the task is deleted or its list goes to the trash. Then that File has
+# GitHub Issues, that the library's one GitHub board opens in a window, and
+# that this run, being on a library of its own, asks GitHub nothing.
 #
 # Needs build/Heracles.app (macos/build-app.sh, or a release build). The
 # copy's windows show on the screen for a few seconds. It does not take the

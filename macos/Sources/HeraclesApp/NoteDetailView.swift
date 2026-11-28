@@ -2,7 +2,8 @@ import HeraclesCore
 import SwiftUI
 
 /// One note in a pane: its icon and title, then its content. A todo list
-/// shows its board, and every other kind shows the editor.
+/// shows its board, the GitHub board shows its own, and every other kind
+/// shows the editor.
 struct NoteDetailView: View {
     @Environment(AppModel.self) private var model
     let note: Note
@@ -53,14 +54,16 @@ struct NoteDetailView: View {
             }
             // A page's title sits over the editor's text column, which is
             // centered once the pane is wider than a comfortable line.
-            .frame(maxWidth: note.kind == .todoList ? .infinity : EditorTheme.contentWidth, alignment: .leading)
-            .padding(.horizontal, note.kind == .todoList ? 32 : EditorTheme.gutter)
+            .frame(maxWidth: isBoard ? .infinity : EditorTheme.contentWidth, alignment: .leading)
+            .padding(.horizontal, isBoard ? 32 : EditorTheme.gutter)
             .frame(maxWidth: .infinity)
             .padding(.top, 20)
             .padding(.bottom, 4)
 
             if note.kind == .todoList {
                 BoardView(todoList: note)
+            } else if note.kind == .githubBoard {
+                GitHubBoardView(board: note)
             } else {
                 NoteEditor(
                     noteID: note.id, editable: !note.trashed,
@@ -88,6 +91,9 @@ struct NoteDetailView: View {
             model.rename(note.id, to: title)
         }
     }
+
+    /// A board is as wide as its pane. A page keeps to a line's width.
+    private var isBoard: Bool { note.kind == .todoList || note.kind == .githubBoard }
 }
 
 /// A grid of icons to give a note, and a way to take its icon away.

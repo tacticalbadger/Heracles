@@ -11,7 +11,8 @@ import HeraclesCore
 /// runs. It does not take the keyboard, and it ends by itself.
 @MainActor
 public enum WindowCheck {
-    public static let argument = "--window-check"
+    // Read off the main actor too, where a run decides what it may do.
+    public nonisolated static let argument = "--window-check"
 
     /// Why this run must not be a window check, or `nil` if it may be one.
     /// The check adds notes and tasks, opens and closes windows, and ends
@@ -113,6 +114,28 @@ public enum WindowCheck {
             check("nothing went wrong along the way", model.lastError == nil)
         } catch {
             check("the check ran to completion (\(error))", false)
+        }
+
+        // The GitHub board. This run is on a library of its own, so it
+        // connects to nothing: the board shows how to connect, and waits.
+        check("File has GitHub Issues", menuItem("GitHub Issues", in: "File") != nil)
+        let connects = if case .unavailable = model.github.connection { false } else { true }
+        check("a run on a library of its own does not connect to GitHub", !connects)
+        do {
+            let board = try model.store.openGithubBoard()
+            let again = try model.store.openGithubBoard()
+            let boards = try model.store.listNotes().filter { $0.kind == .githubBoard }
+            check("the library has one GitHub board, however often it is opened", board.id == again.id && boards.count == 1)
+            check("it has its eight columns", try model.store.githubBoardColumns().count == 8)
+            // As a link to it would: whichever window sees it first shows it.
+            model.pendingLink = AppLink(noteID: board.id, blockID: nil)
+            let shown = await waitUntil { windows(titled: "GitHub Issues").count == 1 }
+            check("the board opens in a window on the library", shown)
+            await pause()
+            check("and GitHub was asked nothing", model.github.lastLooked == nil && !model.github.isLooking)
+            check("nothing went wrong with it", model.lastError == nil)
+        } catch {
+            check("the GitHub board could be opened (\(error))", false)
         }
 
         print(failures == 0 ? "\nWINDOW CHECK PASSED" : "\nWINDOW CHECK FAILED (\(failures))")

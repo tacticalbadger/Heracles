@@ -37,6 +37,7 @@ public enum Snapshot {
                 to: file("split"))
             try await draw(SwitcherView(workspace: workspace).padding(40), to: file("switcher"))
             try await drawEditor(model: model, page: page, to: file)
+            try await drawGitHub(model: model, to: file)
             return true
         } catch {
             print("Snapshot failed: \(error)")
@@ -169,7 +170,7 @@ public enum Snapshot {
         return #"{"type":"doc","content":[\#(blocks.joined(separator: ","))]}"#
     }
 
-    private static func draw(
+    static func draw(
         _ view: some View, to file: URL, appearance: NSAppearance? = nil, prepare: @MainActor () -> Void = {}
     ) async throws {
         defer { print("Wrote \(file.path)") }

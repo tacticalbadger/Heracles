@@ -139,6 +139,12 @@ macos/build-app.sh
 APP=build/Heracles.app
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION" ] ||
     fail "the built app is not version $VERSION"
+# The GitHub board signs people in as the app registered on GitHub. A
+# release without these two would ship a board that can connect to nothing.
+for KEY in HeraclesGitHubClientID HeraclesGitHubAppSlug; do
+    [ -n "$(/usr/libexec/PlistBuddy -c "Print :$KEY" "$APP/Contents/Info.plist" 2>/dev/null)" ] ||
+        fail "the built app has no $KEY: macos/github-config.sh sets it, and build-app.sh writes it"
+done
 BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
 NAME=Heracles-$VERSION-mac
 ZIP=build/$NAME.zip

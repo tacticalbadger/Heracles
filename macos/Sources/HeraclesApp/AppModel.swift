@@ -28,6 +28,9 @@ public final class AppModel {
     /// A task someone asked to see. Whichever window sees it first opens
     /// the task's own window, or brings it forward if it is open already.
     public var taskToShow: TaskWindowID?
+    /// The app's dealings with GitHub. It talks to nobody until the app
+    /// starts it: a model made in a test never reaches GitHub.
+    let github: GitHubModel
 
     private var documentChanges: [String: DocumentChange] = [:]
     private var boardVersions: [String: Int] = [:]
@@ -40,9 +43,13 @@ public final class AppModel {
     public init(store: Store) throws {
         self.store = store
         library = Library(notes: try store.listNotes())
+        github = GitHubModel(store: store)
         let feed = FeedObserver { [weak self] changes in self?.apply(changes) }
         self.feed = feed
         _ = store.subscribe(observer: feed)
+        // A change the person made that GitHub did not take is said the
+        // way any failed action is.
+        github.tell = { [weak self] message in self?.lastError = message }
     }
 
     // MARK: The change feed

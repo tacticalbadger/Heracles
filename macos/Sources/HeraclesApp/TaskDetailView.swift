@@ -17,6 +17,12 @@ struct TaskDetailView: View {
     @State private var tasks: [TodoTask] = []
     @State private var columns: [TaskColumn] = []
     @State private var comments: [TaskComment] = []
+    /// What ties the task shown to an issue, if it is an issue's card on
+    /// the GitHub board, and the issue's comments as GitHub has them.
+    @State private var card: GithubCard?
+    @State private var issueComments: [GithubComment] = []
+    /// The card GitHub is being looked at for while this window is open.
+    @State private var watching: String?
 
     init(todoListID: String, rootTaskID: String) {
         self.todoListID = todoListID
@@ -30,13 +36,19 @@ struct TaskDetailView: View {
     /// cannot be changed then, and the window closes.
     private var listIsOpen: Bool { model.library.note(todoListID)?.trashed == false }
 
+    /// On the GitHub board a subtask stays a subtask, and a card is an issue.
+    private var onGitHubBoard: Bool { model.library.note(todoListID)?.kind == .githubBoard }
+
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
             if let task {
                 ScrollView {
-                    TaskFields(task: task, subtasks: tasks.filter { $0.parentTaskId == task.id }, columns: columns, comments: comments) {
+                    TaskFields(
+                        task: task, subtasks: tasks.filter { $0.parentTaskId == task.id }, columns: columns,
+                        comments: comments, card: card, issueComments: issueComments, onGitHubBoard: onGitHubBoard
+                    ) {
                         path.down.append($0)
                     }
                     .padding(20)
@@ -66,6 +78,25 @@ struct TaskDetailView: View {
             }
             if settled != path { path = settled }
             comments = model.comments(on: settled.shown)
+            card = try? model.store.githubCard(taskId: settled.shown)
+            issueComments = card == nil ? [] : (try? model.store.githubComments(taskId: settled.shown)) ?? []
+            watch(settled.root)
+        }
+        .onDisappear {
+            if let watching { model.github.cardWindowClosed(watching) }
+            watching = nil
+        }
+    }
+
+    /// While a card's window is open GitHub is looked at as if the board
+    /// were showing, and the card's comments are fetched.
+    private func watch(_ root: String) {
+        guard watching != root else { return }
+        if let watching { model.github.cardWindowClosed(watching) }
+        watching = nil
+        if (try? model.store.githubCard(taskId: root)) != nil {
+            model.github.cardWindowOpened(root)
+            watching = root
         }
     }
 
@@ -84,9 +115,21 @@ struct TaskDetailView: View {
             .lineLimit(1)
             Spacer()
             if let task {
-                Button("Delete", systemImage: "trash", role: .destructive) {
-                    model.deleteTask(task.id)
-                    if path.down.isEmpty { dismiss() } else { path.down.removeLast() }
+                if let card {
+                    // An issue's card is not deleted: the issue is closed
+                    // instead. Only once the issue has gone from GitHub can
+                    // its card be taken off the board.
+                    if card.gone {
+                        Button("Remove Card", systemImage: "trash", role: .destructive) {
+                            model.github.removeCard(task.id)
+                            dismiss()
+                        }
+                    }
+                } else {
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        model.deleteTask(task.id)
+                        if path.down.isEmpty { dismiss() } else { path.down.removeLast() }
+                    }
                 }
             }
             // Not "Done": a board's last column is called that.
@@ -109,6 +152,12 @@ private struct TaskFields: View {
     let subtasks: [TodoTask]
     let columns: [TaskColumn]
     let comments: [TaskComment]
+    /// What ties the task to an issue, if it is an issue's card. Its title,
+    /// its labels, its comments and whether it is closed are then GitHub's,
+    /// and are changed by asking GitHub.
+    let card: GithubCard?
+    let issueComments: [GithubComment]
+    let onGitHubBoard: Bool
     let openSubtask: (String) -> Void
 
     @State private var title = ""
@@ -130,14 +179,19 @@ private struct TaskFields: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
-                Toggle("Done", isOn: Binding(get: { task.completed }, set: { model.setCompleted(task.id, $0) }))
+                Toggle("Done", isOn: Binding(get: { task.completed }, set: { setCompleted($0) }))
                     .toggleStyle(.checkbox)
                     .labelsHidden()
+                    .disabled(card?.gone == true)
                 TextField("Task", text: $title, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.title2.bold())
                     .focused($focus, equals: .title)
                     .onSubmit { save(title: title) }
+                    .disabled(card?.gone == true)
+            }
+            if let card {
+                GitHubPublicFields(task: task, card: card, columns: columns, comments: issueComments)
             }
             section("Notes") {
                 TextEditor(text: $notes)
@@ -171,7 +225,7 @@ private struct TaskFields: View {
                         .focused($focus, equals: .location)
                         .onSubmit(saveLocation)
                 }
-                if task.parentTaskId != nil, !columns.isEmpty {
+                if task.parentTaskId != nil, !columns.isEmpty, !onGitHubBoard {
                     GridRow {
                         Text("Move").foregroundStyle(.secondary)
                         // A subtask can become a card of its own.
@@ -184,15 +238,17 @@ private struct TaskFields: View {
                     }
                 }
             }
-            section("Labels") {
-                FlowRow {
-                    ForEach(task.labels, id: \.self) { label in
-                        chip(label) { model.updateTask(task.id, TaskPatch(labels: task.labels.filter { $0 != label })) }
+            if card == nil {
+                section("Labels") {
+                    FlowRow {
+                        ForEach(task.labels, id: \.self) { label in
+                            chip(label) { model.updateTask(task.id, TaskPatch(labels: task.labels.filter { $0 != label })) }
+                        }
+                        TextField("Add a label", text: $newLabel)
+                            .textFieldStyle(.plain)
+                            .frame(width: 110)
+                            .onSubmit(addLabel)
                     }
-                    TextField("Add a label", text: $newLabel)
-                        .textFieldStyle(.plain)
-                        .frame(width: 110)
-                        .onSubmit(addLabel)
                 }
             }
             section("Reminders") {
@@ -243,30 +299,32 @@ private struct TaskFields: View {
                         newSubtask = ""
                     }
             }
-            section("Comments") {
-                ForEach(comments, id: \.id) { comment in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(comment.body).textSelection(.enabled)
-                        Text(TaskDates.date(from: comment.createdAt)?.formatted(date: .abbreviated, time: .shortened) ?? "")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contextMenu {
-                        Button("Edit…") {
-                            editedBody = comment.body
-                            editing = comment
+            if card == nil {
+                section("Comments") {
+                    ForEach(comments, id: \.id) { comment in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(comment.body).textSelection(.enabled)
+                            Text(TaskDates.date(from: comment.createdAt)?.formatted(date: .abbreviated, time: .shortened) ?? "")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        Button("Delete", role: .destructive) { model.deleteComment(comment.id) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contextMenu {
+                            Button("Edit…") {
+                                editedBody = comment.body
+                                editing = comment
+                            }
+                            Button("Delete", role: .destructive) { model.deleteComment(comment.id) }
+                        }
                     }
+                    TextField("Add a comment", text: $newComment, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            let text = newComment.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !text.isEmpty { model.addComment(to: task.id, text) }
+                            newComment = ""
+                        }
                 }
-                TextField("Add a comment", text: $newComment, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit {
-                        let text = newComment.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !text.isEmpty { model.addComment(to: task.id, text) }
-                        newComment = ""
-                    }
             }
         }
         .onAppear {
@@ -305,7 +363,26 @@ private struct TaskFields: View {
     @State private var notesSave: Task<Void, Never>?
 
     private func save(title: String) {
-        if title != task.title { model.renameTask(task.id, to: title) }
+        guard title != task.title else { return }
+        guard card != nil else {
+            model.renameTask(task.id, to: title)
+            return
+        }
+        // An issue's title is GitHub's to change. Refused, the field goes
+        // back to what GitHub has.
+        Task {
+            if !(await model.github.setTitle(task.id, title)) { self.title = task.title }
+        }
+    }
+
+    /// Ticking an issue's card closes the issue as completed, and
+    /// unticking reopens it: a move to Done, or back to Backlog.
+    private func setCompleted(_ completed: Bool) {
+        guard card != nil else {
+            model.setCompleted(task.id, completed)
+            return
+        }
+        Task { await model.github.move(task.id, to: completed ? .done : .backlog) }
     }
 
     private func saveNotes() {
@@ -381,7 +458,7 @@ private struct TaskFields: View {
 }
 
 /// Lays its children out in a row, starting a new row when one is full.
-private struct FlowRow: Layout {
+struct FlowRow: Layout {
     var spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

@@ -34,6 +34,8 @@ public struct RootView: View {
                             Divider()
                             Button("Notebook") { workspace.createNote(.notebook) }
                             Divider()
+                            Button("GitHub Issues") { workspace.openGitHubBoard() }
+                            Divider()
                             Button("Import…") { workspace.chooseFilesToImport() }
                         }
                     }

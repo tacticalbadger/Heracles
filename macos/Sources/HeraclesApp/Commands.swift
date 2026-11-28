@@ -25,6 +25,10 @@ struct HeraclesCommands: Commands {
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             Button("New Notebook") { workspace?.createNote(.notebook) }
             Divider()
+            // The library's one GitHub board: opened, and made the first time.
+            Button("GitHub Issues") { workspace?.openGitHubBoard() }
+                .disabled(workspace == nil)
+            Divider()
             // Another window on the same library. ⌘N is New Page.
             Button("New Window") { openWindow(id: HeraclesApp.mainWindowID) }
                 .keyboardShortcut("n", modifiers: [.command, .option])
@@ -54,6 +58,7 @@ struct HeraclesCommands: Commands {
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("Duplicate") { workspace?.duplicateActive() }
                     .keyboardShortcut("d")
+                    .disabled(workspace?.activeNote?.kind == .githubBoard)
                 Button("Copy Link") { workspace?.copyLinkToActive() }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
                 Divider()

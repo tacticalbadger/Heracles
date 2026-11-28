@@ -26,7 +26,7 @@ What is built, what is missing and what has not been checked is recorded in [`do
 - **Markdown as you type**, a slash menu of blocks, and a Format menu with the usual shortcuts.
 - **Blocks you can pick up.** Each block has a handle to drag it, make columns with it, duplicate it, turn it into another kind of block, or copy a link to it. Whole blocks can be selected, copied and moved together.
 - **Kanban boards.** A todo list is a board with your own columns, which you can rename and reorder. A card opens as a task in a window of its own, so the board stays in reach and several tasks can be open at once. Tasks carry notes, priority, a due date, a deadline, labels, a location, reminders, comments and subtasks nested to any depth.
-- **GitHub issues as a board.** Connect a GitHub account and the issues of the repositories you choose become cards on one board, in GitHub's own statuses. Moving a card sets the status on GitHub, and titles, descriptions, labels and comments go both ways. What a card has besides (notes, subtasks, priority, dates, reminders) stays on your Mac. See [GitHub](#github). It is not in a released version yet.
+- **GitHub issues as a board.** Connect a GitHub account and the issues of the repositories you choose become cards on one board, in GitHub's own statuses. Moving a card sets the status on GitHub, and titles, descriptions, labels and comments go both ways. What a card has besides (notes, subtasks, priority, dates, reminders) stays on your Mac. See [GitHub](#github). New in 0.5.0.
 - **Reminders** arrive as system notifications, whether or not the app is open.
 - **Search** across every note's title and text.
 - **Quick Open** (⌘K) to jump to a note by name.

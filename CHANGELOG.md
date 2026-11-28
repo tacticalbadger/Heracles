@@ -5,10 +5,15 @@ All notable changes to Heracles are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.5.0] - 2026-11-30
 
 A board for GitHub issues. And what the Windows app (0.3.1) could do and
 the Mac app could not, brought across.
+
+This is the first version to arrive in the app: **Heracles ▸ Check for
+Updates…** in 0.4.0 finds it. To install it by hand, get
+`Heracles-0.5.0-mac.dmg` from the
+[release page](https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.0).
 
 ### Added
 
@@ -32,7 +37,8 @@ the Mac app could not, brought across.
     nothing else: it cannot read code. The sign-in is kept in the keychain,
     there is no server in between, and GitHub is asked only while the
     board, or a card of it, is on screen.
-  - It has not talked to GitHub yet: see `docs/status.md`.
+  - It is new: it has passed its tests, and has not had a day's use.
+    `docs/status.md` says what has and has not been tried.
 - **A board's columns can be renamed and moved.** Click a column's name to
   change it, where it stands. The **…** button beside it, and a right-click
   on the heading, move the column left or right and delete it. Until now a
@@ -299,4 +305,5 @@ The original app, built on web technology: a local-first, hierarchical
 notebook with a block editor, split panes and kanban boards. It is no
 longer in this repository. The native app replaced it from 0.2.1 on.
 
+[0.5.0]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.0
 [0.4.0]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.4.0

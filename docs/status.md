@@ -1,17 +1,16 @@
 # Status
 
-Updated 2026-11-27. What is built, the choices behind it, what is missing
+Updated 2026-11-28. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-Version 0.4.0 is the current preview on the GitHub releases page, as a
-signed and notarized disk image. From this version on the app updates
-itself. 0.4.0 is build 7, published from commit `b5559c6` with its update
-feed attached.
+Version 0.5.0, build 8, is the version this describes. It is the first to
+reach installed copies over the air: 0.4.0 (build 7, published from commit
+`b5559c6`) was the first that updates itself, and the last installed by
+hand.
 
-Since 0.4.0, and not yet released: what the Windows app could do and this
-one could not (see [The Windows app](#the-windows-app) below), and a board
-for GitHub issues (see [The GitHub board](#the-github-board)), which has
-not talked to GitHub yet. `CHANGELOG.md` lists both under Unreleased.
+New in 0.5.0: what the Windows app could do and this one could not (see
+[The Windows app](#the-windows-app) below), and a board for GitHub issues
+(see [The GitHub board](#the-github-board)), which nobody has used yet.
 
 Heracles began as a different app, built on web technology (version 0.1).
 The native app replaced it from 0.2.1 on. The original is no longer in this
@@ -316,18 +315,21 @@ well as for opening notes.
 
 ## Not verified
 
-- **The GitHub board has never talked to GitHub.** Everything about it was
-  checked against answers written for the tests, shaped as GitHub's
-  documentation of 2026-11-27 describes them, and against a stand-in in
-  `--snapshot`. No sign-in has been made, no request has been sent and no
-  real answer has been read. Checked without GitHub: the core's rules (123
+- **The GitHub board has been used by nobody, and has sent GitHub one
+  request.** Everything about it was checked against answers written for
+  the tests, shaped as GitHub's documentation of 2026-11-27 describes
+  them, and against a stand-in in `--snapshot`. On 2026-11-28 the app's
+  own request for a sign-in code was sent once over the real network, from
+  a test written for the purpose and deleted, and GitHub issued a code,
+  which was left to lapse. No sign-in has been made, and no issue has been
+  read or changed. Checked without GitHub: the core's rules (123
   tests that failed first), the sign-in, the client and the model against a
   network, a clock and a keychain that are not the real ones (97 tests),
   the board, the connecting panel and a card's window as `--snapshot` draws
   them, in light and dark, and in `macos/window-check.sh` that the board
-  opens in a window and asks GitHub nothing. Never run at all: the real
-  network transport and the keychain store, which no test touches by
-  design. Not known until it is tried: what GitHub answers when a person
+  opens in a window and asks GitHub nothing. Run once, for that one
+  request: the real network transport. Never run at all: the keychain
+  store, which no test touches by design. Not known until it is tried: what GitHub answers when a person
   who may not set a status asks for one; whether a closed issue's reason
   can be changed in one request where a repository has no statuses;
   whether GitHub will let the registered app be installed while it has no

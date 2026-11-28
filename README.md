@@ -26,11 +26,42 @@ What is built, what is missing and what has not been checked is recorded in [`do
 - **Markdown as you type**, a slash menu of blocks, and a Format menu with the usual shortcuts.
 - **Blocks you can pick up.** Each block has a handle to drag it, make columns with it, duplicate it, turn it into another kind of block, or copy a link to it. Whole blocks can be selected, copied and moved together.
 - **Kanban boards.** A todo list is a board with your own columns, which you can rename and reorder. A card opens as a task in a window of its own, so the board stays in reach and several tasks can be open at once. Tasks carry notes, priority, a due date, a deadline, labels, a location, reminders, comments and subtasks nested to any depth.
+- **GitHub issues as a board.** Connect a GitHub account and the issues of the repositories you choose become cards on one board, in GitHub's own statuses. Moving a card sets the status on GitHub, and titles, descriptions, labels and comments go both ways. What a card has besides (notes, subtasks, priority, dates, reminders) stays on your Mac. See [GitHub](#github). It is not in a released version yet.
 - **Reminders** arrive as system notifications, whether or not the app is open.
 - **Search** across every note's title and text.
 - **Quick Open** (⌘K) to jump to a note by name.
 - **Import and export.** Import Markdown and HTML files as pages, with their pictures. Export a note as Markdown with its pictures beside it.
 - **Links between notes.** `heracles://` links open a note, or scroll to one block of it.
+
+## GitHub
+
+**File ▸ GitHub Issues** opens the board. There is one to a library.
+
+Connecting takes two steps, both on GitHub's own pages in your browser:
+
+1. **Sign in.** Heracles shows a code, and you type it at github.com. Type a code only if you asked for it in Heracles.
+2. **Choose repositories.** You install the app Heracles is registered as, [Heracles Notes](https://github.com/apps/heracles-notes), on your account or an organization, and pick which repositories it may see. It asks to read and write issues and for nothing else: it cannot read code.
+
+Then:
+
+- Every issue is a card. An issue first seen lands in **New**, unless GitHub already has it at Todo or further, in which case it goes straight there. The other columns are GitHub's statuses.
+- Moving a card sets the issue's status. **Done**, **Not planned** and **Duplicate** close it with that reason, and moving it back reopens it. A status changed on GitHub moves the card the next time Heracles looks.
+- Issue statuses are a preview on GitHub's side. In a repository without them the three closed columns work the same, and the open ones are kept in Heracles only.
+- Title, description, labels and comments are the issue's. A description is typed as a draft and goes to GitHub when you press **Send to GitHub**.
+- Notes, priority, dates, location, reminders and subtasks are yours, and never leave your Mac.
+- What Heracles does on GitHub shows there as you, with the app's badge beside your picture.
+- Nothing that happens on GitHub deletes a card. If an issue is deleted there, its card stays, marked, until you remove it.
+
+What goes where:
+
+| What | Where |
+|---|---|
+| The sign-in | Your Mac's keychain, and nowhere else |
+| Issues as last seen, private repositories' included | The library, as plain text like your notes |
+| Requests | To `api.github.com` and `github.com`, and only while the board or one of its cards is on screen |
+| Anything at all | Not to a server of Heracles' own. There is none |
+
+To sign out, use the menu under your name on the board. To withdraw Heracles' access altogether, revoke it in your GitHub settings, under Applications.
 
 ## How it is built
 
@@ -41,6 +72,7 @@ What is built, what is missing and what has not been checked is recorded in [`do
 | Bridge | UniFFI, which generates the Swift bindings to the core |
 | Storage | SQLite with full-text search, bundled into the core |
 | Editor | Native: a document model in Swift, shown as one system text view (TextKit 2) per block |
+| GitHub | The rules are in the core, which talks to no network. The app does the talking, with the system's own networking |
 | Build | Cargo and Swift Package Manager, run by the scripts in `macos/` |
 
 The core owns the data. Every window reads from it and subscribes to its change feed, which is what keeps two windows showing the same note in step. Documents are stored as blocks in JSON, and pictures are stored once each, outside the notes that use them.
@@ -71,6 +103,7 @@ macos/window-check.sh                # the running app's menus and windows
 core/                      heracles-core: the app's data layer (Rust)
 ├── src/doc/               Block document model, HTML and Markdown conversion
 ├── src/store/             SQLite schema, notes, boards, search, image store
+├── src/github/            The GitHub board's rules, and GitHub's answers as they are read
 ├── src/transfer.rs        Import and export of files
 ├── src/legacy.rs          One-time import of the original app's library
 ├── src/changes.rs         Change feed that keeps every window current
@@ -82,6 +115,7 @@ macos/                     The Mac app (Swift)
 ├── release.sh             Signs and notarizes a build, makes its disk image and its update feed
 ├── publish.sh             Publishes a release on GitHub, feed included
 ├── update-config.sh       Where updates come from and the key they are checked against
+├── github-config.sh       The app Heracles is registered as on GitHub
 ├── update-rehearsal.sh    Rehearses a whole update on this Mac
 ├── check-build-number.sh  Stops a release nobody would be offered
 ├── verify-update.sh       Checks an update's signature against a key
@@ -91,7 +125,8 @@ macos/                     The Mac app (Swift)
 ├── Icon/                  The app icon: its source and its compiled forms
 ├── Sources/HeraclesCore/  Generated bindings to the core
 ├── Sources/HeraclesApp/   Model, sidebar, panes, board
-│   └── Editor/            The block editor: document model, text views, page
+│   ├── Editor/            The block editor: document model, text views, page
+│   └── GitHub/            The GitHub board: sign-in, client, model, views
 └── Tests/                 Binding, app model and editor tests
 tools/bindgen/             UniFFI's Swift bindings generator, version-pinned
 ```
@@ -102,7 +137,7 @@ The app keeps everything in `~/Library/Application Support/Heracles/`:
 
 | Path | Holds |
 |---|---|
-| `heracles.db` | Notes, documents, boards and the search index, in SQLite |
+| `heracles.db` | Notes, documents, boards, GitHub issues as last seen, and the search index, in SQLite |
 | `images/` | Pictures, one file each, named by their content |
 | `backups/` | The copy made of the original app's library before it was imported |
 

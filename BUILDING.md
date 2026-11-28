@@ -58,7 +58,8 @@ and exits 0 if all pass.
 
 `Heracles --snapshot <folder>` draws the app's window and the editor, filled
 with a sample note that has one of every kind of block, into PNG files. It is
-a way to look at the interface from a script.
+a way to look at the interface from a script. It draws the GitHub board too,
+from invented issues answered by a stand-in for GitHub.
 
 `macos/window-check.sh` checks what only the running app has: its menu bar
 and its windows. It starts a copy of `build/Heracles.app` that has a bundle
@@ -66,8 +67,10 @@ identifier and a library of its own, and the copy checks itself: that File
 has New Window and it opens another window on the library, that Format has
 Divider, and that a task opens in a window of its own, one for each task,
 which is called what the task is called and closes when the task is deleted
-or its list goes to the trash. The copy's windows show on the screen for a
-few seconds. It does not take the keyboard, and the app refuses
+or its list goes to the trash. Then that File has GitHub Issues, that the
+library's one GitHub board opens in a window, and that the copy, being on a
+library of its own, asks GitHub nothing. The copy's windows show on the
+screen for a few seconds. It does not take the keyboard, and the app refuses
 `--window-check` anywhere but in such a copy.
 
 Two more checks belong to releases and are described under
@@ -316,6 +319,44 @@ the items are as they were at launch, before the updater had started.
 The copies start behind whatever is in front, though a window of theirs may
 show. The run touches neither the real update key nor GitHub nor the real
 library, and removes what its copies kept in `~/Library`.
+
+## The GitHub board
+
+The app signs people in as an app registered on GitHub,
+[Heracles Notes](https://github.com/apps/heracles-notes).
+`macos/github-config.sh` holds its Client ID and its name in GitHub's
+addresses, `macos/build-app.sh` writes both into the bundle's Info.plist, and
+`macos/release.sh` stops if a release build lacks them. Both are public, and
+there is nothing secret to set up: a sign-in is a code typed at github.com,
+which needs the Client ID alone. The registered app has no client secret.
+
+Do not rename the app on GitHub once a version with the board has shipped.
+The link for choosing repositories is built from its name into every copy.
+
+Whether a run talks to GitHub is decided once, at launch
+(`GitHubPolicy.swift`):
+
+| Run | GitHub |
+|---|---|
+| The app, under its own bundle identifier | Connects. Its sign-in is the keychain item `com.heracles.notes.native.github` |
+| A library named in `HERACLES_DATA_DIR` | Does not connect |
+| The same, with `HERACLES_GITHUB=trial` | Connects, with a keychain item of its own: `com.heracles.notes.native.github.trial` |
+| `--self-test`, `--snapshot`, `--window-check` | Do not connect, whatever else is set |
+| A bundle without the two settings, or a bare executable | Does not connect, and the board says why |
+
+To try the board against GitHub without touching your library or the
+everyday sign-in:
+
+```bash
+HERACLES_DATA_DIR=/tmp/heracles-trial HERACLES_GITHUB=trial build/Heracles.app/Contents/MacOS/Heracles
+```
+
+A build signed ad hoc is a different program to the keychain each time it is
+rebuilt, so macOS asks before a new build may read the trial sign-in.
+
+No test reaches GitHub or the keychain. The core's tests apply invented
+answers (`core/tests/github_*.rs`). The app's use a network, a clock and a
+keychain that are not the real ones (`macos/Tests/HeraclesAppTests/GitHub*`).
 
 ## Trying it without touching your library
 

@@ -7,11 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-What the Windows app (0.3.1) could do and the Mac app could not, brought
-across.
+A board for GitHub issues. And what the Windows app (0.3.1) could do and
+the Mac app could not, brought across.
 
 ### Added
 
+- **GitHub issues as a board.** File ▸ GitHub Issues opens the library's
+  one GitHub board. Connect it to a GitHub account, choose which
+  repositories it may see, and their issues become cards: every repository
+  on one board, with a menu to show all of them or one.
+  - The columns are GitHub's own issue statuses (Backlog, Todo, In
+    progress, In review, Done, Not planned, Duplicate) and one more, New,
+    where an issue lands when it is first seen. Moving a card sets the
+    status on GitHub, a status changed on GitHub moves the card, and the
+    three closed columns close the issue with that reason. In a repository
+    that has no statuses yet the closed columns work the same, and the open
+    ones are your own arrangement.
+  - A card is a card: notes, subtasks, priority, dates, a location and
+    reminders, which stay on your Mac. Its title, description, labels and
+    comments are the issue's, and are changed on GitHub when you change
+    them. A description is written as a draft and goes to GitHub when you
+    send it. New issues are filed from the board.
+  - Signing in is a code typed at github.com. Heracles asks for issues and
+    nothing else: it cannot read code. The sign-in is kept in the keychain,
+    there is no server in between, and GitHub is asked only while the
+    board, or a card of it, is on screen.
+  - It has not talked to GitHub yet: see `docs/status.md`.
 - **A board's columns can be renamed and moved.** Click a column's name to
   change it, where it stands. The **…** button beside it, and a right-click
   on the heading, move the column left or right and delete it. Until now a
@@ -69,6 +90,9 @@ across.
 
 ### Changed
 
+- **The library gains tables for the GitHub board the first time this
+  version opens it.** Nothing that was there is altered. A version before
+  this one will no longer open the library.
 - The first time this version starts, it may open one window without the
   tabs the last one had. The windows on the library have a name now, so
   that the menu can open another, and the system keeps a window's place

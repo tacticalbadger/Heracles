@@ -9,8 +9,9 @@ itself. 0.4.0 is build 7, published from commit `b5559c6` with its update
 feed attached.
 
 Since 0.4.0, and not yet released: what the Windows app could do and this
-one could not (see [The Windows app](#the-windows-app) below). `CHANGELOG.md`
-lists it under Unreleased.
+one could not (see [The Windows app](#the-windows-app) below), and a board
+for GitHub issues (see [The GitHub board](#the-github-board)), which has
+not talked to GitHub yet. `CHANGELOG.md` lists both under Unreleased.
 
 Heracles began as a different app, built on web technology (version 0.1).
 The native app replaced it from 0.2.1 on. The original is no longer in this
@@ -19,7 +20,7 @@ across a library that it left behind.
 
 ## Built
 
-**The core** (`core/`, Rust, 198 tests via `cargo test`):
+**The core** (`core/`, Rust, 321 tests via `cargo test`):
 
 - SQLite schema with foreign keys, `ON DELETE CASCADE`, WAL, and one write
   transaction per user action. `CHECK` constraints hold the invariants:
@@ -40,9 +41,12 @@ across a library that it left behind.
   order.
 - The importer for the original app's library, with a backup first and a
   report of every repair.
+- The GitHub board's rules and its data: where an issue's card sits, what
+  to ask GitHub for each change, and how an answer changes the library. It
+  talks to no network and never sees the sign-in.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 288 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 385 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and search.
@@ -61,6 +65,9 @@ and `macos/window-check.sh`):
 - Reminders scheduled through `UNUserNotificationCenter`. One follows its
   task when the task is renamed. A run on a library named in
   `HERACLES_DATA_DIR` schedules none and takes none back.
+- A board for GitHub issues: the issues of every repository the person
+  lets Heracles see, as cards, in GitHub's own statuses and one more
+  column, New. See [The GitHub board](#the-github-board) below.
 - Import of Markdown and HTML files, and Markdown export.
 - Quick Open (⌘K), icon picker, and a menu bar with a Format menu.
 - An app icon: a notebook page with a heading, a checklist and lines of
@@ -104,6 +111,12 @@ design keeps it from happening.
 | A task belongs to no column | Refused by the core and by a `CHECK` constraint. The importer gives such tasks a column. |
 | Script runs inside the app | There is no web page in it. The app runs no JavaScript and shows no web view. |
 | The app holds more rights than it needs | It has no entitlements. It runs under the hardened runtime with no exceptions, checked on a signed build. |
+| A card shows what GitHub never agreed to | The library records a public change only from GitHub's answer, never from the asking. Tested. |
+| Heracles changes issues by itself | A look at GitHub only reads. Each change is one request for one thing the person did, and a request that makes something is never sent twice. Tested. |
+| Something on GitHub destroys what is only in Heracles | Nothing that happens there deletes a card: an issue that has gone leaves its card, marked, and a repository out of sight has its cards hidden. Tested. |
+| The GitHub sign-in ends up in the library | It is kept in the keychain, by the app. The core, which owns the library, is never given it. |
+| Issue text does something | It is shown as text. Nothing in it is drawn, fetched or followed. |
+| A test or a trial reaches GitHub | One decision at launch, tested: a test never connects, and a trial library only when told to, with a keychain item of its own. |
 
 ## The native editor
 
@@ -185,6 +198,61 @@ Each is easy to change now and harder later.
 - **The app is no longer a single executable.** Sparkle's framework and its
   two helper programs are in the bundle. Its two XPC services, which are
   for sandboxed apps, are left out. Nothing has an entitlement.
+- **The GitHub board signs in with a code typed at github.com.** GitHub's
+  own advice on that is split, and the design records both sides and why
+  the owner chose it. It needs no secret, so the app and the repository
+  hold none. Moving to a sign-in in the browser later would be an app
+  update, not a new start for anyone.
+- **A library opened by this version cannot be opened by an older one.**
+  The board brought the library's second schema, and an older build
+  refuses a schema it does not know. Nothing that was in the library is
+  altered by it.
+
+## The GitHub board
+
+Built from `docs/superpowers/specs/2026-11-27-github-issues-board-design.md`,
+which the owner approved on 2026-11-27. The design says what it does. This
+says how it is built, and where it stops short.
+
+- **The core holds the rules, and the app does the talking.** The core
+  (`core/src/github/`, `core/src/store/github.rs`) says which column an
+  issue's card belongs in, builds each request, and applies each answer in
+  one write. A request carries a note of what it is for, so an answer can
+  be applied with nothing else remembered. The app sends requests and
+  brings answers back, and decides nothing about issues.
+- **The library got its second schema**, which adds five tables and alters
+  none. The board is a to-do list underneath, marked as the GitHub board
+  and reported as a kind of its own, so its cards are ordinary tasks. The
+  calls a to-do board uses refuse what would break a card's tie to its
+  issue.
+- **A look does not count pages.** Each full page is followed by asking
+  again from the newest change it held, so an issue that changes while a
+  look is under way cannot slip between two pages.
+- **The app's side** (`macos/Sources/HeraclesApp/GitHub/`): the decision of
+  whether a run may connect, the sign-in by typed code, a client that
+  keeps the sign-in good and keeps GitHub's manners (one request at a
+  time, a second between changes, waiting when told), the model the views
+  read, and the views.
+- **Registered on GitHub** as Heracles Notes
+  (`https://github.com/apps/heracles-notes`), with read and write access
+  to issues and nothing else. Its Client ID is in `macos/github-config.sh`.
+  It has no client secret.
+
+Where it stops short of the design:
+
+- **An issue that has gone from GitHub is noticed only when it is
+  touched**: when a change to it, or a listing of its comments, is
+  answered "not found". Heracles then asks for the issue, and for its
+  repository, before it marks the card. There is no sweep for issues that
+  went quietly, so such a card stays, looking open, until it is touched.
+- **The repository an issue is filed in, with all showing, is chosen in a
+  menu under each column's field.** The design had the field ask.
+- **One request per repository at each look.** Whether one request across
+  all repositories could stand in for them was left to try with the real
+  thing, and has not been tried.
+- **A change GitHub refuses is said in an alert on a window on the
+  library**, as every failed action is, also when it was made in a card's
+  own window.
 
 ## The Windows app
 
@@ -206,7 +274,11 @@ that this one lacked was brought across:
 
 Left as they are, on purpose:
 
-- **The two cores differ in one place.** Across the binding, the Windows
+- **The Windows app has no GitHub board.** Its copy of the core has not
+  taken the board's rules or the library's second schema, so the two cores
+  are no longer alike. The rules were put in the core so that it can
+  follow.
+- **The two cores differ in one other place.** Across the binding, the Windows
   app's task patch is a flat record (a value and a `clear_…` flag for each
   field that can be emptied), because C# has no optional of an optional.
   Swift has, so this core keeps the nested one. `core/uniffi.toml` there is
@@ -223,6 +295,9 @@ repository's notes.
 
 ## Not built yet
 
+- On the GitHub board: looking for issues that have gone from GitHub
+  without being touched, columns of one's own, pull requests, assignees,
+  milestones, Projects, drawn Markdown, and a second account.
 - Syntax coloring in code blocks. They are plain monospaced text with a
   language menu.
 - Find within a note. Search finds notes, not places in them.
@@ -241,6 +316,27 @@ well as for opening notes.
 
 ## Not verified
 
+- **The GitHub board has never talked to GitHub.** Everything about it was
+  checked against answers written for the tests, shaped as GitHub's
+  documentation of 2026-11-27 describes them, and against a stand-in in
+  `--snapshot`. No sign-in has been made, no request has been sent and no
+  real answer has been read. Checked without GitHub: the core's rules (123
+  tests that failed first), the sign-in, the client and the model against a
+  network, a clock and a keychain that are not the real ones (97 tests),
+  the board, the connecting panel and a card's window as `--snapshot` draws
+  them, in light and dark, and in `macos/window-check.sh` that the board
+  opens in a window and asks GitHub nothing. Never run at all: the real
+  network transport and the keychain store, which no test touches by
+  design. Not known until it is tried: what GitHub answers when a person
+  who may not set a status asks for one; whether a closed issue's reason
+  can be changed in one request where a repository has no statuses;
+  whether GitHub will let the registered app be installed while it has no
+  private key; and whether a later version of the app reads the keychain
+  item of the one before it without macOS asking. The window check finds
+  File ▸ GitHub Issues and opens the board through the model: it does not
+  choose the menu item. A column of a thousand cards, which the design asks
+  to scroll and drag well, has not been tried. Nor has anyone dragged a
+  card, typed a code, or used the board by hand.
 - **Versions before 0.4.0 are no longer published.** Their release pages
   and downloads were deleted on 2026-11-24, because those builds held file
   paths from the Mac they were made on, and a published release here

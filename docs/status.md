@@ -1,12 +1,12 @@
 # Status
 
-Updated 2026-11-28. What is built, the choices behind it, what is missing
+Updated 2026-11-30. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-Version 0.5.0, build 8, is the version this describes. It is the first to
-reach installed copies over the air: 0.4.0 (build 7, published from commit
-`b5559c6`) was the first that updates itself, and the last installed by
-hand.
+Version 0.5.0, build 8, is the version this describes. It was published on
+2026-11-30 from commit `8cf5696`, and is the first to reach installed
+copies over the air: 0.4.0 (build 7, published from commit `b5559c6`) was
+the first that updates itself, and the last installed by hand.
 
 New in 0.5.0: what the Windows app could do and this one could not (see
 [The Windows app](#the-windows-app) below), and a board for GitHub issues
@@ -344,11 +344,13 @@ well as for opening notes.
   paths from the Mac they were made on, and a published release here
   cannot have its files replaced. Their tags are still in git, and
   `CHANGELOG.md` still says what each one changed.
-- 0.4.0 is notarized: Apple accepted the app and the disk image, both
-  tickets are stapled, and Gatekeeper passes the image and the app copied
-  out of it. That was checked from a script, on a copy of the image marked
-  the way macOS marks a download. Nobody has yet opened an image by hand
-  and dragged the app across.
+- 0.4.0 and 0.5.0 are notarized: Apple accepted the app and the disk image
+  of each, both tickets are stapled, and Gatekeeper passes the image and
+  the app. For 0.4.0 that was checked from a script, on a copy of the image
+  marked the way macOS marks a download, with the app copied out of it. For
+  0.5.0 it was checked by `macos/release.sh` and `macos/publish.sh`, on the
+  image as built and on the app unpacked from the zip. Nobody has yet
+  opened an image by hand and dragged the app across.
 - The importer has only been run on databases built by its tests. No real
   library from the original app was on the machine it was written on. Try
   it first with `HERACLES_DATA_DIR` pointing at a copy.
@@ -397,13 +399,19 @@ well as for opening notes.
   feed, found 0.4.0, downloaded the published zip and verified it. Once it
   had quit, the copy on disk was file for file the app in the published
   zip, its signature valid, its ticket stapled. Only the old copy's version
-  was made up. Not checked, because it cannot be until a second release
-  exists: an update from one published version to the next. The rehearsal
-  reads the two menu items as the menu draws them (greyed out in a trial
-  run, available and ticked otherwise), but nobody has clicked Check for
-  Updates… or seen the update window. Also not checked: an update of a copy
-  in a folder its user cannot write to; an update on an Intel Mac, or on
-  macOS 14 or 15; and
+  was made up. For 0.5.0 the rehearsal passed again on the notarized build.
+  Before it published, `macos/publish.sh` found the draft's three files the
+  size and SHA-256 of the local ones, as GitHub reports them. Afterwards
+  the address installed copies read served the feed that was built, byte
+  for byte, and the zip that feed names came down from GitHub with the
+  SHA-256 of the local one. The disk image was not downloaded back. Not
+  checked as this is written, though it can be now that a second release
+  exists: an update from one published version to the next. The first will
+  be an installed 0.4.0 taking 0.5.0. The rehearsal reads the two menu
+  items as the menu draws them (greyed out in a trial run, available and
+  ticked otherwise), but nobody has clicked Check for Updates… or seen the
+  update window. Also not checked: an update of a copy in a folder its user
+  cannot write to; an update on an Intel Mac, or on macOS 14 or 15; and
   what happens to text typed in the moment before an update installs. The
   install quits the app through its ordinary quit, which waits for every
   editor to save, but the rehearsal stops its copies with a signal and so

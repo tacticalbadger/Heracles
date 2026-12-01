@@ -1,0 +1,264 @@
+import AppKit
+import HeraclesCore
+import SwiftUI
+
+/// A row as the outline view holds it. The outline view tells its rows
+/// apart by the object, so a row keeps one object for as long as it is
+/// listed, whatever about its note changes.
+final class SidebarItem: NSObject {
+    var row: SidebarRow
+    var children: [SidebarItem] = []
+
+    init(_ row: SidebarRow) {
+        self.row = row
+    }
+}
+
+/// The sidebar's list of the library: an outline view, and the object that
+/// answers its questions.
+///
+/// The list is the system's outline view and not a SwiftUI list because of
+/// dragging. Where a drag may land between two rows of a tree, the line
+/// that shows it, rows that open under a drag that waits, are the outline
+/// view's own, and what it asks of the app a test can ask too.
+@MainActor
+final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    let scrollView = NSScrollView()
+    let outlineView = NSOutlineView()
+
+    /// Called when the person chooses a note's row.
+    var choose: (String) -> Void = { _ in }
+    /// Asked to move a note: its id, the note it goes inside, and the
+    /// neighbour it goes before.
+    var move: (_ id: String, _ parentID: String?, _ beforeID: String?) -> Void = { _, _, _ in }
+
+    private var library = Library()
+    private var rows: [SidebarRow] = []
+    private var roots: [SidebarItem] = []
+    private var items: [String: SidebarItem] = [:]
+    /// The notes' rows the person has opened, and the headings they have
+    /// closed. A heading starts open and a note's row closed.
+    private var opened: Set<String> = []
+    private var closedHeadings: Set<String> = []
+    private var hasShown = false
+    /// True while the rows or the selection are being set from here. What
+    /// the outline view reports then is not the person's doing.
+    private var isShowing = false
+
+    override init() {
+        super.init()
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("note"))
+        column.resizingMask = .autoresizingMask
+        outlineView.addTableColumn(column)
+        outlineView.outlineTableColumn = column
+        outlineView.headerView = nil
+        outlineView.style = .sourceList
+        outlineView.rowSizeStyle = .default
+        outlineView.floatsGroupRows = false
+        outlineView.allowsMultipleSelection = false
+        outlineView.allowsEmptySelection = true
+        outlineView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        outlineView.backgroundColor = .clear
+        outlineView.dataSource = self
+        outlineView.delegate = self
+        scrollView.documentView = outlineView
+        scrollView.hasVerticalScroller = true
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+    }
+
+    // MARK: Showing the library
+
+    /// Show this library, with the row of this note selected.
+    func show(_ library: Library, selected: String?) {
+        isShowing = true
+        defer { isShowing = false }
+        if !hasShown || library != self.library {
+            hasShown = true
+            self.library = library
+            rows = SidebarRow.rows(for: library)
+            rebuildItems()
+            outlineView.reloadData()
+            restoreOpenRows()
+        }
+        select(selected)
+    }
+
+    /// The items for the rows there are now. A row that was listed before
+    /// keeps its object, so that it stays open and selected.
+    private func rebuildItems() {
+        var kept: [String: SidebarItem] = [:]
+        func item(for row: SidebarRow) -> SidebarItem {
+            let item = items[row.id] ?? SidebarItem(row)
+            item.row = row
+            item.children = row.children.map(item(for:))
+            kept[row.id] = item
+            return item
+        }
+        roots = rows.map(item(for:))
+        items = kept
+        opened.formIntersection(kept.keys)
+        closedHeadings.formIntersection(kept.keys)
+    }
+
+    private func restoreOpenRows() {
+        func restore(_ items: [SidebarItem]) {
+            for item in items where !item.children.isEmpty {
+                let isOpen = item.row.isHeading ? !closedHeadings.contains(item.row.id) : opened.contains(item.row.id)
+                if isOpen {
+                    outlineView.expandItem(item)
+                    restore(item.children)
+                } else {
+                    outlineView.collapseItem(item)
+                }
+            }
+        }
+        restore(roots)
+    }
+
+    /// Open a row to show what is under it.
+    func open(_ rowID: String) {
+        guard let item = items[rowID] else { return }
+        if item.row.isHeading { closedHeadings.remove(rowID) } else { opened.insert(rowID) }
+        isShowing = true
+        defer { isShowing = false }
+        outlineView.expandItem(item)
+    }
+
+    func item(for rowID: String) -> SidebarItem? { items[rowID] }
+
+    /// The rows showing, top to bottom, by their ids.
+    var shownRowIDs: [String] {
+        (0..<outlineView.numberOfRows).compactMap { (outlineView.item(atRow: $0) as? SidebarItem)?.row.id }
+    }
+
+    var selectedRowID: String? {
+        (outlineView.item(atRow: outlineView.selectedRow) as? SidebarItem)?.row.id
+    }
+
+    /// Select the row of a note: the one in the tree when it is showing
+    /// there, and otherwise the one in Favorites, Archive or Trash.
+    private func select(_ noteID: String?) {
+        guard let noteID else {
+            outlineView.deselectAll(nil)
+            return
+        }
+        // A click on a favorite stays on the favorite, though the same
+        // note has a row in the tree.
+        if let current = outlineView.item(atRow: outlineView.selectedRow) as? SidebarItem, current.row.note?.id == noteID {
+            return
+        }
+        for place in [SidebarRow.Place.tree, .favorites, .archive, .trash] {
+            guard let item = items["\(place.rawValue):\(noteID)"] else { continue }
+            let row = outlineView.row(forItem: item)
+            if row >= 0 {
+                outlineView.selectRowIndexes([row], byExtendingSelection: false)
+                outlineView.scrollRowToVisible(row)
+                return
+            }
+        }
+        outlineView.deselectAll(nil)
+    }
+
+    // MARK: What the outline view asks
+
+    private func children(of item: Any?) -> [SidebarItem] {
+        (item as? SidebarItem)?.children ?? roots
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        children(of: item).count
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        children(of: item)[index]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        !children(of: item).isEmpty
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
+        (item as? SidebarItem)?.row.isHeading ?? false
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        !((item as? SidebarItem)?.row.isHeading ?? true)
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let item = item as? SidebarItem else { return nil }
+        let cell =
+            outlineView.makeView(withIdentifier: SidebarCellView.identifier, owner: self) as? SidebarCellView ?? SidebarCellView()
+        cell.show(item.row)
+        return cell
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !isShowing, let item = outlineView.item(atRow: outlineView.selectedRow) as? SidebarItem, let note = item.row.note
+        else { return }
+        choose(note.id)
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        guard !isShowing, let item = notification.userInfo?["NSObject"] as? SidebarItem else { return }
+        if item.row.isHeading { closedHeadings.remove(item.row.id) } else { opened.insert(item.row.id) }
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        guard !isShowing, let item = notification.userInfo?["NSObject"] as? SidebarItem else { return }
+        if item.row.isHeading { closedHeadings.insert(item.row.id) } else { opened.remove(item.row.id) }
+    }
+}
+
+/// One row: the note's icon and its title, or a heading's title.
+final class SidebarCellView: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("sidebar-row")
+
+    private let symbol = NSImageView()
+    /// A note's own icon is an emoji, which is text.
+    private let emoji = NSTextField(labelWithString: "")
+    private let title = NSTextField(labelWithString: "")
+    private var titleAfterIcon: NSLayoutConstraint!
+    private var titleAtEdge: NSLayoutConstraint!
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.identifier
+        imageView = symbol
+        textField = title
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        emoji.alignment = .center
+        for view in [symbol, emoji, title] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        titleAfterIcon = title.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: 5)
+        titleAtEdge = title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2)
+        NSLayoutConstraint.activate([
+            symbol.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            symbol.centerYAnchor.constraint(equalTo: centerYAnchor),
+            symbol.widthAnchor.constraint(equalToConstant: 18),
+            emoji.centerXAnchor.constraint(equalTo: symbol.centerXAnchor),
+            emoji.centerYAnchor.constraint(equalTo: centerYAnchor),
+            title.centerYAnchor.constraint(equalTo: centerYAnchor),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(_ row: SidebarRow) {
+        title.stringValue = row.title
+        let icon = row.note?.icon ?? ""
+        emoji.stringValue = icon
+        emoji.isHidden = icon.isEmpty
+        symbol.isHidden = row.note == nil || !icon.isEmpty
+        symbol.image = row.note.flatMap { NSImage(systemSymbolName: $0.symbol, accessibilityDescription: nil) }
+        // A heading that is not a note has no icon to stand beside.
+        titleAfterIcon.isActive = row.note != nil
+        titleAtEdge.isActive = row.note == nil
+    }
+}

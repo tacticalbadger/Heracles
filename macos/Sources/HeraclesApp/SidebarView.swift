@@ -74,7 +74,7 @@ struct SidebarView: View {
                 }
             } header: {
                 NoteLabel(note: notebook.note)
-                    .contextMenu { notebookMenu(notebook.note) }
+                    .contextMenu { noteMenu(notebook.note) }
             }
         }
         if !model.library.archived.isEmpty {
@@ -125,59 +125,14 @@ struct SidebarView: View {
         renaming = note
     }
 
-    private func create(_ kind: NoteKind, in parent: Note) {
-        if let note = model.createNote(kind, in: parent.id) {
-            selection = note.id
-        }
+    /// What a menu's entries do in this window.
+    private var actions: SidebarActions {
+        SidebarActions(model: model, selection: { selection }, select: { selection = $0 }, rename: startRenaming)
     }
 
-    @ViewBuilder private func notebookMenu(_ notebook: Note) -> some View {
-        Button("New Page") { create(.page, in: notebook) }
-        Button("New Section") { create(.section, in: notebook) }
-        Button("New To-Do List") { create(.todoList, in: notebook) }
-        Divider()
-        Button("Rename…") { startRenaming(notebook) }
-        Button("Delete Notebook", role: .destructive) { model.delete(notebook.id) }
-    }
-
-    @ViewBuilder private func noteMenu(_ note: Note) -> some View {
-        if note.trashed {
-            Button("Put Back") { model.restore(note.id) }
-            Button("Delete Permanently", role: .destructive) {
-                if model.delete(note.id).contains(where: { $0 == selection }) { selection = nil }
-            }
-            Divider()
-            Button("Empty Trash", role: .destructive) {
-                if model.emptyTrash().contains(where: { $0 == selection }) { selection = nil }
-            }
-        } else {
-            if note.kind != .todoList, note.kind != .githubBoard {
-                Button("New Page Inside") { create(.page, in: note) }
-                Button("New To-Do List Inside") { create(.todoList, in: note) }
-                Divider()
-            }
-            Button("Rename…") { startRenaming(note) }
-            // The GitHub board is one to a library: its cards are issues.
-            if note.kind != .githubBoard {
-                Button("Duplicate") {
-                    if let copy = model.duplicate(note.id) { selection = copy.id }
-                }
-            }
-            Button(note.favorited ? "Remove from Favorites" : "Add to Favorites") {
-                model.setFavorited(note.id, !note.favorited)
-            }
-            Button("Copy Link") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(AppLink(noteID: note.id, blockID: nil).url.absoluteString, forType: .string)
-            }
-            Menu("Move to Notebook") {
-                ForEach(model.library.notebooks) { notebook in
-                    Button(notebook.note.displayTitle) { model.move(note.id, to: notebook.id) }
-                }
-            }
-            Divider()
-            Button(note.archived ? "Unarchive" : "Archive") { model.setArchived(note.id, !note.archived) }
-            Button("Move to Trash", role: .destructive) { model.trash(note.id) }
-        }
+    private func noteMenu(_ note: Note) -> some View {
+        SidebarMenuItems(
+            entries: SidebarMenuEntry.entries(for: note, notebooks: model.library.notebooks.map(\.note)),
+            perform: actions.perform)
     }
 }

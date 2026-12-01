@@ -84,9 +84,10 @@ public enum Snapshot {
     }
 
     /// The editor by itself, in the states a still picture can show: the
-    /// block handle and the slash menu, and whole blocks selected in the dark.
+    /// block handle and the slash menu, narrowed by a few letters and with
+    /// every block in it, and whole blocks selected in the dark.
     private static func drawEditor(model: AppModel, page: String, to file: (String) -> URL) async throws {
-        for (name, dark) in [("editor-selection", true), ("editor-menu", false)] {
+        for (name, dark, typed) in [("editor-selection", true, ""), ("editor-menu", false, " /he"), ("editor-menu-all", false, " /")] {
             let coordinator = EditorCoordinator(model: model)
             let editor = coordinator.editor
             let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -97,7 +98,7 @@ public enum Snapshot {
                 } else if let last = editor.document.blocks.last {
                     editor.select(.caret(last.id, last.text.length))
                     // One key at a time, as they are typed.
-                    for key in " /he" { editor.insertText(String(key)) }
+                    for key in typed { editor.insertText(String(key)) }
                     if let frame = editor.page.frame(of: editor.document.blocks[1].id) {
                         editor.page.showHandle(at: NSPoint(x: frame.midX, y: frame.midY))
                     }

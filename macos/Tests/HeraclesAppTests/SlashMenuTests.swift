@@ -98,6 +98,16 @@ struct SlashMenuScrollingTests {
         }
     }
 
+    @Test func theScrollBarTakesNoRoomFromTheRows() {
+        // A row's words fit the same with the bar beside them as without it.
+        let (first, all) = open()
+        let (second, few) = open("/hea")
+        withExtendedLifetime((first, second)) {
+            #expect(all.showsScrollBar && !few.showsScrollBar)
+            #expect(all.scrollView.contentSize.width == few.scrollView.contentSize.width)
+        }
+    }
+
     @Test func theSelectedRowIsAlwaysInView() {
         let (harness, menu) = open()
         // Up from the first row is the last.

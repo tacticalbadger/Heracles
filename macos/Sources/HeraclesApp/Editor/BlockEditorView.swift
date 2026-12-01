@@ -549,7 +549,7 @@ struct SlashCommand: Equatable {
         }
         let toggleHeadings = (1...3).map { level in
             SlashCommand(
-                title: "Toggle heading \(level)", detail: "A heading that folds", symbol: "chevron.right.circle",
+                title: "Toggle heading \(level)", detail: "Folding heading", symbol: "chevron.right.circle",
                 target: .toggleHeading(level), otherNames: ["collapsible", "collapse", "fold", "header"])
         }
         return [
@@ -661,8 +661,11 @@ final class SlashMenuView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// As wide as the rows need, and wider by the scroll bar when there is
+    /// one, so a row's words fit the same with it as without.
     override var fittingSize: NSSize {
-        NSSize(width: 250, height: CGFloat(min(max(items.count, 1), Self.maxRows)) * Self.rowHeight + Self.inset * 2)
+        let bar = items.count > Self.maxRows ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        return NSSize(width: 250 + bar, height: CGFloat(min(max(items.count, 1), Self.maxRows)) * Self.rowHeight + Self.inset * 2)
     }
 
     override func setFrameSize(_ newSize: NSSize) {

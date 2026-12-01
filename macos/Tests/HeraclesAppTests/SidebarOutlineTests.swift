@@ -5,6 +5,56 @@ import Testing
 
 @testable import HeraclesApp
 
+/// An outline view that remembers where it was last told to show a drop,
+/// which AppKit keeps to itself.
+final class RecordingOutlineView: NSOutlineView {
+    var shownDrop: (item: Any?, index: Int)?
+
+    override func setDropItem(_ item: Any?, dropChildIndex index: Int) {
+        shownDrop = (item, index)
+        super.setDropItem(item, dropChildIndex: index)
+    }
+}
+
+/// Stands in for a drag in progress. All a drop is asked about is what is
+/// on its pasteboard.
+final class DragStandIn: NSObject, NSDraggingInfo {
+    let pasteboard: NSPasteboard
+
+    init(_ pasteboard: NSPasteboard) {
+        self.pasteboard = pasteboard
+    }
+
+    /// A drag carrying this, under this type.
+    convenience init(_ string: String, as type: NSPasteboard.PasteboardType) {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("heracles-drag-\(UUID().uuidString)"))
+        pasteboard.clearContents()
+        pasteboard.setString(string, forType: type)
+        self.init(pasteboard)
+    }
+
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .move }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingPasteboard: NSPasteboard { pasteboard }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(
+        options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes classArray: [AnyClass],
+        searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+        using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+    ) {}
+}
+
 /// The sidebar's outline view in a window nobody sees, on a real model with
 /// a real core behind it in a throwaway folder.
 ///
@@ -13,7 +63,8 @@ import Testing
 @MainActor
 final class SidebarHarness {
     let model: AppModel
-    let controller = SidebarOutlineController()
+    let outline = RecordingOutlineView()
+    let controller: SidebarOutlineController
     let window: NSWindow
     var chosen: [String] = []
     let travel: Note
@@ -28,6 +79,7 @@ final class SidebarHarness {
             .appendingPathComponent("heracles-sidebar-outline-\(UUID().uuidString)")
         let model = try AppModel(store: try Store(dataDir: directory.path))
         self.model = model
+        controller = SidebarOutlineController(outlineView: outline)
         let notebook = model.library.notebooks[0].note
         model.rename(notebook.id, to: "NB")
         func make(_ kind: NoteKind, _ title: String, in parent: Note) throws -> Note {
@@ -88,6 +140,29 @@ final class SidebarHarness {
         let row = controller.outlineView.row(forItem: try item(place, note))
         let cell = controller.outlineView.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView
         return cell?.textField?.stringValue
+    }
+
+    /// Pick a row up: the drag that carries what the row puts on the
+    /// pasteboard, or `nil` when the row cannot be picked up.
+    func pickUp(_ item: SidebarItem) -> DragStandIn? {
+        guard let writer = controller.outlineView(outline, pasteboardWriterForItem: item) else { return nil }
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("heracles-drag-\(UUID().uuidString)"))
+        pasteboard.clearContents()
+        pasteboard.writeObjects([writer])
+        return DragStandIn(pasteboard)
+    }
+
+    /// Hold a drag over a place and let go, as AppKit does it: ask whether
+    /// it may land, then hand the drop over at the place the answer said
+    /// to show it. Then show the library as it is afterwards.
+    @discardableResult
+    func drop(_ drag: DragStandIn, on target: SidebarItem?, at index: Int = NSOutlineViewDropOnItemIndex) -> (offered: NSDragOperation, taken: Bool) {
+        outline.shownDrop = nil
+        let offered = controller.outlineView(outline, validateDrop: drag, proposedItem: target, proposedChildIndex: index)
+        let place = offered == [] ? (item: target as Any?, index: index) : outline.shownDrop ?? (target, index)
+        let taken = controller.outlineView(outline, acceptDrop: drag, item: place.item, childIndex: place.index)
+        show(selected: controller.selectedRowID.flatMap { $0.split(separator: ":", maxSplits: 1).last.map(String.init) })
+        return (offered, taken)
     }
 
     /// Select a row the way a click does.
@@ -183,5 +258,136 @@ struct SidebarOutlineTests {
         #expect(!harness.controller.outlineView(outline, shouldSelectItem: favorites))
         #expect(!harness.controller.outlineView(outline, shouldSelectItem: notebook))
         #expect(harness.controller.outlineView(outline, shouldSelectItem: section))
+    }
+}
+
+/// Dragging, through the three calls AppKit makes of the outline view's
+/// data source: what a row puts on the pasteboard, whether a drop may
+/// land, and the drop itself.
+@MainActor
+struct SidebarDraggingTests {
+    @Test func aPageDraggedBetweenTwoOthersLandsThere() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        harness.controller.open("tree:\(harness.travel.id)")
+        let drag = try #require(harness.pickUp(try harness.item(.tree, harness.gamma)))
+        let result = harness.drop(drag, on: try harness.item(.tree, harness.travel), at: 1)
+        #expect(result.offered == .move)
+        #expect(result.taken)
+        #expect(harness.tree == "NB[Travel[Alpha Gamma Beta] Chores]")
+        #expect(harness.shown == ["tree:NB", "tree:Travel", "tree:Alpha", "tree:Gamma", "tree:Beta", "tree:Chores"])
+    }
+
+    @Test func movedDownAmongItsNeighboursItLandsWhereItWasLetGo() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        harness.controller.open("tree:\(harness.travel.id)")
+        let drag = try #require(harness.pickUp(try harness.item(.tree, harness.alpha)))
+        harness.drop(drag, on: try harness.item(.tree, harness.travel), at: 2)
+        #expect(harness.tree == "NB[Travel[Beta Alpha Gamma] Chores]")
+    }
+
+    @Test func aPageDroppedOnAClosedSectionGoesInsideAndTheSectionOpens() throws {
+        let harness = try SidebarHarness()
+        let loose = try harness.make("Loose", in: harness.notebook)
+        harness.show()
+        #expect(harness.shown == ["tree:NB", "tree:Travel", "tree:Chores", "tree:Loose"])
+        let drag = try #require(harness.pickUp(try harness.item(.tree, loose)))
+        #expect(harness.drop(drag, on: try harness.item(.tree, harness.travel)).taken)
+        #expect(harness.tree == "NB[Travel[Alpha Beta Gamma Loose] Chores]")
+        #expect(harness.shown == ["tree:NB", "tree:Travel", "tree:Alpha", "tree:Beta", "tree:Gamma", "tree:Loose", "tree:Chores"])
+    }
+
+    @Test func aNotebookIsMovedAmongNotebooks() throws {
+        let harness = try SidebarHarness()
+        let second = try #require(harness.model.createNote(.notebook, in: nil, title: "Second"))
+        harness.show()
+        #expect(harness.tree == "NB[Travel[Alpha Beta Gamma] Chores] Second")
+        let drag = try #require(harness.pickUp(try harness.item(.tree, second)))
+        #expect(harness.drop(drag, on: nil, at: 0).taken)
+        #expect(harness.tree == "Second NB[Travel[Alpha Beta Gamma] Chores]")
+        // And a heading's row can be picked up in the first place.
+        let row = harness.outline.row(forItem: try harness.item(.tree, second))
+        #expect(harness.outline.canDragRows(with: [row], at: .zero))
+    }
+
+    @Test func aFavoritesRowMovesTheNoteItself() throws {
+        let harness = try SidebarHarness()
+        harness.model.setFavorited(harness.alpha.id, true)
+        harness.show()
+        let drag = try #require(harness.pickUp(try harness.item(.favorites, harness.alpha)))
+        #expect(harness.drop(drag, on: try harness.item(.tree, harness.notebook)).taken)
+        #expect(harness.tree == "NB[Travel[Beta Gamma] Chores Alpha]")
+    }
+
+    @Test func aDropOnAToDoListIsShownAndLandsAfterIt() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        harness.controller.open("tree:\(harness.travel.id)")
+        let drag = try #require(harness.pickUp(try harness.item(.tree, harness.alpha)))
+        let result = harness.drop(drag, on: try harness.item(.tree, harness.chores))
+        #expect(result.offered == .move)
+        // The line is drawn where the note will go, not on the list.
+        #expect(harness.outline.shownDrop?.item as? SidebarItem === (try harness.item(.tree, harness.notebook)))
+        #expect(harness.outline.shownDrop?.index == 2)
+        #expect(harness.tree == "NB[Travel[Beta Gamma] Chores Alpha]")
+    }
+
+    @Test func belowEverythingANoteGoesToTheEndOfTheLastNotebook() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        harness.controller.open("tree:\(harness.travel.id)")
+        let drag = try #require(harness.pickUp(try harness.item(.tree, harness.alpha)))
+        #expect(harness.drop(drag, on: nil).taken)
+        #expect(harness.tree == "NB[Travel[Beta Gamma] Chores Alpha]")
+    }
+
+    @Test func whatCannotBeIsRefused() throws {
+        let harness = try SidebarHarness()
+        let old = try harness.make("Old", in: harness.notebook)
+        let gone = try harness.make("Gone", in: harness.notebook)
+        harness.model.setFavorited(harness.beta.id, true)
+        harness.model.setArchived(old.id, true)
+        harness.model.trash(gone.id)
+        harness.show()
+        harness.controller.open("tree:\(harness.travel.id)")
+        let before = harness.tree
+        func refused(_ drag: DragStandIn, on target: SidebarItem?, at index: Int = NSOutlineViewDropOnItemIndex) -> Bool {
+            let result = harness.drop(drag, on: target, at: index)
+            return result.offered == [] && !result.taken
+        }
+
+        // Inside itself, or inside what is under it.
+        let section = try #require(harness.pickUp(try harness.item(.tree, harness.travel)))
+        #expect(refused(section, on: try harness.item(.tree, harness.travel)))
+        #expect(refused(section, on: try harness.item(.tree, harness.alpha)))
+        // Into Favorites, Archive or Trash.
+        let page = try #require(harness.pickUp(try harness.item(.tree, harness.alpha)))
+        #expect(refused(page, on: try #require(harness.controller.item(for: "heading:favorites")), at: 0))
+        #expect(refused(page, on: try harness.item(.favorites, harness.beta)))
+        #expect(refused(page, on: try #require(harness.controller.item(for: "heading:archive"))))
+        #expect(refused(page, on: try harness.item(.trash, gone)))
+        // What is not a note of this library.
+        #expect(refused(DragStandIn("no-such-note", as: .sidebarNote), on: try harness.item(.tree, harness.notebook)))
+        #expect(refused(DragStandIn(harness.alpha.id, as: .string), on: try harness.item(.tree, harness.notebook)))
+        #expect(harness.tree == before)
+
+        // And these cannot be picked up at all.
+        #expect(harness.pickUp(try #require(harness.controller.item(for: "heading:favorites"))) == nil)
+        #expect(harness.pickUp(try harness.item(.archive, old)) == nil)
+        #expect(harness.pickUp(try harness.item(.trash, gone)) == nil)
+    }
+
+    @Test func aDragIsCarriedUnderANameOfItsOwnAndNothingElse() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        let drag = try #require(harness.pickUp(try harness.item(.tree, harness.travel)))
+        #expect(drag.pasteboard.string(forType: .sidebarNote) == harness.travel.id)
+        // Not as text: dropped on a text field, it types nothing.
+        #expect(drag.pasteboard.string(forType: .string) == nil)
+        #expect(NSPasteboard.PasteboardType.sidebarNote.rawValue == "com.heracles.notes.sidebar-note")
+        #expect(harness.outline.registeredDraggedTypes == [.sidebarNote])
+        // A drop is shown the way a sidebar shows one: the row it goes in lit, or a line between two.
+        #expect(harness.outline.draggingDestinationFeedbackStyle == .sourceList)
     }
 }

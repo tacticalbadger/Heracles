@@ -2,6 +2,12 @@ import AppKit
 import HeraclesCore
 import SwiftUI
 
+extension NSPasteboard.PasteboardType {
+    /// A note being dragged in the sidebar: its id. Nothing else in the app
+    /// takes this, so a note picked up in the sidebar lands only there.
+    static let sidebarNote = NSPasteboard.PasteboardType("com.heracles.notes.sidebar-note")
+}
+
 /// A row as the outline view holds it. The outline view tells its rows
 /// apart by the object, so a row keeps one object for as long as it is
 /// listed, whatever about its note changes.
@@ -24,7 +30,7 @@ final class SidebarItem: NSObject {
 @MainActor
 final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     let scrollView = NSScrollView()
-    let outlineView = NSOutlineView()
+    let outlineView: NSOutlineView
 
     /// Called when the person chooses a note's row.
     var choose: (String) -> Void = { _ in }
@@ -45,7 +51,8 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     /// the outline view reports then is not the person's doing.
     private var isShowing = false
 
-    override init() {
+    init(outlineView: NSOutlineView = NSOutlineView()) {
+        self.outlineView = outlineView
         super.init()
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("note"))
         column.resizingMask = .autoresizingMask
@@ -61,6 +68,10 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         outlineView.backgroundColor = .clear
         outlineView.dataSource = self
         outlineView.delegate = self
+        // A note is moved, never copied, and only within the app.
+        outlineView.registerForDraggedTypes([.sidebarNote])
+        outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
+        outlineView.setDraggingSourceOperationMask([], forLocal: false)
         scrollView.documentView = outlineView
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
@@ -193,6 +204,53 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         cell.show(item.row)
         return cell
     }
+
+    // MARK: Dragging
+
+    /// What a row puts on the pasteboard when it is picked up: its note's
+    /// id. A heading that is not a note cannot be picked up, nor can what
+    /// is in Archive or Trash, which is put back from its menu.
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
+        guard let row = (item as? SidebarItem)?.row, let note = row.note, row.place == .tree || row.place == .favorites
+        else { return nil }
+        let written = NSPasteboardItem()
+        written.setString(note.id, forType: .sidebarNote)
+        return written
+    }
+
+    /// The note a drag carries and where it would land, let go at a place
+    /// the outline view proposes. `nil` when it may not land there.
+    private func landing(of info: any NSDraggingInfo, in item: Any?, at index: Int) -> (note: Note, landing: SidebarLanding)? {
+        guard let id = info.draggingPasteboard.string(forType: .sidebarNote), let dragged = library.note(id) else { return nil }
+        var place: Int? = index == NSOutlineViewDropOnItemIndex ? nil : index
+        // Below the last row the outline view proposes its whole self.
+        if item == nil, place == nil { place = roots.count }
+        let target = (item as? SidebarItem)?.row
+        guard let landing = SidebarDrop.landing(of: dragged, in: target, at: place, rows: rows, library: library) else { return nil }
+        return (dragged, landing)
+    }
+
+    func outlineView(
+        _ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int
+    ) -> NSDragOperation {
+        guard let landing = landing(of: info, in: item, at: index)?.landing else { return [] }
+        // The line is drawn where the note will go, which is not always
+        // where it is held: over a to-do list, it goes beside the list.
+        outlineView.setDropItem(landing.shownIn.flatMap { items[$0] }, dropChildIndex: landing.shownAt ?? NSOutlineViewDropOnItemIndex)
+        return .move
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        guard let (dragged, landing) = landing(of: info, in: item, at: index) else { return false }
+        // What it lands in is opened, so that it is seen to arrive.
+        if let into = landing.shownIn.flatMap({ items[$0] }) {
+            if into.row.isHeading { closedHeadings.remove(into.row.id) } else { opened.insert(into.row.id) }
+        }
+        move(dragged.id, landing.parentID, landing.beforeID)
+        return true
+    }
+
+    // MARK: Choosing, opening and closing
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !isShowing, let item = outlineView.item(atRow: outlineView.selectedRow) as? SidebarItem, let note = item.row.note

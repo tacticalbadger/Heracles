@@ -310,3 +310,13 @@ fn an_empty_document_exports_as_nothing() {
     assert_eq!(markdown_of(""), "");
     assert_eq!(markdown_of("<p></p><p></p>"), "");
 }
+
+#[test]
+fn an_underlined_link_keeps_both_through_markdown() {
+    let markdown = markdown_of(r#"<p>see <a href="https://e.com"><u>the site</u></a> now</p>"#);
+    assert_eq!(markdown, "see [<u>the site</u>](https://e.com) now\n");
+    let reread = blocks(&markdown);
+    let marks: Vec<&str> = reread[0]["content"][1]["marks"].as_array().unwrap().iter().map(|mark| mark["type"].as_str().unwrap()).collect();
+    assert_eq!(reread[0]["content"][1]["text"], "the site");
+    assert_eq!(marks, ["link", "underline"]);
+}

@@ -26,7 +26,7 @@ across a library that it left behind.
 
 ## Built
 
-**The core** (`core/`, Rust, 326 tests via `cargo test`):
+**The core** (`core/`, Rust, 327 tests via `cargo test`):
 
 - SQLite schema with foreign keys, `ON DELETE CASCADE`, WAL, and one write
   transaction per user action. `CHECK` constraints hold the invariants:

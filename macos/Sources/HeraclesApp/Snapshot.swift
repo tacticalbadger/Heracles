@@ -21,6 +21,17 @@ public enum Snapshot {
             for (name, selected) in [("page", page), ("board", list)] {
                 try await draw(RootView(model: model, selecting: selected), to: file(name))
             }
+            // The sidebar with every row of its tree open, and with a search
+            // typed into its field.
+            try await draw(RootView(model: model, selecting: page), to: file("sidebar-open")) {
+                for outline in views(of: NSOutlineView.self) { outline.expandItem(nil, expandChildren: true) }
+            }
+            try await draw(RootView(model: model, selecting: page), to: file("search")) {
+                for field in views(of: SidebarSearchFieldView.self) {
+                    field.stringValue = "ferry"
+                    field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+                }
+            }
             // A todo list's first card, as the window that opens on it, at
             // the size that window starts with.
             if let card = try store.listTasks(todoListId: list).first(where: { $0.parentTaskId == nil }) {
@@ -43,6 +54,16 @@ public enum Snapshot {
             print("Snapshot failed: \(error)")
             return false
         }
+    }
+
+    /// Every view of one kind in the windows there are, the one being drawn
+    /// among them. A way to reach what SwiftUI wraps: an outline view, a
+    /// search field.
+    private static func views<T: NSView>(of kind: T.Type) -> [T] {
+        func find(in view: NSView) -> [T] {
+            (view as? T).map { [$0] } ?? [] + view.subviews.flatMap(find)
+        }
+        return NSApp.windows.compactMap(\.contentView).flatMap(find)
     }
 
     /// A small library with one of everything. Returns a page and a todo list.

@@ -139,8 +139,87 @@ public enum WindowCheck {
             check("the GitHub board could be opened (\(error))", false)
         }
 
+        // The sidebar. Nothing here can move a mouse, so a drag is put to
+        // the outline view's data source the way AppKit puts one: what the
+        // row writes to a pasteboard, whether it may land, and the drop.
+        do {
+            let notebook = model.library.notebooks[0].note
+            let section = try model.store.createNote(new: NewNote(kind: .section, parentId: notebook.id, title: "Travel"))
+            let times = try model.store.createNote(new: NewNote(parentId: notebook.id, title: "Ferry times"))
+            let packing = try model.store.createNote(new: NewNote(parentId: notebook.id, title: "Packing list"))
+            var found: NSOutlineView?
+            let listed = await waitUntil {
+                found = sidebars().first { titles(in: $0).contains("Packing list") }
+                return found != nil
+            }
+            check("the sidebar lists the library in an outline view", listed)
+            let sidebar = try require(found, "there is no sidebar to check")
+            let source = try require(sidebar.dataSource, "the sidebar has nothing to answer it")
+
+            func drop(_ title: String, on target: String, at index: Int = NSOutlineViewDropOnItemIndex) throws -> Bool {
+                let item = try require(row(titled: title, in: sidebar), "the sidebar has no row called \(title)")
+                let onto = try require(row(titled: target, in: sidebar), "the sidebar has no row called \(target)")
+                let written = try require(
+                    source.outlineView?(sidebar, pasteboardWriterForItem: item) ?? nil, "\(title) cannot be picked up")
+                let pasteboard = NSPasteboard(name: NSPasteboard.Name("heracles-window-check-\(UUID().uuidString)"))
+                pasteboard.clearContents()
+                pasteboard.writeObjects([written])
+                let drag = DragStandIn(pasteboard)
+                guard source.outlineView?(sidebar, validateDrop: drag, proposedItem: onto, proposedChildIndex: index) == .move
+                else { return false }
+                return source.outlineView?(sidebar, acceptDrop: drag, item: onto, childIndex: index) ?? false
+            }
+
+            check("a page dropped on a section is taken", try drop("Packing list", on: "Travel"))
+            let inside = await waitUntil { model.library.note(packing.id)?.parentId == section.id }
+            check("and is inside the section afterwards", inside)
+            // It was two rows below the section, after Ferry times. Right
+            // under it now, it is the section's own row, and the section
+            // has opened to show it.
+            let opened = await waitUntil {
+                let shown = titles(in: sidebar)
+                return shown.firstIndex(of: "Packing list") == shown.firstIndex(of: "Travel").map { $0 + 1 }
+            }
+            check("the section opens to show it", opened)
+
+            check("a page dropped above its neighbours is taken", try drop("Ferry times", on: notebook.displayTitle, at: 0))
+            let first = await waitUntil { model.library.notebooks[0].children.first?.id == times.id }
+            check("and is the notebook's first row afterwards", first)
+            let reordered = await waitUntil { titles(in: sidebar).firstIndex(of: "Ferry times") == titles(in: sidebar).firstIndex(of: notebook.displayTitle).map { $0 + 1 } }
+            check("and the sidebar shows it there", reordered)
+
+            check("a section is not taken inside itself", try !drop("Travel", on: "Packing list"))
+
+            // As a click on a row.
+            let chosen = try require(row(titled: "Ferry times", in: sidebar), "the sidebar has no row called Ferry times")
+            sidebar.selectRowIndexes([sidebar.row(forItem: chosen)], byExtendingSelection: false)
+            let shown = await waitUntil { sidebar.window?.title == "Ferry times" }
+            check("choosing a row opens its note in that window", shown)
+            check("nothing went wrong in the sidebar", model.lastError == nil)
+        } catch {
+            check("the sidebar could be checked (\(error))", false)
+        }
+
         print(failures == 0 ? "\nWINDOW CHECK PASSED" : "\nWINDOW CHECK FAILED (\(failures))")
         return failures == 0
+    }
+
+    /// The sidebars of the windows on the library.
+    private static func sidebars() -> [NSOutlineView] {
+        func find(in view: NSView) -> [NSOutlineView] {
+            if let outline = view as? NSOutlineView, outline.dataSource is SidebarOutlineController { return [outline] }
+            return view.subviews.flatMap(find)
+        }
+        return NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(find)
+    }
+
+    /// What a sidebar's rows say, top to bottom.
+    private static func titles(in sidebar: NSOutlineView) -> [String] {
+        (0..<sidebar.numberOfRows).compactMap { (sidebar.item(atRow: $0) as? SidebarItem)?.row.title }
+    }
+
+    private static func row(titled title: String, in sidebar: NSOutlineView) -> SidebarItem? {
+        (0..<sidebar.numberOfRows).lazy.compactMap { sidebar.item(atRow: $0) as? SidebarItem }.first { $0.row.title == title }
     }
 
     private struct Missing: Error, CustomStringConvertible {
@@ -183,4 +262,35 @@ public enum WindowCheck {
         }
         return condition()
     }
+}
+
+/// Stands in for a drag in progress, for the window check. All a drop is
+/// asked about is what is on its pasteboard.
+private final class DragStandIn: NSObject, NSDraggingInfo {
+    private let pasteboard: NSPasteboard
+
+    init(_ pasteboard: NSPasteboard) {
+        self.pasteboard = pasteboard
+    }
+
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .move }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingPasteboard: NSPasteboard { pasteboard }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(
+        options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes classArray: [AnyClass],
+        searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+        using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+    ) {}
 }

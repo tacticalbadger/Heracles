@@ -64,3 +64,82 @@ struct SlashMenuEditingTests {
         #expect(harness.editor.page.slashMenu.isHidden)
     }
 }
+
+@MainActor
+struct SlashMenuScrollingTests {
+    /// How tall the menu is with this many rows showing.
+    private func height(rows: Int) -> CGFloat { CGFloat(rows * 30 + 8) }
+
+    /// An editor with the menu open on what was typed.
+    private func open(_ typed: String = "/") -> (harness: EditorHarness, menu: SlashMenuView) {
+        let harness = EditorHarness(p("a"))
+        harness.caret("a", 0)
+        harness.type(typed)
+        return (harness, harness.editor.page.slashMenu)
+    }
+
+    @Test func nineRowsShowAndAScrollBarSaysThereAreMore() {
+        let (harness, menu) = open()
+        withExtendedLifetime(harness) {
+            #expect(menu.frame.height == height(rows: 9))
+            #expect(menu.showsScrollBar)
+            // The kind that is drawn the whole time, not only while scrolling.
+            #expect(menu.scrollView.scrollerStyle == .legacy)
+            #expect(menu.visibleTitles == Array(SlashCommand.all.map(\.title).prefix(9)))
+        }
+    }
+
+    @Test func aListThatFitsHasNoScrollBar() {
+        let (harness, menu) = open("/hea")
+        withExtendedLifetime(harness) {
+            #expect(menu.frame.height == height(rows: 7))
+            #expect(!menu.showsScrollBar)
+            #expect(menu.visibleTitles.count == 7)
+        }
+    }
+
+    @Test func theSelectedRowIsAlwaysInView() {
+        let (harness, menu) = open()
+        // Up from the first row is the last.
+        harness.press(#selector(NSResponder.moveUp(_:)))
+        #expect(menu.visibleTitles.last == "Code")
+        #expect(menu.visibleTitles.count == 9)
+        harness.press(#selector(NSResponder.moveDown(_:)))
+        #expect(menu.visibleTitles.first == "Text")
+    }
+
+    @Test func aClickChoosesTheRowUnderThePointerWhereverTheListIsScrolledTo() throws {
+        let (harness, menu) = open()
+        menu.scrollView.contentView.scroll(to: NSPoint(x: 0, y: 5 * 30))
+        menu.scrollView.reflectScrolledClipView(menu.scrollView.contentView)
+        #expect(menu.visibleTitles.first == "Bullet list")
+        // The middle of the first row that shows.
+        let point = menu.convert(NSPoint(x: 60, y: 4 + 15), to: nil)
+        let click = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: harness.window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let under = try #require(menu.superview.flatMap { menu.hitTest($0.convert(point, from: nil)) })
+        under.mouseDown(with: click)
+        #expect(harness.outline == "bullet#a")
+    }
+
+    @Test func theWheelOverTheMenuIsTheMenus() throws {
+        let (harness, menu) = open()
+        // A scroll goes to the scroll view nearest the view under the pointer.
+        let page = try #require(harness.editor.page)
+        let clip = try #require(page.superview)
+        let under = try #require(page.hitTest(clip.convert(NSPoint(x: menu.frame.midX, y: menu.frame.midY), from: page)))
+        #expect(under.enclosingScrollView === menu.scrollView)
+    }
+
+    @Test func whenTheListShrinksItComesBackIntoRange() {
+        let (harness, menu) = open()
+        // To the end of the list, then a letter that leaves fewer rows.
+        harness.press(#selector(NSResponder.moveUp(_:)))
+        harness.type("c")
+        #expect(menu.items.count == 8)
+        #expect(!menu.showsScrollBar)
+        #expect(menu.visibleTitles.first == "Callout")
+        #expect(menu.items.indices.contains(menu.selected) && menu.visibleTitles.contains(menu.items[menu.selected].title))
+    }
+}

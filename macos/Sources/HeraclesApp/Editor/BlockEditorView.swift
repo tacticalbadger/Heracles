@@ -600,21 +600,44 @@ struct SlashCommand: Equatable {
     }
 }
 
-/// The list of blocks that opens when `/` is typed.
+/// The list of blocks that opens when `/` is typed. Its rows are in a scroll
+/// view of the system's, so the wheel, the trackpad and the scroll bar
+/// behave as they do everywhere else.
 final class SlashMenuView: NSView {
     var choose: (Int) -> Void = { _ in }
-    private static let rowHeight: CGFloat = 30
+    fileprivate static let rowHeight: CGFloat = 30
     private static let maxRows = 9
+    /// The space above the first row and below the last.
+    private static let inset: CGFloat = 4
+
+    let scrollView: NSScrollView = AlwaysShownScrollView()
+    private let rows = SlashMenuRows()
 
     var items: [SlashCommand] = [] {
         didSet {
-            needsDisplay = true
+            rows.items = items
             setFrameSize(fittingSize)
+            showSelected()
         }
     }
     var selected = 0 {
-        didSet { needsDisplay = true }
+        didSet {
+            rows.selected = selected
+            showSelected()
+        }
     }
+
+    /// The titles of the rows that are at least half in view, top first.
+    var visibleTitles: [String] {
+        let shown = rows.visibleRect
+        return items.indices
+            .filter { rows.frame(ofRow: $0).intersection(shown).height >= Self.rowHeight / 2 }
+            .map { items[$0].title }
+    }
+
+    /// True while a scroll bar is drawn, which is the whole time there are
+    /// more rows than fit.
+    var showsScrollBar: Bool { scrollView.hasVerticalScroller }
 
     override var isFlipped: Bool { true }
 
@@ -625,18 +648,48 @@ final class SlashMenuView: NSView {
         layer?.shadowOpacity = 0.25
         layer?.shadowRadius = 10
         layer?.shadowOffset = CGSize(width: 0, height: -3)
+        scrollView.scrollerStyle = .legacy
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasHorizontalScroller = false
+        scrollView.verticalScrollElasticity = .none
+        scrollView.documentView = rows
+        rows.choose = { [weak self] index in self?.choose(index) }
+        addSubview(scrollView)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// The first row drawn, so the selected row is always among those shown.
-    private var firstRow: Int {
-        min(max(selected - Self.maxRows + 1, 0), max(items.count - Self.maxRows, 0))
+    override var fittingSize: NSSize {
+        NSSize(width: 250, height: CGFloat(min(max(items.count, 1), Self.maxRows)) * Self.rowHeight + Self.inset * 2)
     }
 
-    override var fittingSize: NSSize {
-        NSSize(width: 250, height: CGFloat(min(max(items.count, 1), Self.maxRows)) * Self.rowHeight + 8)
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        layoutRows()
+    }
+
+    /// Fit the scroll view inside the menu's border and the rows inside the
+    /// scroll view, and bring the list back if it is scrolled past its end,
+    /// as it is when a letter typed leaves fewer rows.
+    private func layoutRows() {
+        scrollView.frame = bounds.insetBy(dx: 1, dy: Self.inset)
+        scrollView.hasVerticalScroller = items.count > Self.maxRows
+        scrollView.tile()
+        let height = CGFloat(max(items.count, 1)) * Self.rowHeight
+        rows.setFrameSize(NSSize(width: scrollView.contentSize.width, height: height))
+        let clip = scrollView.contentView
+        let furthest = max(height - clip.bounds.height, 0)
+        if clip.bounds.origin.y > furthest {
+            clip.scroll(to: NSPoint(x: 0, y: furthest))
+            scrollView.reflectScrolledClipView(clip)
+        }
+    }
+
+    private func showSelected() {
+        guard items.indices.contains(selected) else { return }
+        rows.scrollToVisible(rows.frame(ofRow: selected))
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -645,18 +698,47 @@ final class SlashMenuView: NSView {
         shape.fill()
         NSColor.separatorColor.setStroke()
         shape.stroke()
+    }
+}
 
+/// A scroll view whose scroll bar is the kind that is drawn the whole time
+/// there is somewhere to scroll to, whatever the system is set to. The menu
+/// has no other way to say that it holds more rows than it shows.
+private final class AlwaysShownScrollView: NSScrollView {
+    override var scrollerStyle: NSScroller.Style {
+        get { .legacy }
+        set { super.scrollerStyle = .legacy }
+    }
+}
+
+/// The rows of the slash menu: what its scroll view scrolls.
+private final class SlashMenuRows: NSView {
+    var choose: (Int) -> Void = { _ in }
+    var items: [SlashCommand] = [] {
+        didSet { needsDisplay = true }
+    }
+    var selected = 0 {
+        didSet { if selected != oldValue { needsDisplay = true } }
+    }
+
+    override var isFlipped: Bool { true }
+
+    func frame(ofRow row: Int) -> NSRect {
+        NSRect(x: 0, y: CGFloat(row) * SlashMenuView.rowHeight, width: bounds.width, height: SlashMenuView.rowHeight)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
         let title: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
         let detail: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
         ]
         guard !items.isEmpty else {
-            NSAttributedString(string: "No such block", attributes: detail).draw(at: NSPoint(x: 12, y: 12))
+            NSAttributedString(string: "No such block", attributes: detail).draw(at: NSPoint(x: 11, y: 8))
             return
         }
-        for (row, index) in (firstRow..<min(firstRow + Self.maxRows, items.count)).enumerated() {
+        for index in items.indices where frame(ofRow: index).intersects(dirtyRect) {
             let item = items[index]
-            let frame = NSRect(x: 4, y: 4 + CGFloat(row) * Self.rowHeight, width: bounds.width - 8, height: Self.rowHeight)
+            let frame = frame(ofRow: index).insetBy(dx: 3, dy: 0)
             if index == selected {
                 NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 5, yRadius: 5).fill()
@@ -679,7 +761,7 @@ final class SlashMenuView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let row = Int((point.y - 4) / Self.rowHeight) + firstRow
-        if items.indices.contains(row) { choose(row) }
+        let row = Int(point.y / SlashMenuView.rowHeight)
+        if point.y >= 0, items.indices.contains(row) { choose(row) }
     }
 }

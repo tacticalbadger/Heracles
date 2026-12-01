@@ -6,10 +6,6 @@ public struct LibraryNode: Identifiable, Equatable, Sendable {
     public var children: [LibraryNode]
 
     public var id: String { note.id }
-
-    /// `nil` for a leaf, which is how `OutlineGroup` knows not to draw a
-    /// disclosure arrow.
-    public var disclosedChildren: [LibraryNode]? { children.isEmpty ? nil : children }
 }
 
 /// The notes arranged the way the sidebar shows them. Built from the flat

@@ -50,6 +50,8 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     private var opened: Set<String> = []
     private var closedHeadings: Set<String> = []
     private var hasShown = false
+    /// The note whose row is to be the selected one, as last asked.
+    private var selectedNote: String?
     /// True while the rows or the selection are being set from here. What
     /// the outline view reports then is not the person's doing.
     private var isShowing = false
@@ -100,6 +102,7 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
             outlineView.reloadData()
             restoreOpenRows()
         }
+        selectedNote = selected
         select(selected)
     }
 
@@ -207,8 +210,10 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let item = item as? SidebarItem else { return nil }
-        let cell =
-            outlineView.makeView(withIdentifier: SidebarCellView.identifier, owner: self) as? SidebarCellView ?? SidebarCellView()
+        // The outline view dresses a heading's row its own way. A row is
+        // only ever used again for the kind it was made for.
+        let identifier = item.row.isHeading ? SidebarCellView.heading : SidebarCellView.note
+        let cell = outlineView.makeView(withIdentifier: identifier, owner: self) as? SidebarCellView ?? SidebarCellView(identifier)
         cell.show(item.row)
         return cell
     }
@@ -304,17 +309,28 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     func outlineViewItemDidExpand(_ notification: Notification) {
         guard !isShowing, let item = notification.userInfo?["NSObject"] as? SidebarItem else { return }
         if item.row.isHeading { closedHeadings.remove(item.row.id) } else { opened.insert(item.row.id) }
+        reselect()
     }
 
     func outlineViewItemDidCollapse(_ notification: Notification) {
         guard !isShowing, let item = notification.userInfo?["NSObject"] as? SidebarItem else { return }
         if item.row.isHeading { closedHeadings.insert(item.row.id) } else { opened.remove(item.row.id) }
+        reselect()
+    }
+
+    /// A row that opens may bring the selected note's row into sight, and
+    /// one that closes may take it away.
+    private func reselect() {
+        isShowing = true
+        defer { isShowing = false }
+        select(selectedNote)
     }
 }
 
 /// One row: the note's icon and its title, or a heading's title.
 final class SidebarCellView: NSTableCellView {
-    static let identifier = NSUserInterfaceItemIdentifier("sidebar-row")
+    static let note = NSUserInterfaceItemIdentifier("sidebar-note")
+    static let heading = NSUserInterfaceItemIdentifier("sidebar-heading")
 
     private let symbol = NSImageView()
     /// A note's own icon is an emoji, which is text.
@@ -323,9 +339,9 @@ final class SidebarCellView: NSTableCellView {
     private var titleAfterIcon: NSLayoutConstraint!
     private var titleAtEdge: NSLayoutConstraint!
 
-    init() {
+    init(_ identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
-        identifier = Self.identifier
+        self.identifier = identifier
         imageView = symbol
         textField = title
         title.lineBreakMode = .byTruncatingTail

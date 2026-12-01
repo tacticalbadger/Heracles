@@ -21,8 +21,9 @@ struct SidebarRow: Equatable, Sendable, Identifiable {
     let title: String
     var children: [SidebarRow] = []
 
-    /// True for the heading of a section. A notebook is one.
-    var isHeading: Bool { note == nil || note?.kind == .notebook }
+    /// True for the heading of a section. A notebook in the tree is one. A
+    /// notebook in the Trash is a row there like any other.
+    var isHeading: Bool { note == nil || (note?.kind == .notebook && place == .tree) }
 
     /// The sidebar's rows for a library: Favorites, each notebook with its
     /// tree, Archive, Trash. The three that are not notebooks are left out

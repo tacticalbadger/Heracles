@@ -80,6 +80,13 @@ struct SidebarRowsTests {
         let rows = flattened(SidebarRow.rows(for: sidebarLibrary()))
         #expect(rows.filter(\.isHeading).map(\.id) == ["heading:favorites", "tree:nb-1", "tree:nb-2", "heading:archive", "heading:trash"])
     }
+
+    @Test func aNotebookInTheTrashIsARowLikeAnyOtherThere() {
+        let library = Library(notes: [sidebarNote("nb-1", .notebook), sidebarNote("nb-9", .notebook, at: 1, trashed: true)])
+        let rows = flattened(SidebarRow.rows(for: library))
+        #expect(rows.map(\.id) == ["tree:nb-1", "heading:trash", "trash:nb-9"])
+        #expect(rows.last?.isHeading == false)
+    }
 }
 
 /// Where a dragged note lands. The sidebar's top rows here are Favorites

@@ -246,6 +246,37 @@ struct SidebarOutlineTests {
         #expect(harness.selected == "favorites:Alpha")
     }
 
+    @Test func closingARowOverTheSelectedNoteOpensNothing() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        harness.controller.open("tree:\(harness.travel.id)")
+        harness.show(selected: harness.alpha.id)
+        #expect(harness.selected == "tree:Alpha")
+        // As a click on the arrow beside Travel. The outline view moves its
+        // selection to the row that closed, which nobody chose.
+        harness.outline.collapseItem(try harness.item(.tree, harness.travel))
+        #expect(harness.chosen.isEmpty)
+        // The note in the pane is out of sight, so no row is selected.
+        #expect(harness.selected == nil)
+        harness.outline.expandItem(try harness.item(.tree, harness.travel))
+        #expect(harness.selected == "tree:Alpha")
+        #expect(harness.chosen.isEmpty)
+    }
+
+    @Test func aHeadingsRowAndANotesRowAreNotMadeFromEachOther() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        func kind(_ note: Note) throws -> NSUserInterfaceItemIdentifier? {
+            let row = harness.outline.row(forItem: try harness.item(.tree, note))
+            return harness.outline.view(atColumn: 0, row: row, makeIfNecessary: true)?.identifier
+        }
+        // The outline view dresses a heading's row its own way, and a row
+        // handed on from one to the other would keep the wrong dress.
+        #expect(try kind(harness.notebook) != nil)
+        #expect(try kind(harness.notebook) != (try kind(harness.travel)))
+        #expect(try kind(harness.travel) == (try kind(harness.chores)))
+    }
+
     @Test func headingsAreHeadingRowsAndCannotBeSelected() throws {
         let harness = try SidebarHarness()
         harness.model.setFavorited(harness.alpha.id, true)

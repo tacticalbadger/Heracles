@@ -663,6 +663,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         switch (key, flags) {
         case ("b", [.command]): toggle(.bold)
         case ("i", [.command]): toggle(.italic)
+        case ("u", [.command]): toggle(.underline)
         case ("e", [.command]): toggle(.code)
         case ("x", [.command, .shift]): toggle(.strike)
         case ("k", [.command]):
@@ -929,7 +930,9 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
             }
         }
         if textView.selectedRange().length > 0 {
-            let marks: [(String, TextMark)] = [("Bold", .bold), ("Italic", .italic), ("Strikethrough", .strike), ("Code", .code)]
+            let marks: [(String, TextMark)] = [
+                ("Bold", .bold), ("Italic", .italic), ("Underline", .underline), ("Strikethrough", .strike), ("Code", .code),
+            ]
             for (title, mark) in marks {
                 items.append(ActionMenuItem(title) { [weak self] in self?.toggle(mark) })
             }

@@ -72,6 +72,8 @@ struct HeraclesCommands: Commands {
                 .keyboardShortcut("b")
             Button("Italic") { format(.mark(.italic)) }
                 .keyboardShortcut("i")
+            Button("Underline") { format(.mark(.underline)) }
+                .keyboardShortcut("u")
             Button("Strikethrough") { format(.mark(.strike)) }
                 .keyboardShortcut("x", modifiers: [.command, .shift])
             Button("Code") { format(.mark(.code)) }

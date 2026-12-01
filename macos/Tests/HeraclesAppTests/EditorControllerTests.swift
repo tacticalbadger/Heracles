@@ -348,6 +348,44 @@ struct EditorShortcutTests {
         #expect(shape(harness.editor.document.blocks[0].text) == "[Hello world][i:!!]")
     }
 
+    @Test func commandUUnderlinesAndLeavesCodeAlone() {
+        let harness = EditorHarness(p("a", "Hello world"), code("c", "let x"))
+        func commandU(in id: String) -> Bool {
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: harness.window.windowNumber,
+                context: nil, characters: "u", charactersIgnoringModifiers: "u", isARepeat: false, keyCode: 32)!
+            return harness.editor.handleKeyEquivalent(event, in: harness.text(id))
+        }
+        harness.editor.select(.text(block: "a", range: 0..<5))
+        #expect(commandU(in: "a"))
+        #expect(shape(harness.editor.document.blocks[0].text) == "[u:Hello][ world]")
+        #expect(harness.selection == "a|0-5")
+        _ = commandU(in: "a")
+        #expect(shape(harness.editor.document.blocks[0].text) == "[Hello world]")
+        // With nothing selected, it is for what is typed next.
+        harness.caret("a", 11)
+        _ = commandU(in: "a")
+        harness.type("!!")
+        #expect(shape(harness.editor.document.blocks[0].text) == "[Hello world][u:!!]")
+        // Inline code takes no underline, and neither does a code block.
+        harness.editor.select(.text(block: "a", range: 6..<11))
+        harness.editor.toggle(.code)
+        _ = commandU(in: "a")
+        #expect(shape(harness.editor.document.blocks[0].text) == "[Hello ][c:world][u:!!]")
+        harness.caret("c", 2)
+        let before = harness.editor.document
+        _ = commandU(in: "c")
+        #expect(harness.editor.document == before)
+    }
+
+    @Test func theMenuOnSelectedTextOffersUnderlineAfterItalic() {
+        let harness = EditorHarness(p("a", "Hello world"))
+        harness.editor.select(.text(block: "a", range: 0..<5))
+        let menu = harness.editor.textView(harness.text("a"), menu: NSMenu(), for: harness.key(0), at: 0)
+        let titles = menu?.items.map(\.title) ?? []
+        #expect(titles.firstIndex(of: "Underline") == titles.firstIndex(of: "Italic").map { $0 + 1 })
+    }
+
     @Test func aLinkIsSetOnTheSelectionAndRemovedFromTheCaret() {
         let harness = EditorHarness(p("a", "see the site"))
         harness.editor.select(.text(block: "a", range: 8..<12))

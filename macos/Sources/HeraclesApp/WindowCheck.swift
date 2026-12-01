@@ -53,6 +53,7 @@ public enum WindowCheck {
         let newWindow = menuItem("New Window", in: "File")
         check("File has New Window", newWindow != nil)
         check("Format has Divider", menuItem("Divider", in: "Format") != nil)
+        check("Format has Underline", menuItem("Underline", in: "Format") != nil)
         check(
             "Format still has every other kind of block",
             ["Text", "Heading 1", "Bullet List", "Numbered List", "Task List", "Quote", "Callout", "Toggle", "Code Block"]

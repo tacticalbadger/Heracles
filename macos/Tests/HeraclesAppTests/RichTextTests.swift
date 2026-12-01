@@ -11,6 +11,7 @@ func shape(_ text: RichText) -> String {
         if span.style.bold { marks += "b" }
         if span.style.italic { marks += "i" }
         if span.style.strike { marks += "s" }
+        if span.style.underline { marks += "u" }
         if span.style.code { marks += "c" }
         if let link = span.style.link { marks += "<\(link.href)>" }
         if span.atom != nil { marks += "@" }
@@ -170,6 +171,31 @@ struct RichTextTests {
         // And nothing else can be added to code.
         text.set(.bold, true, in: 0..<3)
         #expect(shape(text) == "[c:abc]")
+    }
+
+    @Test func underlineIsReadAndWrittenAfterStrike() {
+        let stored = json(#"[{"type":"text","text":"x","marks":[{"type":"strike"},{"type":"underline"}]}]"#)
+        #expect(shape(RichText(inline: stored)) == "[su:x]")
+        #expect(RichText(inline: stored).inlineJSON == stored)
+    }
+
+    @Test func anUnderlineAlreadyStoredIsTheRealOneAndIsWrittenOnce() {
+        // Before the editor knew underline, it kept one as a mark it did not know.
+        let stored = json(#"[{"type":"text","text":"x","marks":[{"type":"underline"},{"type":"highlight"}]}]"#)
+        let text = RichText(inline: stored)
+        #expect(text.spans[0].style.underline)
+        #expect(text.spans[0].style.other.count == 1)
+        #expect(text.inlineJSON == stored)
+    }
+
+    @Test func codeAndUnderlineExcludeEachOther() {
+        var text = RichText("word")
+        text.set(.underline, true, in: 0..<4)
+        #expect(shape(text) == "[u:word]")
+        text.set(.code, true, in: 0..<4)
+        #expect(shape(text) == "[c:word]")
+        text.set(.underline, true, in: 0..<4)
+        #expect(shape(text) == "[c:word]")
     }
 
     @Test func setsAndRemovesALink() {

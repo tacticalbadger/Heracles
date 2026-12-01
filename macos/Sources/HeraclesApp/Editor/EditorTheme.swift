@@ -131,6 +131,9 @@ enum EditorTheme {
         if style.strike || isDone {
             attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
         }
+        if style.underline {
+            attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+        }
         if style.code {
             attributes[.foregroundColor] = NSColor.systemRed
             attributes[.backgroundColor] = NSColor.quaternaryLabelColor.withAlphaComponent(0.12)

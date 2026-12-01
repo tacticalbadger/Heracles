@@ -820,6 +820,15 @@ struct EditorThemeTests {
         #expect(shown.attribute(.strikethroughStyle, at: 0, effectiveRange: nil) == nil)
     }
 
+    @Test func underlineShowsAsALineAndSurvivesTheTextView() {
+        var block = p("a", "plain under")
+        block.text.set(.underline, true, in: 6..<11)
+        let shown = EditorTheme.attributedString(for: block)
+        #expect(shown.attribute(.underlineStyle, at: 6, effectiveRange: nil) as? Int == NSUnderlineStyle.single.rawValue)
+        #expect(shown.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil)
+        #expect(EditorTheme.richText(from: shown) == block.text)
+    }
+
     @Test func fontsAndColorsFromElsewhereAreNotMarks() {
         let foreign = NSAttributedString(
             string: "pasted", attributes: [.font: NSFont.boldSystemFont(ofSize: 30), .foregroundColor: NSColor.red])

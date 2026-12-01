@@ -14,7 +14,7 @@ public struct TextLink: Hashable, Sendable {
 
 /// The marks a character can carry.
 public enum TextMark: CaseIterable, Sendable {
-    case bold, italic, strike, code
+    case bold, italic, strike, underline, code
 }
 
 /// How a run of text is marked.
@@ -22,6 +22,7 @@ public struct TextStyle: Hashable, Sendable {
     public var bold: Bool
     public var italic: Bool
     public var strike: Bool
+    public var underline: Bool
     public var code: Bool
     public var link: TextLink?
     /// Marks this editor does not know, kept as they were stored.
@@ -30,12 +31,13 @@ public struct TextStyle: Hashable, Sendable {
     public static let plain = TextStyle()
 
     public init(
-        bold: Bool = false, italic: Bool = false, strike: Bool = false, code: Bool = false,
+        bold: Bool = false, italic: Bool = false, strike: Bool = false, underline: Bool = false, code: Bool = false,
         link: TextLink? = nil, other: [JSONValue] = []
     ) {
         self.bold = bold
         self.italic = italic
         self.strike = strike
+        self.underline = underline
         self.code = code
         self.link = link
         self.other = other
@@ -47,6 +49,7 @@ public struct TextStyle: Hashable, Sendable {
             case .bold: bold
             case .italic: italic
             case .strike: strike
+            case .underline: underline
             case .code: code
             }
         }
@@ -55,6 +58,7 @@ public struct TextStyle: Hashable, Sendable {
             case .bold: bold = newValue
             case .italic: italic = newValue
             case .strike: strike = newValue
+            case .underline: underline = newValue
             case .code: code = newValue
             }
         }
@@ -276,6 +280,7 @@ extension TextStyle {
             case "bold": bold = true
             case "italic": italic = true
             case "strike": strike = true
+            case "underline": underline = true
             case "code": code = true
             case "link":
                 var attrs = mark["attrs"]?.objectValue ?? [:]
@@ -298,6 +303,7 @@ extension TextStyle {
         if code { marks.append(.object(["type": .string("code")])) }
         if italic { marks.append(.object(["type": .string("italic")])) }
         if strike { marks.append(.object(["type": .string("strike")])) }
+        if underline { marks.append(.object(["type": .string("underline")])) }
         return marks + other
     }
 }

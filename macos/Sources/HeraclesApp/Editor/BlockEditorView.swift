@@ -535,30 +535,68 @@ struct SlashCommand: Equatable {
     var detail: String
     var symbol: String
     var target: BlockTarget
+    /// Other words people look for this block by. Each is one lowercase
+    /// word: a space typed after the slash closes the menu.
+    var otherNames: [String] = []
 
-    static let all: [SlashCommand] = [
-        SlashCommand(title: "Text", detail: "Plain paragraph", symbol: "text.alignleft", target: .paragraph),
-        SlashCommand(title: "Heading 1", detail: "Big section heading", symbol: "1.square", target: .heading(1)),
-        SlashCommand(title: "Heading 2", detail: "Medium section heading", symbol: "2.square", target: .heading(2)),
-        SlashCommand(title: "Heading 3", detail: "Smaller section heading", symbol: "3.square", target: .heading(3)),
-        SlashCommand(title: "Heading 4", detail: "Small heading", symbol: "4.square", target: .heading(4)),
-        SlashCommand(title: "Bullet list", detail: "A list with bullets", symbol: "list.bullet", target: .bullet),
-        SlashCommand(title: "Numbered list", detail: "A list with numbers", symbol: "list.number", target: .numbered),
-        SlashCommand(title: "Task list", detail: "Things to tick off", symbol: "checklist", target: .todo),
-        SlashCommand(title: "Quote", detail: "Set a passage apart", symbol: "text.quote", target: .quote),
-        SlashCommand(title: "Callout", detail: "A panel with an icon", symbol: "lightbulb", target: .callout),
-        SlashCommand(title: "Toggle", detail: "Blocks you can fold away", symbol: "chevron.right.square", target: .toggle),
-        SlashCommand(title: "Divider", detail: "A line across the page", symbol: "minus", target: .divider),
-        SlashCommand(title: "Code", detail: "A block of code", symbol: "chevron.left.forwardslash.chevron.right", target: .code),
-    ]
+    static let all: [SlashCommand] = {
+        let headings = [
+            (1, "Big section heading"), (2, "Medium section heading"), (3, "Smaller section heading"), (4, "Small heading"),
+        ].map { level, detail in
+            SlashCommand(
+                title: "Heading \(level)", detail: detail, symbol: "\(level).square", target: .heading(level),
+                otherNames: ["header", "title", "h\(level)"])
+        }
+        let toggleHeadings = (1...3).map { level in
+            SlashCommand(
+                title: "Toggle heading \(level)", detail: "A heading that folds", symbol: "chevron.right.circle",
+                target: .toggleHeading(level), otherNames: ["collapsible", "collapse", "fold", "header"])
+        }
+        return [
+            SlashCommand(
+                title: "Text", detail: "Plain paragraph", symbol: "text.alignleft", target: .paragraph,
+                otherNames: ["paragraph", "plain"])
+        ] + headings + [
+            SlashCommand(
+                title: "Bullet list", detail: "A list with bullets", symbol: "list.bullet", target: .bullet,
+                otherNames: ["unordered", "ul", "dots"]),
+            SlashCommand(
+                title: "Numbered list", detail: "A list with numbers", symbol: "list.number", target: .numbered,
+                otherNames: ["ordered", "ol"]),
+            SlashCommand(
+                title: "Task list", detail: "Things to tick off", symbol: "checklist", target: .todo,
+                otherNames: ["todo", "checkbox", "checklist"]),
+            SlashCommand(
+                title: "Quote", detail: "Set a passage apart", symbol: "text.quote", target: .quote,
+                otherNames: ["blockquote", "citation"]),
+            SlashCommand(
+                title: "Callout", detail: "A panel with an icon", symbol: "lightbulb", target: .callout,
+                otherNames: ["note", "info", "tip", "warning", "panel"]),
+            SlashCommand(
+                title: "Toggle", detail: "Blocks you can fold away", symbol: "chevron.right.square", target: .toggle,
+                otherNames: ["collapsible", "collapse", "fold", "expand", "details"]),
+        ] + toggleHeadings + [
+            SlashCommand(
+                title: "Divider", detail: "A line across the page", symbol: "minus", target: .divider,
+                otherNames: ["separator", "line", "rule", "hr"]),
+            SlashCommand(
+                title: "Code", detail: "A block of code", symbol: "chevron.left.forwardslash.chevron.right", target: .code,
+                otherNames: ["snippet", "pre"]),
+        ]
+    }()
 
-    /// The commands whose names match what was typed after the slash.
+    /// The commands that match what was typed after the slash: those whose
+    /// title begins with it, then those whose title holds it, then those
+    /// another of their names begins with.
     static func matching(_ query: String) -> [SlashCommand] {
         let query = query.lowercased()
         guard !query.isEmpty else { return all }
         let starts = all.filter { $0.title.lowercased().hasPrefix(query) }
         let contains = all.filter { !$0.title.lowercased().hasPrefix(query) && $0.title.lowercased().contains(query) }
-        return starts + contains
+        let byOtherName = all.filter { command in
+            !command.title.lowercased().contains(query) && command.otherNames.contains { $0.hasPrefix(query) }
+        }
+        return starts + contains + byOtherName
     }
 }
 

@@ -299,7 +299,9 @@ struct EditorShortcutTests {
         #expect(harness.editor.slashCommands.count == SlashCommand.all.count)
         #expect(!harness.editor.page.slashMenu.isHidden)
         harness.type("hea")
-        #expect(harness.editor.slashCommands.map(\.title) == ["Heading 1", "Heading 2", "Heading 3", "Heading 4"])
+        #expect(harness.editor.slashCommands.map(\.title) == [
+            "Heading 1", "Heading 2", "Heading 3", "Heading 4", "Toggle heading 1", "Toggle heading 2", "Toggle heading 3",
+        ])
         harness.press(#selector(NSResponder.moveDown(_:)))
         harness.press(returnKey)
         #expect(harness.outline == "h2#a")

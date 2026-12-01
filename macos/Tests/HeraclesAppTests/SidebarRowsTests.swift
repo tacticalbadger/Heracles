@@ -81,3 +81,110 @@ struct SidebarRowsTests {
         #expect(rows.filter(\.isHeading).map(\.id) == ["heading:favorites", "tree:nb-1", "tree:nb-2", "heading:archive", "heading:trash"])
     }
 }
+
+/// Where a dragged note lands. The sidebar's top rows here are Favorites
+/// (0), nb-1 (1), nb-2 (2), Archive (3) and Trash (4), and nb-1 holds
+/// section[page-a[child] page-b page-c], list and board.
+struct SidebarDropTests {
+    private let library = sidebarLibrary()
+    private var rows: [SidebarRow] { SidebarRow.rows(for: library) }
+
+    private func land(_ noteID: String, in target: String?, at index: Int?, library: Library? = nil) -> SidebarLanding? {
+        let library = library ?? self.library
+        let rows = SidebarRow.rows(for: library)
+        guard let dragged = library.note(noteID) else { return nil }
+        let row = target.flatMap { id in flattened(rows).first { $0.id == id } }
+        if target != nil, row == nil { return nil }
+        return SidebarDrop.landing(of: dragged, in: row, at: index, rows: rows, library: library)
+    }
+
+    private func landing(_ parent: String?, before: String?, in shown: String?, at index: Int?) -> SidebarLanding {
+        SidebarLanding(parentID: parent, beforeID: before, shownIn: shown, shownAt: index)
+    }
+
+    @Test func betweenTwoRowsItGoesBeforeTheOneBelow() {
+        #expect(land("loose", in: "tree:section", at: 1) == landing("section", before: "page-b", in: "tree:section", at: 1))
+        #expect(land("loose", in: "tree:section", at: 0) == landing("section", before: "page-a", in: "tree:section", at: 0))
+        // Past the last row is the end.
+        #expect(land("loose", in: "tree:section", at: 3) == landing("section", before: nil, in: "tree:section", at: 3))
+    }
+
+    @Test func onARowThatHoldsNotesItGoesInsideAtTheEnd() {
+        #expect(land("loose", in: "tree:section", at: nil) == landing("section", before: nil, in: "tree:section", at: nil))
+        #expect(land("loose", in: "tree:page-b", at: nil) == landing("page-b", before: nil, in: "tree:page-b", at: nil))
+        #expect(land("loose", in: "tree:nb-1", at: nil) == landing("nb-1", before: nil, in: "tree:nb-1", at: nil))
+    }
+
+    @Test func onAToDoListOrTheBoardItGoesAfterIt() {
+        // They show a board, not what is under them, so nothing is put inside.
+        #expect(land("loose", in: "tree:list", at: nil) == landing("nb-1", before: "board", in: "tree:nb-1", at: 2))
+        #expect(land("loose", in: "tree:board", at: nil) == landing("nb-1", before: nil, in: "tree:nb-1", at: 3))
+        #expect(land("loose", in: "tree:list", at: 0) == nil)
+    }
+
+    @Test func atTheTopItGoesToTheEndOfTheNotebookAbove() {
+        #expect(land("loose", in: nil, at: 2) == landing("nb-1", before: nil, in: "tree:nb-1", at: nil))
+        #expect(land("page-b", in: nil, at: 3) == landing("nb-2", before: nil, in: "tree:nb-2", at: nil))
+        #expect(land("page-b", in: nil, at: 5) == landing("nb-2", before: nil, in: "tree:nb-2", at: nil))
+        // Above the first notebook there is none above: the first one.
+        #expect(land("page-b", in: nil, at: 0) == landing("nb-1", before: nil, in: "tree:nb-1", at: nil))
+        #expect(land("page-b", in: nil, at: 1) == landing("nb-1", before: nil, in: "tree:nb-1", at: nil))
+    }
+
+    @Test func neverInsideItselfOrWhatIsUnderIt() {
+        #expect(land("page-a", in: "tree:page-a", at: nil) == nil)
+        #expect(land("page-a", in: "tree:child", at: nil) == nil)
+        #expect(land("section", in: "tree:page-a", at: 0) == nil)
+        #expect(land("section", in: "tree:section", at: 1) == nil)
+    }
+
+    @Test func movedDownAmongItsNeighboursItLandsWhereTheLineShowed() {
+        // The rows it is counted against still hold it.
+        #expect(land("page-a", in: "tree:section", at: 2) == landing("section", before: "page-c", in: "tree:section", at: 2))
+        #expect(land("page-a", in: "tree:section", at: 3) == landing("section", before: nil, in: "tree:section", at: 3))
+        #expect(land("page-c", in: "tree:section", at: 0) == landing("section", before: "page-a", in: "tree:section", at: 0))
+    }
+
+    @Test func letGoWhereItIsItStaysThere() {
+        // Just above itself and just below itself are the same place.
+        #expect(land("page-b", in: "tree:section", at: 1) == landing("section", before: "page-c", in: "tree:section", at: 1))
+        #expect(land("page-b", in: "tree:section", at: 2) == landing("section", before: "page-c", in: "tree:section", at: 2))
+        #expect(land("page-c", in: "tree:section", at: 2) == landing("section", before: nil, in: "tree:section", at: 2))
+        #expect(land("nb-1", in: nil, at: 1) == landing(nil, before: "nb-2", in: nil, at: 1))
+        #expect(land("nb-2", in: nil, at: 2) == landing(nil, before: nil, in: nil, at: 2))
+    }
+
+    @Test func nothingGoesIntoFavoritesArchiveOrTrash() {
+        for target in ["heading:favorites", "favorites:page-a", "heading:archive", "archive:old", "heading:trash", "trash:gone"] {
+            #expect(land("loose", in: target, at: nil) == nil, "\(target)")
+            #expect(land("loose", in: target, at: 0) == nil, "\(target)")
+            #expect(land("nb-2", in: target, at: nil) == nil, "\(target)")
+        }
+    }
+
+    @Test func aNotebookGoesAmongTheNotebooks() {
+        #expect(land("nb-2", in: nil, at: 1) == landing(nil, before: "nb-1", in: nil, at: 1))
+        #expect(land("nb-1", in: nil, at: 3) == landing(nil, before: nil, in: nil, at: 3))
+        // Not above Favorites and not below Archive: the nearest place among the notebooks.
+        #expect(land("nb-2", in: nil, at: 0) == landing(nil, before: "nb-1", in: nil, at: 1))
+        #expect(land("nb-1", in: nil, at: 5) == landing(nil, before: nil, in: nil, at: 3))
+    }
+
+    @Test func aNotebookHeldOverAnotherGoesAfterIt() {
+        let three = Library(notes: [
+            sidebarNote("nb-1", .notebook, at: 0), sidebarNote("nb-2", .notebook, at: 1), sidebarNote("nb-3", .notebook, at: 2),
+            sidebarNote("page", in: "nb-1"),
+        ])
+        #expect(land("nb-3", in: "tree:nb-1", at: nil, library: three) == landing(nil, before: "nb-2", in: nil, at: 1))
+        #expect(land("nb-3", in: "tree:page", at: nil, library: three) == landing(nil, before: "nb-2", in: nil, at: 1))
+        #expect(land("nb-3", in: "tree:nb-1", at: 0, library: three) == landing(nil, before: "nb-2", in: nil, at: 1))
+        // On itself, or among its own rows, is nowhere.
+        #expect(land("nb-1", in: "tree:nb-1", at: nil, library: three) == nil)
+        #expect(land("nb-1", in: "tree:page", at: nil, library: three) == nil)
+    }
+
+    @Test func aNoteInArchiveOrTrashDoesNotMove() {
+        #expect(land("old", in: "tree:nb-2", at: nil) == nil)
+        #expect(land("gone", in: "tree:nb-2", at: nil) == nil)
+    }
+}

@@ -326,6 +326,41 @@ struct TurnIntoTests {
         #expect(result.selection == "a|0")
     }
 
+    @Test func aToggleHeadingIsAHeadingInsideANewToggle() {
+        var result = edit(doc(p("a", "Text"))) { $0.turn("a", into: .toggleHeading(2), ids: &$1) }
+        #expect(result.outline == "toggle#n1\n  h2#a Text")
+        #expect(result.selection == "a|0")
+        // What was nested under a list item is what the toggle folds.
+        result = edit(doc(bullet("a", "A", [bullet("b", "B")]), p("z"))) { $0.turn("a", into: .toggleHeading(1), ids: &$1) }
+        #expect(result.outline == "toggle#n1\n  h1#a A\n  bullet#b B\np#z")
+        result = edit(doc(code("a", "let x"))) { $0.turn("a", into: .toggleHeading(3), ids: &$1) }
+        #expect(result.outline == "toggle#n1\n  h3#a let x")
+    }
+
+    @Test func aToggleHeadingKeepsOnlyAHeadingsAttributes() throws {
+        var document = doc(todo("a", "T", checked: true))
+        var ids = BlockIDs.sequential()
+        _ = document.turn("a", into: .toggleHeading(2), ids: &ids)
+        let heading = try #require(document.blocks[0].children.first)
+        #expect(heading.attrs == ["level": .number(2)])
+        #expect(heading.paragraphID == nil)
+    }
+
+    @Test func aContainerBecomesAToggleWithItsFirstBlockAsTheHeading() {
+        var result = edit(doc(quote("q", [p("a", "A"), p("b", "B")]))) { $0.turn("q", into: .toggleHeading(2), ids: &$1) }
+        #expect(result.outline == "toggle#q\n  h2#a A\n  p#b B")
+        #expect(result.selection == "a|0")
+        // A closed toggle comes out open.
+        result = edit(doc(toggle("t", open: false, [p("a", "A")]))) { $0.turn("t", into: .toggleHeading(1), ids: &$1) }
+        #expect(result.outline == "toggle#t\n  h1#a A")
+        // A first block with no text is left as it is.
+        result = edit(doc(quote("q", [divider("d"), p("a", "A")]))) { $0.turn("q", into: .toggleHeading(1), ids: &$1) }
+        #expect(result.outline == "toggle#q\n  divider#d\n  p#a A")
+        // A row of columns is not something a heading can fold.
+        result = edit(doc(columns("r", [column("c", [p("a", "A")])]))) { $0.turn("r", into: .toggleHeading(1), ids: &$1) }
+        #expect(result.outline == "columns#r\n  column#c\n    p#a A")
+    }
+
     @Test func turnsTextIntoCodeAndBack() {
         var document = doc(p("a", "let x"))
         document.blocks[0].text.set(.bold, true, in: 0..<3)

@@ -892,17 +892,20 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
 
     // MARK: The block menu
 
+    /// What a block's "Turn Into" menu offers, in order.
+    static let turnIntoChoices: [(title: String, target: BlockTarget)] = [
+        ("Text", .paragraph), ("Heading 1", .heading(1)), ("Heading 2", .heading(2)), ("Heading 3", .heading(3)),
+        ("Bullet List", .bullet), ("Numbered List", .numbered), ("Task List", .todo), ("Quote", .quote),
+        ("Callout", .callout), ("Toggle", .toggle), ("Toggle Heading 1", .toggleHeading(1)),
+        ("Toggle Heading 2", .toggleHeading(2)), ("Toggle Heading 3", .toggleHeading(3)), ("Code", .code),
+    ]
+
     func showBlockMenu(for id: String, at point: NSPoint) {
         guard let block = document.block(id) else { return }
         let menu = NSMenu()
         if block.hasText || block.kind == .quote || block.kind == .callout || block.kind == .toggle {
             let turnInto = NSMenu()
-            let choices: [(String, BlockTarget)] = [
-                ("Text", .paragraph), ("Heading 1", .heading(1)), ("Heading 2", .heading(2)), ("Heading 3", .heading(3)),
-                ("Bullet List", .bullet), ("Numbered List", .numbered), ("Task List", .todo), ("Quote", .quote),
-                ("Callout", .callout), ("Toggle", .toggle), ("Code", .code),
-            ]
-            for (title, target) in choices {
+            for (title, target) in Self.turnIntoChoices {
                 turnInto.addItem(ActionMenuItem(title) { [weak self] in self?.turn(id, into: target) })
             }
             let item = NSMenuItem(title: "Turn Into", action: nil, keyEquivalent: "")

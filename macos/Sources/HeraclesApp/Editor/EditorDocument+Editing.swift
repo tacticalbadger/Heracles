@@ -6,6 +6,9 @@ public enum BlockTarget: Hashable, Sendable {
     case heading(Int)
     case bullet, numbered, todo
     case quote, callout, toggle
+    /// A toggle whose first block is a heading of this level: a heading
+    /// that folds what is under it.
+    case toggleHeading(Int)
     case code
     case divider
 }
@@ -296,7 +299,15 @@ extension EditorDocument {
         if block.isContainer {
             guard block.kind != .columns, block.kind != .column else { return .none }
             let inside = EditorDocument(blocks: block.children).stops.first
-            if let kind = containers[target] {
+            if case .toggleHeading(let level) = target {
+                block.kind = .toggle
+                block.attrs = [:]
+                // A closed toggle shows its first block, so that is the heading.
+                if let first = block.children.first, first.hasText {
+                    block.children.replaceSubrange(0...0, with: Self.heading(first, level: level))
+                }
+                self[path] = block
+            } else if let kind = containers[target] {
                 block.kind = kind
                 block.attrs = [:]
                 self[path] = block
@@ -308,6 +319,10 @@ extension EditorDocument {
         }
         guard block.hasText else { return .none }
 
+        if case .toggleHeading(let level) = target {
+            self[path] = Block(id: ids.make(), kind: .toggle, children: Self.heading(block, level: level))
+            return .caret(id, 0)
+        }
         if let kind = containers[target] {
             self[path] = Block(id: ids.make(), kind: kind, children: [block])
             return .caret(id, 0)
@@ -347,10 +362,18 @@ extension EditorDocument {
                 block.children = []
             }
             withSiblings(of: path) { siblings, index in siblings.replaceSubrange(index...index, with: [block] + after) }
-        case .quote, .callout, .toggle:
+        case .quote, .callout, .toggle, .toggleHeading:
             break
         }
         return .caret(id, 0)
+    }
+
+    /// A block with text as a heading, and after it what was nested in the
+    /// block: only a list item can hold blocks.
+    private static func heading(_ block: Block, level: Int) -> [Block] {
+        var heading = Block(id: block.id, kind: .heading, text: block.text)
+        heading.level = level
+        return [heading] + block.children
     }
 
     // MARK: Removing and copying

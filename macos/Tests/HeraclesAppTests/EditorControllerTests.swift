@@ -579,6 +579,22 @@ struct EditorBlockActionTests {
         #expect(harness.text("a").isCode)
     }
 
+    @Test func turnIntoOffersTheToggleHeadingsAfterToggle() {
+        let titles = BlockEditorController.turnIntoChoices.map(\.title)
+        #expect(titles.firstIndex(of: "Toggle Heading 1") == titles.firstIndex(of: "Toggle").map { $0 + 1 })
+        #expect(titles.firstIndex(of: "Toggle Heading 2") == titles.firstIndex(of: "Toggle").map { $0 + 2 })
+        #expect(titles.firstIndex(of: "Toggle Heading 3") == titles.firstIndex(of: "Toggle").map { $0 + 3 })
+    }
+
+    @Test func aToggleHeadingKeepsTheCaretWhereItWasInTheText() {
+        let harness = EditorHarness(p("a", "Hello"))
+        harness.caret("a", 3)
+        harness.editor.turnCurrentBlock(into: .toggleHeading(2))
+        #expect(harness.outline == "toggle#n1\n  h2#a Hello")
+        #expect(harness.selection == "a|3")
+        #expect(harness.focused === harness.text("a"))
+    }
+
     @Test func aRevealedBlockIsFoundByEitherOfAListItemsIds() {
         let harness = EditorHarness(p("a", "A"), toggle("g", open: false, [p("s", "S"), bullet("b", "B")]))
         #expect(harness.editor.reveal("a"))

@@ -10,10 +10,12 @@ the first that updates itself, and the last installed by hand.
 
 Since 0.5.0, and in no published version yet: underline, a heading that
 folds, and a slash menu that scrolls and finds a block by more than its
-title (see [The native editor](#the-native-editor)). They are the first of
-six pieces planned for the next version. The other five are dragging in
-the sidebar, an emoji picker, tables, links to pages and sections, and
-attachments, each to have a design of its own in `docs/superpowers/specs/`.
+title (see [The native editor](#the-native-editor)), and a sidebar whose
+notes and notebooks are dragged to a new place (see
+[The sidebar](#the-sidebar)). They are the first two of six pieces planned
+for the next version. The other four are an emoji picker, tables, links to
+pages and sections, and attachments, each to have a design of its own in
+`docs/superpowers/specs/`.
 
 New in 0.5.0: what the Windows app could do and this one could not (see
 [The Windows app](#the-windows-app) below), and a board for GitHub issues
@@ -52,10 +54,12 @@ across a library that it left behind.
   talks to no network and never sees the sign-in.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 409 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 458 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
-- Sidebar with notebooks, nested notes, favorites, archive, trash, and search.
+- Sidebar with notebooks, nested notes, favorites, archive, trash, and
+  search. Its notes and notebooks are dragged to a new place. See
+  [The sidebar](#the-sidebar) below.
 - Panes and tabs: splits within splits, draggable dividers, tabs that move
   between panes, ⌘-click to open beside. The layout is kept per window.
 - A native block editor. The first two previews showed a web editor in a
@@ -174,6 +178,44 @@ Choices made in it:
   `text-decoration` style, but not from a style on a link or on what is
   inside one, which is how pages draw their links. Markdown has no
   underline: an export writes `<u>…</u>` and an import reads it back.
+
+## The sidebar
+
+Built from `docs/superpowers/specs/2026-12-01-sidebar-dragging-design.md`.
+The owner asked for dragging twice and did not want more questions, so
+that design was not put to them first: its calls are there to be corrected.
+
+- **The list is the system's outline view** (`NSOutlineView`), not a SwiftUI
+  list. A drop between two rows of a tree, the line that shows where, rows
+  that open under a drag that waits, and scrolling during a drag are the
+  outline view's own. What it asks of the app is three calls, which a test
+  can make with a pasteboard of its own, and the window check makes in the
+  running app.
+- **What the sidebar lists and where a drag lands are plain values**
+  (`SidebarRows.swift`), worked out with no view: the rows from the
+  library, and from a row and a place among its rows, the note to go
+  inside and the neighbour to go before.
+- **The rules of a drop.** A notebook goes only among notebooks. Anything
+  else goes inside a notebook, a section or a page. Nothing goes inside a
+  to-do list or the GitHub board, which show a board and not what is under
+  them: let go on one, a note lands beside it, and the line is drawn
+  there. Nothing goes inside itself. The core would take any of these, so
+  the app is what refuses them.
+- **A drag is carried under a name of its own**
+  (`com.heracles.notes.sidebar-note`), and as nothing else. Nothing but the
+  sidebar takes it, and dropped on a text field it types nothing.
+- **Favorites, Archive and Trash are not arranged by dragging**, and take
+  no drops. Favorites are in the order of their titles, with no order
+  stored. A row under Favorites can be picked up, and moves the note.
+- **The menus are described once**, as plain values (`SidebarMenu.swift`).
+  The outline view draws them as its own menu and the search results as a
+  SwiftUI menu.
+- **The search field is the app's own.** SwiftUI puts one above a list of
+  its own in a sidebar, and stopped when the list became the outline view.
+  The app's field declines the keyboard unless a click or a key is being
+  handled, so that a window which opens does not start out in it.
+- **The outline stays under the search results**, unseen, so that what was
+  open in it is still open when the search is cleared.
 
 ## Choices
 
@@ -329,8 +371,10 @@ repository's notes.
 - Selecting text across blocks, and dragging out a rectangle to select
   blocks.
 - Resizing an image. It is shown at its own size, or as wide as the text.
-- Per-section sort modes in the sidebar, and dragging notes in the sidebar
-  to reorder them. Notes move through the "Move to Notebook" menu.
+- In the sidebar: sort modes for a section, an order of one's own for
+  Favorites, dragging a note onto Trash, Archive or Favorites, dragging
+  more than one note at a time, dragging a note out of the sidebar into a
+  pane or a note, and undo for a move.
 - Moving a subtask under a different task. A subtask can be promoted to a
   card.
 - HTML export.
@@ -394,6 +438,28 @@ well as for opening notes.
   task's window, and quitting with a title or a task's field half typed,
   which is meant to keep it. Nor has a copy of 0.4.0 with windows open been
   replaced by this version to see what it starts with.
+- **Nobody has dragged anything in the sidebar.** Nothing that built it can
+  move a mouse. What was checked instead: the rules of where a note lands,
+  on their own (the tests failed first); the outline view itself, on a
+  real library, by making the three calls AppKit makes during a drag, with
+  a pasteboard of the test's own; and in the built app, where
+  `macos/window-check.sh` puts the same calls to the running window's
+  sidebar and finds the note moved in the library and in the rows, the
+  section opened to show it, a drop of a section into itself refused, and
+  a chosen row's note opened in that window. The window was drawn before
+  and after and the two sidebars laid side by side, and drawn again with
+  the tree open and with a search typed (`sidebar-open`, `search`). Never
+  done: picking a row up with a mouse, and so seeing whether a notebook's
+  heading can be picked up at all (AppKit says its row may be dragged, and
+  the headings of other apps' sidebars are not); the line that shows a
+  drop, and the row lit when a drop is on it; a row opening under a drag
+  that waits; a right-click bringing up a row's menu; arrow keys moving
+  through the list; typing in the search field, clicking into it, and
+  whether a window that opens really leaves the keyboard out of it; the
+  sidebar in the light style and in a window that has the keyboard, where
+  its unselected rows were drawn brighter than the old list drew them; and
+  VoiceOver, which the outline view should serve better than the list did
+  and has not been heard.
 - **Underline, toggle headings and the slash menu's scrolling were checked
   by tests and pictures, and not by hand.** The tests drive the real text
   views and the real menu in a window nobody sees: ⌘U as the text view

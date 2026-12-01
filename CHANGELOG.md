@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The sidebar can be arranged by dragging.** Any note in a notebook can
+  be picked up: a section, a page, a to-do list, the GitHub board, and the
+  notebook itself, by its heading. Let go between two rows, it goes there.
+  Let go on a notebook, a section or a page, it goes inside at the end, and
+  that row opens to show it. A notebook moves among the notebooks. A row
+  under Favorites moves the note itself. Nothing goes inside itself, or
+  inside a to-do list or the GitHub board, which show a board and not what
+  is under them: let go on one, a note lands beside it. Favorites, Archive
+  and Trash keep their own order and take no drops.
 - **Underline.** ⌘U, Format ▸ Underline, and Underline in the menu on
   selected text. Underlined text keeps its underline when it is pasted or
   imported from HTML. Markdown has no underline, so an export writes it as
@@ -21,7 +30,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   title: "collapsible" and "fold" for a toggle, "separator" and "line" for
   a divider, "header" for a heading, "checkbox" for a task list.
 - `--snapshot` also draws the `/` menu with every block in it
-  (`editor-menu-all`).
+  (`editor-menu-all`), the sidebar with its tree open (`sidebar-open`) and
+  the sidebar with a search typed into it (`search`).
+- `macos/window-check.sh` drags in the running app's sidebar, by putting a
+  drag to it the way the system does, and checks where the note ended up.
+
+### Changed
+
+- The sidebar's list is the system's outline view, in place of a SwiftUI
+  list, which is what lets its rows be dragged. The search field above it
+  is the app's own. Both are meant to look and work as they did. (Not yet
+  tried by hand: see `docs/status.md`.)
 
 ### Fixed
 

@@ -259,6 +259,36 @@ fn inline_code_with_backticks_uses_a_longer_marker() {
 }
 
 #[test]
+fn underline_is_written_as_html_and_read_back() {
+    let markdown = markdown_of("<p>plain <u>under</u> <u><strong>both</strong></u></p>");
+    assert_eq!(markdown, "plain <u>under</u> <u>**both**</u>\n");
+    assert_eq!(
+        blocks(&markdown),
+        json!([{"type": "paragraph", "content": [
+            text("plain "),
+            {"type": "text", "text": "under", "marks": [{"type": "underline"}]},
+            text(" "),
+            {"type": "text", "text": "both", "marks": [{"type": "bold"}, {"type": "underline"}]},
+        ]}])
+    );
+    // An underline on nothing but a space has nothing to draw under.
+    assert_eq!(markdown_of("<p>a<u> </u>b</p>"), "a b\n");
+}
+
+#[test]
+fn a_wholly_underlined_line_is_still_a_paragraph() {
+    // A line that opens with a tag must not be read back as raw HTML.
+    let markdown = markdown_of("<p><u>All of it</u></p>");
+    assert_eq!(markdown, "<u>All of it</u>\n");
+    assert_eq!(
+        blocks(&markdown),
+        json!([{"type": "paragraph", "content": [
+            {"type": "text", "text": "All of it", "marks": [{"type": "underline"}]}
+        ]}])
+    );
+}
+
+#[test]
 fn a_document_survives_export_and_import() {
     let markdown = concat!(
         "# Trip\n\n",

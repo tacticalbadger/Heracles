@@ -22,8 +22,7 @@ public struct RootView: View {
     public var body: some View {
         @Bindable var model = model
         NavigationSplitView {
-            SidebarView(selection: sidebarSelection, searchText: searchText)
-                .searchable(text: $searchText, placement: .sidebar, prompt: "Search notes")
+            SidebarView(selection: sidebarSelection, searchText: $searchText)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 260)
                 .toolbar {
                     ToolbarItem {

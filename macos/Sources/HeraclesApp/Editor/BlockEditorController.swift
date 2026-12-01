@@ -1293,7 +1293,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
 }
 
 /// A menu item that runs a closure.
-private final class ActionMenuItem: NSMenuItem {
+final class ActionMenuItem: NSMenuItem {
     private let run: () -> Void
 
     init(_ title: String, _ run: @escaping () -> Void) {

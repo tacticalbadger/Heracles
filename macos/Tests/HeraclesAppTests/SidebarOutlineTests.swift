@@ -190,6 +190,8 @@ struct SidebarOutlineTests {
         #expect(harness.shown.dropFirst(3).prefix(4) == ["tree:Travel", "tree:Alpha", "tree:Beta", "tree:Gamma"])
         #expect(try harness.title(of: .tree, harness.alpha) == "Alpha")
         #expect(try harness.title(of: .tree, harness.notebook) == "NB")
+        // A list that fits shows no scroll bar.
+        #expect(harness.controller.scrollView.autohidesScrollers)
     }
 
     @Test func whatIsOpenAndSelectedStaysSoWhenTheLibraryChanges() throws {
@@ -258,6 +260,51 @@ struct SidebarOutlineTests {
         #expect(!harness.controller.outlineView(outline, shouldSelectItem: favorites))
         #expect(!harness.controller.outlineView(outline, shouldSelectItem: notebook))
         #expect(harness.controller.outlineView(outline, shouldSelectItem: section))
+    }
+}
+
+@MainActor
+struct SidebarOutlineMenuTests {
+    /// A menu's titles, with a dash for a separator.
+    private func titles(_ menu: NSMenu) -> [String] {
+        menu.items.map { $0.isSeparatorItem ? "—" : $0.title }
+    }
+
+    @Test func aRowsMenuIsBuiltFromItsEntries() throws {
+        let harness = try SidebarHarness()
+        harness.model.setFavorited(harness.alpha.id, true)
+        let notebooks = [harness.notebook]
+        var done: [SidebarAction] = []
+        harness.controller.menuEntries = { SidebarMenuEntry.entries(for: $0, notebooks: notebooks) }
+        harness.controller.perform = { done.append($0) }
+        harness.show()
+
+        let menu = try #require(harness.controller.menu(for: try harness.item(.tree, harness.travel)))
+        #expect(titles(menu) == [
+            "New Page Inside", "New To-Do List Inside", "—", "Rename…", "Duplicate", "Add to Favorites", "Copy Link",
+            "Move to Notebook", "—", "Archive", "Move to Trash",
+        ])
+        // The notebooks to move to are a menu of their own.
+        let move = try #require(menu.items.first { $0.title == "Move to Notebook" })
+        #expect(move.submenu.map(titles) == ["NB"])
+        // Choosing an item does what its entry says.
+        func take(_ item: NSMenuItem) { _ = item.target?.perform(item.action, with: item) }
+        take(try #require(menu.items.first { $0.title == "Move to Trash" }))
+        take(try #require(move.submenu?.items.first))
+        #expect(done == [.trash(harness.travel.id), .move(harness.travel.id, toNotebook: harness.notebook.id)])
+
+        // A notebook's heading has the notebook's menu, and a heading that is no note has none.
+        let heading = try #require(harness.controller.menu(for: try harness.item(.tree, harness.notebook)))
+        #expect(titles(heading).first == "New Page")
+        #expect(harness.controller.menu(for: try #require(harness.controller.item(for: "heading:favorites"))) == nil)
+    }
+
+    @Test func theOutlineViewAsksForItsMenuWhenARowIsRightClicked() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        // AppKit fills the outline view's own menu for the row under the click.
+        let menu = try #require(harness.outline.menu)
+        #expect(menu.delegate === harness.controller)
     }
 }
 
@@ -389,5 +436,57 @@ struct SidebarDraggingTests {
         #expect(harness.outline.registeredDraggedTypes == [.sidebarNote])
         // A drop is shown the way a sidebar shows one: the row it goes in lit, or a line between two.
         #expect(harness.outline.draggingDestinationFeedbackStyle == .sourceList)
+    }
+}
+
+/// The search field over the sidebar. The sidebar's list is not a SwiftUI
+/// list any more, so the field SwiftUI used to put above one is the app's own.
+@MainActor
+struct SidebarSearchTests {
+    @MainActor
+    private final class Heard {
+        var texts: [String] = []
+    }
+
+    @Test func whatIsTypedIsHandedOnAsItIsTyped() {
+        let heard = Heard()
+        let search = SidebarSearchController(placeholder: "Search notes") { heard.texts.append($0) }
+        #expect(search.field.placeholderString == "Search notes")
+        search.field.stringValue = "fer"
+        search.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search.field))
+        #expect(heard.texts == ["fer"])
+        // The field's own button empties it and sends its action.
+        search.field.stringValue = ""
+        _ = search.field.target?.perform(search.field.action, with: search.field)
+        #expect(heard.texts == ["fer", ""])
+    }
+
+    @Test func theFieldTakesTheKeyboardWhenAskedAndNotByItself() throws {
+        let search = SidebarSearchController(placeholder: "Search notes") { _ in }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 260, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        search.field.frame = NSRect(x: 10, y: 40, width: 240, height: 22)
+        window.contentView?.addSubview(search.field)
+        // A window that opens hands the keyboard to its first field. The
+        // search field declines: nobody asked to search.
+        window.makeFirstResponder(search.field)
+        #expect(window.firstResponder === window)
+        #expect(search.field.currentEditor() == nil)
+        // A click in it, or a key that moves to it, is asking.
+        let click = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: 20, y: 50), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        search.field.currentEvent = { click }
+        window.makeFirstResponder(search.field)
+        #expect(search.field.currentEditor() != nil)
+    }
+
+    @Test func textSetFromOutsideIsShownAndNotHandedBack() {
+        let heard = Heard()
+        let search = SidebarSearchController(placeholder: "Search notes") { heard.texts.append($0) }
+        search.show("ferry")
+        #expect(search.field.stringValue == "ferry")
+        #expect(heard.texts.isEmpty)
     }
 }

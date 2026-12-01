@@ -28,15 +28,18 @@ final class SidebarItem: NSObject {
 /// that shows it, rows that open under a drag that waits, are the outline
 /// view's own, and what it asks of the app a test can ask too.
 @MainActor
-final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let scrollView = NSScrollView()
     let outlineView: NSOutlineView
 
     /// Called when the person chooses a note's row.
-    var choose: (String) -> Void = { _ in }
+    var choose: @MainActor (String) -> Void = { _ in }
     /// Asked to move a note: its id, the note it goes inside, and the
     /// neighbour it goes before.
-    var move: (_ id: String, _ parentID: String?, _ beforeID: String?) -> Void = { _, _, _ in }
+    var move: @MainActor (_ id: String, _ parentID: String?, _ beforeID: String?) -> Void = { _, _, _ in }
+    /// Asked what the menu of a note's row holds, and told which entry was taken.
+    var menuEntries: @MainActor (Note) -> [SidebarMenuEntry] = { _ in [] }
+    var perform: @MainActor (SidebarAction) -> Void = { _ in }
 
     private var library = Library()
     private var rows: [SidebarRow] = []
@@ -72,8 +75,13 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         outlineView.registerForDraggedTypes([.sidebarNote])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
         outlineView.setDraggingSourceOperationMask([], forLocal: false)
+        // One menu, filled for the row under the click each time it is asked for.
+        let menu = NSMenu()
+        menu.delegate = self
+        outlineView.menu = menu
         scrollView.documentView = outlineView
         scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
     }
@@ -250,6 +258,41 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         return true
     }
 
+    // MARK: Menus
+
+    /// The menu of a row, or `nil` for a heading that is not a note.
+    func menu(for item: SidebarItem) -> NSMenu? {
+        guard let note = item.row.note else { return nil }
+        let menu = NSMenu()
+        fill(menu, with: menuEntries(note))
+        return menu
+    }
+
+    private func fill(_ menu: NSMenu, with entries: [SidebarMenuEntry]) {
+        for entry in entries {
+            if entry.isSeparator {
+                menu.addItem(.separator())
+            } else if !entry.children.isEmpty {
+                let item = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
+                let submenu = NSMenu()
+                fill(submenu, with: entry.children)
+                item.submenu = submenu
+                menu.addItem(item)
+            } else {
+                menu.addItem(ActionMenuItem(entry.title) { [weak self] in
+                    if let action = entry.action { self?.perform(action) }
+                })
+            }
+        }
+    }
+
+    /// A right-click: the menu is the one for the row under it.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard let item = outlineView.item(atRow: outlineView.clickedRow) as? SidebarItem, let note = item.row.note else { return }
+        fill(menu, with: menuEntries(note))
+    }
+
     // MARK: Choosing, opening and closing
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
@@ -318,5 +361,32 @@ final class SidebarCellView: NSTableCellView {
         // A heading that is not a note has no icon to stand beside.
         titleAfterIcon.isActive = row.note != nil
         titleAtEdge.isActive = row.note == nil
+    }
+}
+
+/// The sidebar's outline view, as SwiftUI places it.
+struct SidebarOutline: NSViewRepresentable {
+    let library: Library
+    @Binding var selection: String?
+    let menuEntries: @MainActor (Note) -> [SidebarMenuEntry]
+    let perform: @MainActor (SidebarAction) -> Void
+    let move: @MainActor (_ id: String, _ parentID: String?, _ beforeID: String?) -> Void
+
+    func makeCoordinator() -> SidebarOutlineController {
+        SidebarOutlineController()
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        context.coordinator.scrollView
+    }
+
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        let controller = context.coordinator
+        let selection = $selection
+        controller.choose = { selection.wrappedValue = $0 }
+        controller.menuEntries = menuEntries
+        controller.perform = perform
+        controller.move = move
+        controller.show(library, selected: selection.wrappedValue)
     }
 }

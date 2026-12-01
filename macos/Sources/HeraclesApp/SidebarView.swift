@@ -35,19 +35,33 @@ struct NoteLabel: View {
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @Binding var selection: String?
-    let searchText: String
+    @Binding var searchText: String
     @State private var renaming: Note?
     @State private var newTitle = ""
 
+    private var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
+
     var body: some View {
-        List(selection: $selection) {
-            if searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-                library
-            } else {
-                results
+        VStack(spacing: 0) {
+            SidebarSearchField(text: $searchText)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            ZStack {
+                // The library is listed by the system's outline view, where
+                // a note can be dragged to a new place. It stays while a
+                // search covers it, so that what was open in it stays open.
+                SidebarOutline(
+                    library: model.library, selection: $selection, menuEntries: menuEntries, perform: actions.perform,
+                    move: { model.move($0, to: $1, before: $2) }
+                )
+                .opacity(isSearching ? 0 : 1)
+                .allowsHitTesting(!isSearching)
+                if isSearching {
+                    List(selection: $selection) { results }
+                        .listStyle(.sidebar)
+                }
             }
         }
-        .listStyle(.sidebar)
         .alert("Rename", isPresented: isRenaming, presenting: renaming) { note in
             TextField("Title", text: $newTitle)
             Button("Rename") { model.rename(note.id, to: newTitle) }
@@ -57,40 +71,6 @@ struct SidebarView: View {
 
     private var isRenaming: Binding<Bool> {
         Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
-    }
-
-    @ViewBuilder private var library: some View {
-        if !model.library.favorites.isEmpty {
-            Section("Favorites") {
-                ForEach(model.library.favorites, id: \.id) { note in
-                    row(note)
-                }
-            }
-        }
-        ForEach(model.library.notebooks) { notebook in
-            Section {
-                OutlineGroup(notebook.children, children: \.disclosedChildren) { node in
-                    row(node.note)
-                }
-            } header: {
-                NoteLabel(note: notebook.note)
-                    .contextMenu { noteMenu(notebook.note) }
-            }
-        }
-        if !model.library.archived.isEmpty {
-            Section("Archive") {
-                ForEach(model.library.archived, id: \.id) { note in
-                    row(note)
-                }
-            }
-        }
-        if !model.library.trashed.isEmpty {
-            Section("Trash") {
-                ForEach(model.library.trashed, id: \.id) { note in
-                    row(note)
-                }
-            }
-        }
     }
 
     @ViewBuilder private var results: some View {
@@ -114,12 +94,6 @@ struct SidebarView: View {
         }
     }
 
-    private func row(_ note: Note) -> some View {
-        NoteLabel(note: note)
-            .tag(note.id)
-            .contextMenu { noteMenu(note) }
-    }
-
     private func startRenaming(_ note: Note) {
         newTitle = note.title
         renaming = note
@@ -130,9 +104,12 @@ struct SidebarView: View {
         SidebarActions(model: model, selection: { selection }, select: { selection = $0 }, rename: startRenaming)
     }
 
+    /// What the menu of a note's row holds, here and in the outline view.
+    private func menuEntries(_ note: Note) -> [SidebarMenuEntry] {
+        SidebarMenuEntry.entries(for: note, notebooks: model.library.notebooks.map(\.note))
+    }
+
     private func noteMenu(_ note: Note) -> some View {
-        SidebarMenuItems(
-            entries: SidebarMenuEntry.entries(for: note, notebooks: model.library.notebooks.map(\.note)),
-            perform: actions.perform)
+        SidebarMenuItems(entries: menuEntries(note), perform: actions.perform)
     }
 }

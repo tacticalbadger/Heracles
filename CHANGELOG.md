@@ -5,6 +5,33 @@ All notable changes to Heracles are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Underline.** ⌘U, Format ▸ Underline, and Underline in the menu on
+  selected text. Underlined text keeps its underline when it is pasted or
+  imported from HTML. Markdown has no underline, so an export writes it as
+  `<u>…</u>`, which an import reads back. The underline a web page draws
+  under its links is not taken for one.
+- **Toggle heading 1 to 3**, in the `/` menu and under Turn Into: a
+  heading that folds what is under it. It is a Toggle whose first line is
+  the heading, so nothing about how a note is stored is new.
+- The `/` menu finds a block by the other words for it as well as by its
+  title: "collapsible" and "fold" for a toggle, "separator" and "line" for
+  a divider, "header" for a heading, "checkbox" for a task list.
+- `--snapshot` also draws the `/` menu with every block in it
+  (`editor-menu-all`).
+
+### Fixed
+
+- **The `/` menu shows everything it has.** It drew nine of its rows and
+  gave no sign of the rest, so Callout, Toggle, Divider and Code could only
+  be reached by pressing ↓ past the last row in sight, or by typing their
+  names. The list now scrolls with the wheel and the trackpad, a click
+  chooses the row under the pointer wherever the list is, and a scroll bar
+  is drawn the whole time there are rows out of sight.
+
 ## [0.5.0] - 2026-11-30
 
 A board for GitHub issues. And what the Windows app (0.3.1) could do and

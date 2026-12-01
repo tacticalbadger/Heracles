@@ -1,12 +1,19 @@
 # Status
 
-Updated 2026-11-30. What is built, the choices behind it, what is missing
+Updated 2026-12-01. What is built, the choices behind it, what is missing
 and what has not been checked.
 
 Version 0.5.0, build 8, is the version this describes. It was published on
 2026-11-30 from commit `8cf5696`, and is the first to reach installed
 copies over the air: 0.4.0 (build 7, published from commit `b5559c6`) was
 the first that updates itself, and the last installed by hand.
+
+Since 0.5.0, and in no published version yet: underline, a heading that
+folds, and a slash menu that scrolls and finds a block by more than its
+title (see [The native editor](#the-native-editor)). They are the first of
+six pieces planned for the next version. The other five are dragging in
+the sidebar, an emoji picker, tables, links to pages and sections, and
+attachments, each to have a design of its own in `docs/superpowers/specs/`.
 
 New in 0.5.0: what the Windows app could do and this one could not (see
 [The Windows app](#the-windows-app) below), and a board for GitHub issues
@@ -19,7 +26,7 @@ across a library that it left behind.
 
 ## Built
 
-**The core** (`core/`, Rust, 321 tests via `cargo test`):
+**The core** (`core/`, Rust, 326 tests via `cargo test`):
 
 - SQLite schema with foreign keys, `ON DELETE CASCADE`, WAL, and one write
   transaction per user action. `CHECK` constraints hold the invariants:
@@ -45,7 +52,7 @@ across a library that it left behind.
   talks to no network and never sees the sign-in.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 385 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 409 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and search.
@@ -153,6 +160,20 @@ Choices made in it:
   opened.
 - **No floating toolbar over a selection.** The Format menu, its shortcuts
   and the context menu replace it.
+- **The slash menu is a list that scrolls**, nine rows tall. Through 0.5.0
+  it drew nine of its rows and gave no sign of the rest. Its scroll bar is
+  the kind that is drawn the whole time there are rows out of sight,
+  whatever the system is set to, because the menu has no other way to say
+  so. A block is found by its title first and then by other names for it,
+  each of them one word, since a space closes the menu.
+- **A heading that folds is a Toggle whose first block is a heading.** It
+  is not a heading that hides everything down to the next one. Nothing is
+  stored that an earlier version, or the Windows app, does not know.
+- **Underline is a mark of its own**, stored as `underline` after strike.
+  From HTML it comes from `<u>`, `<ins>` and an underline in a
+  `text-decoration` style, but not from a style on a link or on what is
+  inside one, which is how pages draw their links. Markdown has no
+  underline: an export writes `<u>…</u>` and an import reads it back.
 
 ## Choices
 
@@ -283,6 +304,11 @@ Left as they are, on purpose:
   Swift has, so this core keeps the nested one. `core/uniffi.toml` there is
   read only by the C# generator. Everything else in `core/` is the same,
   file for file.
+- **The Windows app's core has no underline yet.** Since 2026-12-01 this
+  core reads and writes the mark, in `core/src/doc/html.rs` and
+  `core/src/doc/markdown.rs`. Nothing in the change depends on this app,
+  so that repository can take the two files as they are. Until its editor
+  knows the mark it keeps one as a mark it does not know.
 - A task's window comes back when the app starts again, if it was open.
   On Windows it does not.
 - A card or a tab being dragged is carried as text here. Let go over a text
@@ -368,6 +394,23 @@ well as for opening notes.
   task's window, and quitting with a title or a task's field half typed,
   which is meant to keep it. Nor has a copy of 0.4.0 with windows open been
   replaced by this version to see what it starts with.
+- **Underline, toggle headings and the slash menu's scrolling were checked
+  by tests and pictures, and not by hand.** The tests drive the real text
+  views and the real menu in a window nobody sees: ⌘U as the text view
+  hands it over, the menu's rows after the selection wraps to the last one
+  and after the list is scrolled, a click on a row of a scrolled list, and
+  the list coming back into range when a letter leaves fewer rows. The
+  window check found Format ▸ Underline in the built app, and `--snapshot`
+  drew the menu with a few rows and with all of them and its scroll bar
+  (`editor-menu`, `editor-menu-all`). Never done: turning a wheel or a
+  trackpad over the menu, pressing ⌘U or choosing Format ▸ Underline in
+  the running app, and looking at an underlined link, which may look no
+  different from any link. The rule that a link's own underline is not a
+  mark was written from how browsers and Google Docs are known to mark up
+  what they copy, and has not been tried with a real paste from either.
+  The pictures were drawn on a Mac whose scroll bar setting is the system's
+  own, Automatic. The menu was not looked at in the dark style, nor with
+  that setting at When Scrolling.
 - **Nobody has used the app by hand yet.** The windows were checked by
   drawing them offscreen (`--snapshot`), in light and dark, and the editor by
   tests that drive the real text views with keys and the clipboard, in

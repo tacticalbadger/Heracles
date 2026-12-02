@@ -5,6 +5,44 @@ All notable changes to Heracles are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Panes are arranged by dragging.** A pane is picked up by the grip at
+  the start of its row of tabs, with every tab in it. A tab is picked up
+  by itself, as before. Let go on a side of a pane, it takes that half.
+  Let go in the middle, it joins that pane's tabs. Where a pane's edge is
+  also the edge of a group of panes, the last 24 points lead to the side
+  of the whole group, so two panes side by side can have a third across
+  the bottom of both, and the edge of the window is always the whole
+  window's. The half it would take is tinted while it is held. Nothing
+  counts panes, limits how deep they are split, or fixes which way.
+- Split Left and Split Up in a tab's menu, beside Split Right and Split
+  Down.
+- `--snapshot` also draws three panes as dragging arranges them
+  (`panes-arranged`), and a pane held over another with the half it would
+  take tinted (`pane-drop`).
+- `macos/window-check.sh` drags a pane and a tab in the running app, by
+  putting a drag to the view that takes one, and checks how the window's
+  panes are laid out afterwards.
+
+### Changed
+
+- While a tab or a pane is dragged, each pane of its window is covered by
+  what takes the drop. A tab let go over a note lands there. It used to do
+  nothing, or type its own name into a title that was being typed.
+- A pane among others always has its row of tabs, where its grip is, even
+  with no tab in it.
+
+### Fixed
+
+- **A divider in a long row of panes.** No pane could be dragged under 12%
+  of its split. In a row of nine each pane has less than that to begin
+  with, and a divider there jumped to one place and stayed. In a longer
+  row a pane could be given less than no room. The least is now 12%, or a
+  quarter of what the two panes beside the divider have between them.
+
 ## [0.5.2] - 2026-12-02
 
 A sidebar that is arranged by dragging, underline, headings that fold, and

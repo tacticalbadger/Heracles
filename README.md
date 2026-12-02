@@ -21,7 +21,7 @@ What is built, what is missing and what has not been checked is recorded in [`do
 ## Features
 
 - **Notebooks, sections and pages** in a sidebar, nested as deep as you like, with favorites, archive and trash. Trashing, restoring and deleting apply to a page and everything under it.
-- **Panes and tabs.** Split a window right or down, drag the dividers, and drag tabs between panes. Each window remembers its layout, and any number of windows can be open on the same library (**File ▸ New Window**).
+- **Panes and tabs.** Split a window right or down, drag the dividers, and drag tabs between panes. Drag a pane by the grip in its row of tabs, or a tab, to any side of any pane or group of panes: two side by side over one across the bottom, or any other arrangement. Each window remembers its layout, and any number of windows can be open on the same library (**File ▸ New Window**).
 - **Block editor.** Headings, lists, task lists, quotes, callouts, toggles, code blocks, images and column layouts. Each block's text is a system text view, so typing, selection, spelling and dictation work as they do across the Mac.
 - **Markdown as you type**, a slash menu of blocks, and a Format menu with the usual shortcuts.
 - **Blocks you can pick up.** Each block has a handle to drag it, make columns with it, duplicate it, turn it into another kind of block, or copy a link to it. Whole blocks can be selected, copied and moved together.

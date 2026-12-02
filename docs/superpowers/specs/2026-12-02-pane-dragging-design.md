@@ -105,7 +105,9 @@ Nothing is tinted and nothing happens.
 **Afterwards.** What was dragged has the focus. A pane keeps its tabs and
 which of them shows. A pane that gave up its last tab closes. Panes that
 make room share it as the tint showed: half of the pane or group it went
-beside, or of the one pane it went beside in a row.
+beside, or of the one pane it went beside in a row. A pane moved along
+the row it was already in only changes places: every pane keeps the room
+it had.
 
 ## How it is built
 
@@ -135,8 +137,9 @@ beside, or of the one pane it went beside in a row.
 
 - A divider could not be dragged to leave a pane less than 12% of its
   split. With nine panes in a row each has less than that, and the rule
-  gave a pane a negative share. The floor is now 12% or a quarter of the
-  two panes' room, whichever is less.
+  pinned the divider to one place. In a longer row it gave a pane a
+  negative share. The floor is now 12% or a quarter of the two panes'
+  room, whichever is less.
 - Split Left and Split Up join Split Right and Split Down in a tab's menu.
 
 ## Calls made here

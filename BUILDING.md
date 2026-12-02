@@ -69,7 +69,10 @@ Divider, and that a task opens in a window of its own, one for each task,
 which is called what the task is called and closes when the task is deleted
 or its list goes to the trash. Then that File has GitHub Issues, that the
 library's one GitHub board opens in a window, and that the copy, being on a
-library of its own, asks GitHub nothing. The copy's windows show on the
+library of its own, asks GitHub nothing. Last it drags: rows in the
+sidebar, and a pane and a tab among the panes, by putting a drag to the
+views that take one, and it checks where each thing ended up. The copy's
+windows show on the
 screen for a few seconds. It does not take the keyboard, and the app refuses
 `--window-check` anywhere but in such a copy.
 

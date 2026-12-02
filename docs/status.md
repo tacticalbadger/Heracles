@@ -10,6 +10,9 @@ commit `8cf5696`, and was the first to reach installed copies over the
 air: 0.4.0 (build 7, published from commit `b5559c6`) was the first that
 updates itself, and the last installed by hand.
 
+Since 0.5.2, and in no published version yet: panes and tabs are dragged
+to any side of any pane or group of panes (see [Panes](#panes)).
+
 New in 0.5.2: underline, a heading that folds, and a slash menu that
 scrolls and finds a block by more than its title (see
 [The native editor](#the-native-editor)), and a sidebar whose notes and
@@ -56,7 +59,7 @@ across a library that it left behind.
   talks to no network and never sees the sign-in.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 458 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 503 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -64,6 +67,8 @@ and `macos/window-check.sh`):
   [The sidebar](#the-sidebar) below.
 - Panes and tabs: splits within splits, draggable dividers, tabs that move
   between panes, ⌘-click to open beside. The layout is kept per window.
+  A pane or a tab is dragged to any side of any pane or group of panes.
+  See [Panes](#panes) below.
 - A native block editor. The first two previews showed a web editor in a
   web view, and 0.3.0 replaced it. It reads and writes the same block
   JSON, so notes carried over unchanged. See
@@ -219,6 +224,44 @@ that design was not put to them first: its calls are there to be corrected.
 - **The outline stays under the search results**, unseen, so that what was
   open in it is still open when the search is cleared.
 
+## Panes
+
+Built from `docs/superpowers/specs/2026-12-02-pane-dragging-design.md`,
+which was not put to the owner first either: its calls are there to be
+corrected.
+
+- **What is dragged is a tab or a pane** (`PaneDrag`). A pane is picked up
+  by a grip at the start of its row of tabs, which is there when the
+  window has more than one pane.
+- **Where it lands is a place in the layout's tree** (`PaneDropPlace`):
+  among a pane's tabs, or in a pane of its own on one side of a pane or of
+  a split, which is every pane in it. The tree (`PaneTree.swift`) is a
+  value and a drop is a change to it, so the layout a window saves is the
+  same shape as before and 0.5.2 reads it.
+- **Where the pointer leads is arithmetic** (`PaneDropZones.swift`). The
+  outer three tenths of a pane lead to that side and the middle into the
+  pane. Where the pane's edge is the edge of a group of panes laid out the
+  other way, a band 24 points deep leads to the side of the group, one
+  band for each group, the outermost nearest the edge.
+- **A pane put beside one in a row that runs the same way joins the row**,
+  with half of that pane's room. Anywhere else the two make a split of
+  their own. Split Right and Split Down still nest, as they did.
+- **A drop that would change nothing is refused**: a pane on itself, or
+  where it already is. What is arranged is compared, not what the panes
+  are called or how big they are.
+- **A view lies over each pane's note for as long as a drag lasts**
+  (`PaneDropView`, AppKit), and takes the drop. It is in front of what the
+  note has that takes drags, a board's columns among them. AppKit asks it
+  about a drag through calls a test can make, and the window check makes
+  in the running app. Rows of tabs keep SwiftUI's own drop.
+- **Nothing tells the app that a drag ended without a drop.** SwiftUI says
+  when one begins. While one is in flight the window looks at the mouse
+  button every 0.15 s and ends it at the second look that finds the
+  button up, so that nothing is left lying over the panes. A drop ends it
+  at once.
+- **The tint is SwiftUI's**, over a pane or a whole split, and takes no
+  clicks and no drags.
+
 ## Choices
 
 Each is easy to change now and harder later.
@@ -355,9 +398,12 @@ Left as they are, on purpose:
   knows the mark it keeps one as a mark it does not know.
 - A task's window comes back when the app starts again, if it was open.
   On Windows it does not.
-- A card or a tab being dragged is carried as text here. Let go over a text
-  field that is being typed in, it types its own name into the field. The
-  Windows app carries them under a name of their own.
+- A card, a tab or a pane being dragged is carried as text here. Let go
+  over a text field that is being typed in, it types its own name into the
+  field. For a tab or a pane that is now only a field outside its window's
+  panes, the search field or one in another window: the panes themselves
+  are covered while one is dragged. The Windows app carries them under a
+  name of their own.
 
 What this app has and the Windows app does not is recorded in that
 repository's notes.
@@ -377,6 +423,9 @@ repository's notes.
   Favorites, dragging a note onto Trash, Archive or Favorites, dragging
   more than one note at a time, dragging a note out of the sidebar into a
   pane or a note, and undo for a move.
+- With panes: dragging a pane or a tab to another window, moving a pane
+  from the keyboard, dragging a note from the sidebar into a pane, and
+  undo for a move.
 - Moving a subtask under a different task. A subtask can be promoted to a
   card.
 - HTML export.
@@ -448,6 +497,27 @@ well as for opening notes.
   task's window, and quitting with a title or a task's field half typed,
   which is meant to keep it. Nor has a copy of 0.4.0 with windows open been
   replaced by this version to see what it starts with.
+- **Nobody has dragged a pane or a tab.** Nothing that built it can move a
+  mouse. What was checked instead: what the tree does with a drop, where
+  a point in a pane leads, and the window's part, each on its own (the
+  tests failed first); the view that takes a drop, in a window, by the
+  calls AppKit makes during a drag; and in the built app, where
+  `macos/window-check.sh` puts three notes side by side, one of them a
+  board, puts the third across the bottom of the other two through the
+  view over a pane, and finds the tree arranged so and the bottom pane as
+  wide as the two over it. It finds the view in front of everything else
+  at that point that would take a drag of text, the board's own columns
+  included, and absent over a row of tabs. It puts a tab into another
+  pane, has a pane refused beside itself, and sees that a drag ended only
+  by the mouse button leaves nothing over the panes. `--snapshot` draws
+  the arrangement and the tint (`panes-arranged`, `pane-drop`). Never
+  done: picking up a tab or a grip with a mouse, so whether SwiftUI tells
+  the app a drag began, which everything after depends on; a tab let go
+  on a row of tabs, which SwiftUI takes and nothing here could put a drag
+  to (a stand-in for a drag crashed SwiftUI's own drop); the tint
+  following the pointer; the picture that follows the pointer; a drag
+  let go outside the window; and a drag begun in one window and let go in
+  another, which should do nothing.
 - **Nobody has dragged anything in the sidebar.** Nothing that built it can
   move a mouse. What was checked instead: the rules of where a note lands,
   on their own (the tests failed first); the outline view itself, on a

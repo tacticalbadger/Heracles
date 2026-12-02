@@ -3,11 +3,12 @@
 Updated 2026-12-02. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-Version 0.5.3, build 10, is the version this describes. It is not
-published yet: the tree was given its number on 2026-12-02, on a Mac that
-cannot make a release, for the Mac that can to build and publish. The
-published version is 0.5.2 (build 9), published on 2026-12-02 from commit
-`261f6cf`. There is no 0.5.1. The version before that, 0.5.0 (build 8),
+Version 0.5.3, build 10, is the version this describes. It was published
+on 2026-12-02 from commit `d56d003`: the tree was given its number on a
+Mac that cannot make a release, and the Mac that can built and published
+it. The version before it, 0.5.2 (build 9), was published the same day
+from commit `261f6cf`. There is no 0.5.1. The version before that, 0.5.0
+(build 8),
 was published on 2026-11-30 from commit `8cf5696`, and was the first to
 reach installed copies over the air: 0.4.0 (build 7, published from commit
 `b5559c6`) was the first that updates itself, and the last installed by
@@ -468,21 +469,24 @@ well as for opening notes.
   paths from the Mac they were made on, and a published release here
   cannot have its files replaced. Their tags are still in git, and
   `CHANGELOG.md` still says what each one changed.
-- 0.4.0, 0.5.0 and 0.5.2 are notarized: Apple accepted the app and the disk
-  image of each, both tickets are stapled, and Gatekeeper passes the image
-  and the app. For 0.4.0 that was checked from a script, on a copy of the
-  image marked the way macOS marks a download, with the app copied out of
-  it. For 0.5.0 and 0.5.2 it was checked by `macos/release.sh` and
+- 0.4.0, 0.5.0, 0.5.2 and 0.5.3 are notarized: Apple accepted the app and
+  the disk image of each, both tickets are stapled, and Gatekeeper passes
+  the image and the app. For 0.4.0 that was checked from a script, on a
+  copy of the image marked the way macOS marks a download, with the app
+  copied out of it. From 0.5.0 on it was checked by `macos/release.sh` and
   `macos/publish.sh`, on the image as built and on the app unpacked from
   the zip. Nobody has yet opened an image by hand and dragged the app
   across.
-- **0.5.2 was built on a Mac that had not built this tree before.** The
-  work since 0.5.0 came to it from GitHub. Before the release build, on
-  that Mac and on the commit that was published: `cargo test` (327),
-  `swift test` (451) and `macos/test-release-scripts.sh`, all passing. On
-  the notarized build: its self-test, the update rehearsal, and
-  `macos/window-check.sh`, which passed its 36 checks, the drops in the
-  sidebar among them. Nothing was tried by hand for the release.
+- **0.5.2 and 0.5.3 were each built on a Mac that had not built that tree
+  before.** The work since the version before came to it from GitHub.
+  Before each release build, on that Mac and on the commit that was
+  published: `cargo test`, `swift test` and
+  `macos/test-release-scripts.sh`, all passing (327 and 451 tests for
+  0.5.2, 327 and 503 for 0.5.3). On each notarized build: its self-test,
+  the update rehearsal, and `macos/window-check.sh`, which passed its 36
+  checks for 0.5.2, the drops in the sidebar among them, and its 56 for
+  0.5.3, with a pane and a tab dragged among the panes. Nothing was tried
+  by hand for either release.
 - The importer has only been run on databases built by its tests. No real
   library from the original app was on the machine it was written on. Try
   it first with `HERACLES_DATA_DIR` pointing at a copy.
@@ -603,10 +607,15 @@ well as for opening notes.
   all came down from GitHub byte for byte the local ones. The published
   0.5.0 app, unpacked from its zip, names that address as its feed and has
   the bundle identifier of 0.5.2, and the key in it verifies the 0.5.2 zip
-  as GitHub serves it. Not checked as this is written: an update from one
-  published version to the next. No record says an installed 0.4.0 ever
-  took 0.5.0, and the feed now offers 0.5.2 alone, so the first will be an
-  installed 0.4.0 or 0.5.0 taking 0.5.2. The rehearsal reads the two menu
+  as GitHub serves it. For 0.5.3 all of that was done again and held: the
+  rehearsal on the notarized build, the draft's three files against the
+  local ones, the three files as GitHub serves them, byte for byte, and
+  the key, the feed address and the bundle identifier of the published
+  0.5.2 app against the 0.5.3 zip. Not checked as this is written: an
+  update from one published version to the next. No record says an
+  installed copy ever took 0.5.0 or 0.5.2 from the feed, and the feed now
+  offers 0.5.3 alone, so the first will be an installed 0.4.0, 0.5.0 or
+  0.5.2 taking 0.5.3. The rehearsal reads the two menu
   items as the menu draws them (greyed out in a trial run, available and
   ticked otherwise), but nobody has clicked Check for Updates… or seen the
   update window. Also not checked: an update of a copy in a folder its user

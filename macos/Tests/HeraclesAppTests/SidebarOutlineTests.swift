@@ -441,9 +441,11 @@ struct SidebarDraggingTests {
         #expect(refused(section, on: try harness.item(.tree, harness.alpha)))
         // Into Favorites, Archive or Trash.
         let page = try #require(harness.pickUp(try harness.item(.tree, harness.alpha)))
-        #expect(refused(page, on: try #require(harness.controller.item(for: "heading:favorites")), at: 0))
+        let favorites = try #require(harness.controller.item(for: "heading:favorites"))
+        let archive = try #require(harness.controller.item(for: "heading:archive"))
+        #expect(refused(page, on: favorites, at: 0))
         #expect(refused(page, on: try harness.item(.favorites, harness.beta)))
-        #expect(refused(page, on: try #require(harness.controller.item(for: "heading:archive"))))
+        #expect(refused(page, on: archive))
         #expect(refused(page, on: try harness.item(.trash, gone)))
         // What is not a note of this library.
         #expect(refused(DragStandIn("no-such-note", as: .sidebarNote), on: try harness.item(.tree, harness.notebook)))

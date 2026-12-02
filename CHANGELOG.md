@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+To be 0.5.2, build 9, which is what a build of this tree calls itself. It
+is not published. There is no 0.5.1.
+
 ### Added
 
 - **The sidebar can be arranged by dragging.** Any note in a notebook can

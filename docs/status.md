@@ -3,10 +3,14 @@
 Updated 2026-12-01. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-Version 0.5.0, build 8, is the version this describes. It was published on
+Version 0.5.0, build 8, is the published version. It was published on
 2026-11-30 from commit `8cf5696`, and is the first to reach installed
 copies over the air: 0.4.0 (build 7, published from commit `b5559c6`) was
 the first that updates itself, and the last installed by hand.
+
+The tree is numbered 0.5.2, build 9: the next version, which is not
+published. There is no 0.5.1. What is below describes the tree, and says
+where it is ahead of 0.5.0.
 
 Since 0.5.0, and in no published version yet: underline, a heading that
 folds, and a slash menu that scrolls and finds a block by more than its

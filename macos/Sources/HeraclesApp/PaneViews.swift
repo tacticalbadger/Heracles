@@ -1,5 +1,6 @@
 import HeraclesCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The panes of a window, drawn from its tree: splits within splits, down
 /// to the panes themselves.
@@ -8,12 +9,17 @@ struct PaneNodeView: View {
     let workspace: Workspace
 
     var body: some View {
-        switch node {
-        case .leaf(let leaf):
-            PaneLeafView(leaf: leaf, workspace: workspace)
-        case .split(let split):
-            PaneSplitView(split: split, workspace: workspace)
+        Group {
+            switch node {
+            case .leaf(let leaf):
+                PaneLeafView(leaf: leaf, workspace: workspace)
+            case .split(let split):
+                PaneSplitView(split: split, workspace: workspace)
+            }
         }
+        // Where a pane or a tab being dragged would land, on this pane or
+        // on this whole group of panes.
+        .overlay { PaneDropTint(workspace: workspace, nodeID: node.id) }
     }
 }
 
@@ -23,9 +29,7 @@ private struct PaneSplitView: View {
     /// The shares as they were when a divider drag began.
     @State private var ratiosAtDragStart: [Double]?
 
-    private static let dividerThickness: CGFloat = 5
-    /// No pane can be dragged smaller than this share of its split.
-    private static let smallestShare = 0.12
+    private static let dividerThickness = PaneSplit.dividerThickness
 
     var body: some View {
         GeometryReader { geometry in
@@ -66,13 +70,7 @@ private struct PaneSplitView: View {
                         ratiosAtDragStart = start
                         guard room > 0, index + 1 < start.count else { return }
                         let moved = Double((horizontal ? drag.translation.width : drag.translation.height) / room)
-                        // The two panes beside the divider trade space. The rest keep theirs.
-                        let pair = start[index] + start[index + 1]
-                        let first = min(max(start[index] + moved, Self.smallestShare), pair - Self.smallestShare)
-                        var ratios = start
-                        ratios[index] = first
-                        ratios[index + 1] = pair - first
-                        workspace.tree.setRatios(split.id, ratios)
+                        workspace.tree.setRatios(split.id, PaneSplit.resized(start, divider: index, by: moved))
                     }
                     .onEnded { _ in ratiosAtDragStart = nil })
     }
@@ -88,41 +86,89 @@ private struct PaneLeafView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !leaf.tabs.isEmpty {
+            // A pane with no tabs still has the row when it has neighbours:
+            // the grip it is moved by is there.
+            if !leaf.tabs.isEmpty || hasNeighbours {
                 tabStrip
                 Divider()
             }
-            if let note = leaf.activeTab.flatMap({ model.library.note($0) }) {
-                NoteDetailView(note: note, workspace: workspace, leafID: leaf.id)
-            } else {
-                ContentUnavailableView(
-                    "No Note Open", systemImage: "doc.text",
-                    description: Text("Choose a note in the sidebar, or press ⌘K to find one."))
-                    .contentShape(Rectangle())
-                    .onTapGesture { workspace.tree.focus(leaf.id) }
+            Group {
+                if let note = leaf.activeTab.flatMap({ model.library.note($0) }) {
+                    NoteDetailView(note: note, workspace: workspace, leafID: leaf.id)
+                } else {
+                    ContentUnavailableView(
+                        "No Note Open", systemImage: "doc.text",
+                        description: Text("Choose a note in the sidebar, or press ⌘K to find one."))
+                        .contentShape(Rectangle())
+                        .onTapGesture { workspace.tree.focus(leaf.id) }
+                }
             }
+            // Over the note while a pane or a tab is dragged, to take it.
+            .overlay { PaneDropLayer(workspace: workspace, leafID: leaf.id) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var tabStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                ForEach(Array(leaf.tabs.enumerated()), id: \.element) { index, noteID in
-                    if let note = model.library.note(noteID) {
-                        tab(note, at: index)
+        HStack(spacing: 0) {
+            if hasNeighbours {
+                grip
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(Array(leaf.tabs.enumerated()), id: \.element) { index, noteID in
+                        if let note = model.library.note(noteID) {
+                            tab(note, at: index)
+                        }
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // The focused pane's strip is tinted when there is more than one pane.
         .background(isFocused && hasNeighbours ? AnyShapeStyle(.tint.opacity(0.08)) : AnyShapeStyle(.clear))
-        .dropDestination(for: String.self) { items, _ in
-            moveDroppedTab(items, to: leaf.tabs.count)
+        .onDrop(of: [.text], isTargeted: isOver(.tabs(leafID: leaf.id, index: nil))) { _ in
+            workspace.dropPaneDrag(at: .tabs(leafID: leaf.id, index: nil))
         }
+    }
+
+    /// What the pane is picked up by, with every tab in it. There is one
+    /// only when there is somewhere else for the pane to go.
+    private var grip: some View {
+        Image(systemName: PaneGrip.symbol)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(width: 22, height: 24)
+            .padding(.leading, 6)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .onTapGesture { workspace.tree.focus(leaf.id) }
+            .help("Drag to move this pane")
+            .accessibilityLabel("Move Pane")
+            .onDrag { carry(.pane(leafID: leaf.id)) }
+    }
+
+    /// A drag begins: the window is told what is dragged, and the drag
+    /// carries it as text.
+    private func carry(_ drag: PaneDrag) -> NSItemProvider {
+        workspace.beginPaneDrag(drag)
+        return NSItemProvider(object: drag.text as NSString)
+    }
+
+    /// Whether a drag is over a place in this pane's row of tabs: shown
+    /// while it is, if it may land there.
+    private func isOver(_ place: PaneDropPlace) -> Binding<Bool> {
+        Binding(
+            get: { workspace.paneDropPlace == place },
+            set: { over in
+                if over {
+                    workspace.hoverPaneDrag(at: place)
+                } else {
+                    workspace.leavePaneDrop(place)
+                }
+            })
     }
 
     private func tab(_ note: Note, at index: Int) -> some View {
@@ -145,13 +191,15 @@ private struct PaneLeafView: View {
         .background(isActive ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .onTapGesture { workspace.tree.activate(note.id, in: leaf.id) }
-        .draggable(TabDrag(leafID: leaf.id, noteID: note.id).text)
-        .dropDestination(for: String.self) { items, _ in
-            moveDroppedTab(items, to: index)
+        .onDrag { carry(.tab(leafID: leaf.id, noteID: note.id)) }
+        .onDrop(of: [.text], isTargeted: isOver(.tabs(leafID: leaf.id, index: index))) { _ in
+            workspace.dropPaneDrag(at: .tabs(leafID: leaf.id, index: index))
         }
         .contextMenu {
             Button("Split Right") { workspace.tree.split(leaf.id, .right, opening: note.id) }
             Button("Split Down") { workspace.tree.split(leaf.id, .down, opening: note.id) }
+            Button("Split Left") { workspace.tree.split(leaf.id, .left, opening: note.id) }
+            Button("Split Up") { workspace.tree.split(leaf.id, .up, opening: note.id) }
             Divider()
             Button("Close Tab") { workspace.tree.closeTab(note.id, in: leaf.id) }
             Button("Close Other Tabs") {
@@ -164,15 +212,10 @@ private struct PaneLeafView: View {
             }
         }
     }
-
-    private func moveDroppedTab(_ items: [String], to index: Int) -> Bool {
-        guard let drag = items.lazy.compactMap(TabDrag.init(text:)).first else { return false }
-        workspace.tree.moveTab(drag.noteID, from: drag.leafID, to: leaf.id, at: index)
-        return true
-    }
 }
 
-/// A tab being dragged, carried as text so it can cross between panes.
+/// A tab being dragged, carried as text so it can cross between panes. A
+/// pane is carried the same way: see `PaneDrag`.
 struct TabDrag: Equatable {
     var leafID: String
     var noteID: String

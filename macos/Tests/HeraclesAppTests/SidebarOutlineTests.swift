@@ -17,7 +17,7 @@ final class RecordingOutlineView: NSOutlineView {
 }
 
 /// Stands in for a drag in progress. All a drop is asked about is what is
-/// on its pasteboard.
+/// on its pasteboard, and for some where in the window the pointer is.
 final class DragStandIn: NSObject, NSDraggingInfo {
     let pasteboard: NSPasteboard
 
@@ -35,7 +35,7 @@ final class DragStandIn: NSObject, NSDraggingInfo {
 
     var draggingDestinationWindow: NSWindow? { nil }
     var draggingSourceOperationMask: NSDragOperation { .move }
-    var draggingLocation: NSPoint { .zero }
+    var draggingLocation: NSPoint = .zero
     var draggedImageLocation: NSPoint { .zero }
     var draggedImage: NSImage? { nil }
     var draggingPasteboard: NSPasteboard { pasteboard }

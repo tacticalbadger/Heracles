@@ -41,6 +41,8 @@ public struct RootView: View {
                 }
         } detail: {
             PaneNodeView(node: workspace.tree.root, workspace: workspace)
+                // Says whose panes these are, to the window check.
+                .background(WorkspaceAnchor(workspace: workspace).frame(width: 0, height: 0).allowsHitTesting(false))
                 .toolbar { noteToolbar }
         }
         .overlay(alignment: .top) {

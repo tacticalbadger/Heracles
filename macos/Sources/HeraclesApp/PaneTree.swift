@@ -14,6 +14,49 @@ public enum SplitTarget: Sendable {
     var comesAfter: Bool { self == .right || self == .down }
 }
 
+/// What is picked up to be put somewhere else: one tab, or a pane with every
+/// tab in it.
+public enum PaneDrag: Equatable, Sendable {
+    case tab(leafID: String, noteID: String)
+    case pane(leafID: String)
+
+    /// The pane it is dragged from.
+    public var leafID: String {
+        switch self {
+        case .tab(let leafID, _), .pane(let leafID): leafID
+        }
+    }
+
+    private static let panePrefix = "heracles-pane:"
+
+    /// A drag is carried as text, as a tab always was (see `TabDrag`).
+    public init?(text: String) {
+        if let tab = TabDrag(text: text) {
+            self = .tab(leafID: tab.leafID, noteID: tab.noteID)
+        } else if text.hasPrefix(Self.panePrefix), text.count > Self.panePrefix.count {
+            self = .pane(leafID: String(text.dropFirst(Self.panePrefix.count)))
+        } else {
+            return nil
+        }
+    }
+
+    public var text: String {
+        switch self {
+        case .tab(let leafID, let noteID): TabDrag(leafID: leafID, noteID: noteID).text
+        case .pane(let leafID): Self.panePrefix + leafID
+        }
+    }
+}
+
+/// Where something dragged would land.
+public enum PaneDropPlace: Equatable, Sendable {
+    /// Among a pane's tabs: at a place in the row, or at its end.
+    case tabs(leafID: String, index: Int?)
+    /// In a pane of its own on one side of a pane, or of a split and so of
+    /// every pane in it.
+    case beside(nodeID: String, side: SplitTarget)
+}
+
 /// One pane: an ordered row of tabs, each a note, with one showing.
 public struct PaneLeaf: Identifiable, Equatable, Codable, Sendable {
     public var id: String
@@ -44,6 +87,27 @@ public struct PaneSplit: Identifiable, Equatable, Codable, Sendable {
     public var children: [PaneNode]
     /// Each child's share of the space. They add up to 1.
     public var ratios: [Double]
+}
+
+extension PaneSplit {
+    static let dividerThickness: CGFloat = 5
+    /// No pane is dragged smaller than this share of its split, while the
+    /// two panes beside the divider have room for it.
+    static let smallestShare = 0.12
+
+    /// The shares after the divider that follows child `index` is dragged
+    /// by `moved`, a share of the split. The two panes beside it trade
+    /// room, and the rest keep theirs. Where the two have little between
+    /// them, as in a row of many, the least is a quarter of what they have.
+    static func resized(_ ratios: [Double], divider index: Int, by moved: Double) -> [Double] {
+        guard index >= 0, index + 1 < ratios.count else { return ratios }
+        let pair = ratios[index] + ratios[index + 1]
+        let least = min(smallestShare, pair / 4)
+        var ratios = ratios
+        ratios[index] = min(max(ratios[index] + moved, least), pair - least)
+        ratios[index + 1] = pair - ratios[index]
+        return ratios
+    }
 }
 
 public indirect enum PaneNode: Identifiable, Equatable, Codable, Sendable {
@@ -184,7 +248,159 @@ public struct PaneTree: Equatable, Codable, Sendable {
         focus(destinationID)
     }
 
+    // MARK: Dragging
+
+    /// Whether something dragged may be let go at a place: whether that
+    /// can be done, and would leave the panes arranged any differently.
+    public func accepts(_ drag: PaneDrag, at place: PaneDropPlace) -> Bool {
+        dropped(drag, at: place) != nil
+    }
+
+    /// Put a tab or a pane where it was let go, and focus it. Returns
+    /// whether anything was done.
+    @discardableResult
+    public mutating func drop(_ drag: PaneDrag, at place: PaneDropPlace) -> Bool {
+        guard let next = dropped(drag, at: place) else { return false }
+        self = next
+        return true
+    }
+
+    /// The pane's own id, then the id of each split whose edge on that
+    /// side is the pane's edge too and which would hold something put
+    /// beside it there as a whole: the nearest first, the outermost last.
+    /// A split that runs along that side is passed over, since beside it
+    /// is only the end of its own row.
+    public func groups(around leafID: String, on side: SplitTarget) -> [String] {
+        guard let path = Self.path(to: leafID, in: root), case .leaf = path.last else { return [] }
+        var ids = [leafID]
+        var inner = leafID
+        for ancestor in path.dropLast().reversed() {
+            guard case .split(let split) = ancestor else { break }
+            if split.axis == side.axis {
+                // Only the pane at that end of the row reaches the row's edge.
+                let end = side.comesAfter ? split.children.last : split.children.first
+                guard end?.id == inner else { break }
+            } else {
+                ids.append(split.id)
+            }
+            inner = split.id
+        }
+        return ids
+    }
+
+    /// The tree after a drop, or `nil` if the drop cannot be done or would
+    /// change nothing.
+    private func dropped(_ drag: PaneDrag, at place: PaneDropPlace) -> PaneTree? {
+        var next = self
+        switch (drag, place) {
+        case (.tab(let source, let note), .tabs(let destination, let index)):
+            next.moveTab(note, from: source, to: destination, at: index ?? .max)
+
+        case (.tab(let source, let note), .beside(let nodeID, let side)):
+            guard leaf(source)?.tabs.contains(note) == true, Self.path(to: nodeID, in: root) != nil else { return nil }
+            let added = PaneLeaf(tabs: [note], activeTab: note)
+            next.root = Self.inserting(.leaf(added), beside: nodeID, side, in: root)
+            next.update(source) { $0.close(note) }
+            if next.leaf(source)?.tabs.isEmpty == true { next.closeLeaf(source) }
+            next.focus(added.id)
+
+        case (.pane(let source), .tabs(let destination, let index)):
+            guard source != destination, let moved = leaf(source), leaf(destination) != nil else { return nil }
+            next.update(destination) { leaf in
+                leaf.tabs.removeAll(where: moved.tabs.contains)
+                leaf.tabs.insert(contentsOf: moved.tabs, at: min(max(index ?? leaf.tabs.count, 0), leaf.tabs.count))
+                if let showing = moved.activeTab {
+                    leaf.activeTab = showing
+                } else if leaf.activeTab.map(leaf.tabs.contains) != true {
+                    leaf.activeTab = leaf.tabs.last
+                }
+            }
+            next.closeLeaf(source)
+            next.focus(destination)
+
+        case (.pane(let source), .beside(let nodeID, let side)):
+            guard var moved = leaf(source), Self.path(to: nodeID, in: root) != nil else { return nil }
+            // It goes in under another name before it is taken out, so that
+            // what it is put beside is still there to be found: a split it
+            // is the second pane of is gone the moment it leaves.
+            moved.id = UUID().uuidString
+            next.root = Self.inserting(.leaf(moved), beside: nodeID, side, in: root)
+            next.root = Self.pruning(next.root) { $0.id == source ? nil : $0 } ?? .leaf(PaneLeaf())
+            next.root = Self.replacing(moved.id, in: next.root) { leaf in
+                var leaf = leaf
+                leaf.id = source
+                return .leaf(leaf)
+            }
+            next.focusedLeafID = source
+        }
+        return Arrangement(next.root) == Arrangement(root) ? nil : next
+    }
+
+    /// What is where, leaving out how much room each pane has and what the
+    /// panes and splits are called. Two trees arranged the same look the
+    /// same but for where their dividers are.
+    private indirect enum Arrangement: Equatable {
+        case pane(tabs: [String], showing: String?)
+        case split(SplitAxis, [Arrangement])
+
+        init(_ node: PaneNode) {
+            switch node {
+            case .leaf(let leaf): self = .pane(tabs: leaf.tabs, showing: leaf.activeTab)
+            case .split(let split): self = .split(split.axis, split.children.map(Arrangement.init))
+            }
+        }
+    }
+
     // MARK: Helpers
+
+    /// The nodes from the root down to the one with this id.
+    private static func path(to id: String, in node: PaneNode) -> [PaneNode]? {
+        if node.id == id { return [node] }
+        guard case .split(let split) = node else { return nil }
+        for child in split.children {
+            if let rest = path(to: id, in: child) { return [node] + rest }
+        }
+        return nil
+    }
+
+    /// Put a pane on one side of a pane or a split. In a row that runs the
+    /// way it is put, it is one more in the row. Anywhere else, the two
+    /// make a split of their own, in halves.
+    private static func inserting(_ added: PaneNode, beside nodeID: String, _ side: SplitTarget, in node: PaneNode) -> PaneNode {
+        if node.id == nodeID {
+            // A row asked to take one at its end: an even share of it.
+            if case .split(var split) = node, split.axis == side.axis {
+                let share = 1 / Double(split.children.count + 1)
+                let end = side.comesAfter ? split.children.count : 0
+                split.ratios = shares(of: split).map { $0 * (1 - share) }
+                split.children.insert(added, at: end)
+                split.ratios.insert(share, at: end)
+                return .split(split)
+            }
+            let children = side.comesAfter ? [node, added] : [added, node]
+            return .split(PaneSplit(id: UUID().uuidString, axis: side.axis, children: children, ratios: [0.5, 0.5]))
+        }
+        guard case .split(var split) = node else { return node }
+        if split.axis == side.axis, let index = split.children.firstIndex(where: { $0.id == nodeID }) {
+            // Beside one of a row: next to it, with half of its room.
+            var ratios = shares(of: split)
+            let half = ratios[index] / 2
+            let place = side.comesAfter ? index + 1 : index
+            ratios[index] = half
+            ratios.insert(half, at: place)
+            split.children.insert(added, at: place)
+            split.ratios = ratios
+            return .split(split)
+        }
+        split.children = split.children.map { inserting(added, beside: nodeID, side, in: $0) }
+        return .split(split)
+    }
+
+    /// A split's shares, one for each child whatever was stored.
+    private static func shares(of split: PaneSplit) -> [Double] {
+        split.ratios.count == split.children.count
+            ? split.ratios : Array(repeating: 1 / Double(max(split.children.count, 1)), count: split.children.count)
+    }
 
     private mutating func update(_ leafID: String, _ change: (inout PaneLeaf) -> Void) {
         root = Self.replacing(leafID, in: root) { leaf in

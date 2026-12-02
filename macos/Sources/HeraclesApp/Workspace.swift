@@ -72,6 +72,81 @@ public final class Workspace {
         reveals[noteID] = nil
     }
 
+    // MARK: Dragging panes and tabs
+
+    /// The pane or the tab being dragged over this window's panes, while
+    /// one is. The panes are covered by what takes the drop for exactly as
+    /// long as this is set, so it must never be left set.
+    public private(set) var paneDrag: PaneDrag?
+    /// Where it would land if it were let go now, which the panes tint.
+    public private(set) var paneDropPlace: PaneDropPlace?
+    /// Whether the button a drag is made with is still down.
+    @ObservationIgnored public var isDragHeld: @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    @ObservationIgnored private var dragWatch: Timer?
+    @ObservationIgnored private var looksThatFoundItUp = 0
+
+    /// A drag has begun. SwiftUI says when one begins and never when one
+    /// ends without a drop here, so from now until it ends the button is
+    /// looked at several times a second.
+    public func beginPaneDrag(_ drag: PaneDrag) {
+        endPaneDrag()
+        paneDrag = drag
+        let watch = Timer(timeInterval: 0.15, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.watchPaneDrag() }
+        }
+        // The common modes, so that it runs while a drag is tracked.
+        RunLoop.main.add(watch, forMode: .common)
+        dragWatch = watch
+    }
+
+    /// The pointer is over a place. Returns whether what is dragged may
+    /// land there, and shows the place if so.
+    @discardableResult
+    public func hoverPaneDrag(at place: PaneDropPlace) -> Bool {
+        guard let paneDrag, tree.accepts(paneDrag, at: place) else {
+            if paneDropPlace != nil { paneDropPlace = nil }
+            return false
+        }
+        if paneDropPlace != place { paneDropPlace = place }
+        return true
+    }
+
+    /// The pointer has left a place. If another was entered first, that
+    /// one stays shown.
+    public func leavePaneDrop(_ place: PaneDropPlace) {
+        if paneDropPlace == place { paneDropPlace = nil }
+    }
+
+    /// What is dragged was let go at a place. The drag is over whether or
+    /// not it could land there.
+    @discardableResult
+    public func dropPaneDrag(at place: PaneDropPlace) -> Bool {
+        guard let drag = paneDrag else { return false }
+        endPaneDrag()
+        return tree.drop(drag, at: place)
+    }
+
+    public func endPaneDrag() {
+        dragWatch?.invalidate()
+        dragWatch = nil
+        looksThatFoundItUp = 0
+        if paneDrag != nil { paneDrag = nil }
+        if paneDropPlace != nil { paneDropPlace = nil }
+    }
+
+    /// One look at the button. A drop arrives a moment after the button
+    /// goes up, so the first look that finds it up waits for the second.
+    func watchPaneDrag() {
+        guard paneDrag != nil else { return }
+        if isDragHeld() {
+            looksThatFoundItUp = 0
+            return
+        }
+        looksThatFoundItUp += 1
+        if looksThatFoundItUp >= 2 { endPaneDrag() }
+    }
+
     // MARK: Creating
 
     /// Where a new note goes: inside the open note if that can hold notes,

@@ -3,8 +3,9 @@
 Updated 2026-12-02. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-Version 0.5.2, build 9, is the version this describes. There is no 0.5.1.
-The version before it, 0.5.0 (build 8), was published on 2026-11-30 from
+Version 0.5.2, build 9, is the version this describes. It was published on
+2026-12-02 from commit `261f6cf`. There is no 0.5.1. The version before
+it, 0.5.0 (build 8), was published on 2026-11-30 from
 commit `8cf5696`, and was the first to reach installed copies over the
 air: 0.4.0 (build 7, published from commit `b5559c6`) was the first that
 updates itself, and the last installed by hand.
@@ -415,13 +416,21 @@ well as for opening notes.
   paths from the Mac they were made on, and a published release here
   cannot have its files replaced. Their tags are still in git, and
   `CHANGELOG.md` still says what each one changed.
-- 0.4.0 and 0.5.0 are notarized: Apple accepted the app and the disk image
-  of each, both tickets are stapled, and Gatekeeper passes the image and
-  the app. For 0.4.0 that was checked from a script, on a copy of the image
-  marked the way macOS marks a download, with the app copied out of it. For
-  0.5.0 it was checked by `macos/release.sh` and `macos/publish.sh`, on the
-  image as built and on the app unpacked from the zip. Nobody has yet
-  opened an image by hand and dragged the app across.
+- 0.4.0, 0.5.0 and 0.5.2 are notarized: Apple accepted the app and the disk
+  image of each, both tickets are stapled, and Gatekeeper passes the image
+  and the app. For 0.4.0 that was checked from a script, on a copy of the
+  image marked the way macOS marks a download, with the app copied out of
+  it. For 0.5.0 and 0.5.2 it was checked by `macos/release.sh` and
+  `macos/publish.sh`, on the image as built and on the app unpacked from
+  the zip. Nobody has yet opened an image by hand and dragged the app
+  across.
+- **0.5.2 was built on a Mac that had not built this tree before.** The
+  work since 0.5.0 came to it from GitHub. Before the release build, on
+  that Mac and on the commit that was published: `cargo test` (327),
+  `swift test` (451) and `macos/test-release-scripts.sh`, all passing. On
+  the notarized build: its self-test, the update rehearsal, and
+  `macos/window-check.sh`, which passed its 36 checks, the drops in the
+  sidebar among them. Nothing was tried by hand for the release.
 - The importer has only been run on databases built by its tests. No real
   library from the original app was on the machine it was written on. Try
   it first with `HERACLES_DATA_DIR` pointing at a copy.
@@ -514,10 +523,17 @@ well as for opening notes.
   size and SHA-256 of the local ones, as GitHub reports them. Afterwards
   the address installed copies read served the feed that was built, byte
   for byte, and the zip that feed names came down from GitHub with the
-  SHA-256 of the local one. The disk image was not downloaded back. Not
-  checked as this is written, though it can be now that a second release
-  exists: an update from one published version to the next. The first will
-  be an installed 0.4.0 taking 0.5.0. The rehearsal reads the two menu
+  SHA-256 of the local one. The disk image was not downloaded back. For
+  0.5.2 the rehearsal passed on the notarized build, and the draft's three
+  files matched the local ones before it was published. Afterwards the
+  feed, from the address installed copies read, the zip and the disk image
+  all came down from GitHub byte for byte the local ones. The published
+  0.5.0 app, unpacked from its zip, names that address as its feed and has
+  the bundle identifier of 0.5.2, and the key in it verifies the 0.5.2 zip
+  as GitHub serves it. Not checked as this is written: an update from one
+  published version to the next. No record says an installed 0.4.0 ever
+  took 0.5.0, and the feed now offers 0.5.2 alone, so the first will be an
+  installed 0.4.0 or 0.5.0 taking 0.5.2. The rehearsal reads the two menu
   items as the menu draws them (greyed out in a trial run, available and
   ticked otherwise), but nobody has clicked Check for Updates… or seen the
   update window. Also not checked: an update of a copy in a folder its user

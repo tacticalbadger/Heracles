@@ -3,15 +3,18 @@
 Updated 2026-12-02. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-Version 0.5.2, build 9, is the version this describes. It was published on
-2026-12-02 from commit `261f6cf`. There is no 0.5.1. The version before
-it, 0.5.0 (build 8), was published on 2026-11-30 from
-commit `8cf5696`, and was the first to reach installed copies over the
-air: 0.4.0 (build 7, published from commit `b5559c6`) was the first that
-updates itself, and the last installed by hand.
+Version 0.5.3, build 10, is the version this describes. It is not
+published yet: the tree was given its number on 2026-12-02, on a Mac that
+cannot make a release, for the Mac that can to build and publish. The
+published version is 0.5.2 (build 9), published on 2026-12-02 from commit
+`261f6cf`. There is no 0.5.1. The version before that, 0.5.0 (build 8),
+was published on 2026-11-30 from commit `8cf5696`, and was the first to
+reach installed copies over the air: 0.4.0 (build 7, published from commit
+`b5559c6`) was the first that updates itself, and the last installed by
+hand.
 
-Since 0.5.2, and in no published version yet: panes and tabs are dragged
-to any side of any pane or group of panes (see [Panes](#panes)).
+New in 0.5.3: panes and tabs are dragged to any side of any pane or group
+of panes (see [Panes](#panes)).
 
 New in 0.5.2: underline, a heading that folds, and a slash menu that
 scrolls and finds a block by more than its title (see

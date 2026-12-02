@@ -39,7 +39,8 @@ public enum Snapshot {
                     TaskDetailView(todoListID: list, rootTaskID: card.id).environment(model).frame(width: 560, height: 640),
                     to: file("task"))
             }
-            // Two panes side by side, and the quick switcher over them.
+            // Two panes side by side, and the quick switcher over them. Then
+            // three as dragging arranges them, and a drag in flight.
             let workspace = Workspace(model: model)
             workspace.open(page)
             workspace.open(list, inSplit: .right)
@@ -47,12 +48,41 @@ public enum Snapshot {
                 PaneNodeView(node: workspace.tree.root, workspace: workspace).environment(model).frame(width: 1100, height: 700),
                 to: file("split"))
             try await draw(SwitcherView(workspace: workspace).padding(40), to: file("switcher"))
+            try await drawArranging(model: model, page: page, list: list, to: file)
             try await drawEditor(model: model, page: page, to: file)
             try await drawGitHub(model: model, to: file)
             return true
         } catch {
             print("Snapshot failed: \(error)")
             return false
+        }
+    }
+
+    /// Panes as dragging arranges them: two side by side over a third. Then
+    /// the third held over the left of the first, with the half it would
+    /// take tinted.
+    private static func drawArranging(model: AppModel, page: String, list: String, to file: (String) -> URL) async throws {
+        let workspace = Workspace(model: model)
+        // No mouse button is down while a picture is drawn, and a drag
+        // nobody holds is ended.
+        workspace.isDragHeld = { true }
+        workspace.open(page)
+        workspace.open(list, inSplit: .right)
+        if let ferry = try model.store.listNotes().first(where: { $0.title == "Ferry times" }) {
+            workspace.open(ferry.id, inSplit: .right)
+        }
+        let third = workspace.tree.focusedLeafID
+        workspace.tree.drop(.pane(leafID: third), at: .beside(nodeID: workspace.tree.root.id, side: .down))
+        func panes() -> some View {
+            PaneNodeView(node: workspace.tree.root, workspace: workspace).environment(model).frame(width: 1100, height: 700)
+        }
+        try await draw(panes(), to: file("panes-arranged"))
+
+        if let first = workspace.tree.leaves.first {
+            workspace.beginPaneDrag(.pane(leafID: third))
+            workspace.hoverPaneDrag(at: .beside(nodeID: first.id, side: .left))
+            try await draw(panes(), to: file("pane-drop"))
+            workspace.endPaneDrag()
         }
     }
 

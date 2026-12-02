@@ -200,8 +200,185 @@ public enum WindowCheck {
             check("the sidebar could be checked (\(error))", false)
         }
 
+        // The panes. A pane or a tab is dragged as a row of the sidebar
+        // is: the drag is put to the view that lies over a pane while one
+        // is dragged, the way AppKit puts one. Three notes side by side,
+        // the third a board, then the third across the bottom of the
+        // other two.
+        do {
+            let notes = try model.store.listNotes()
+            let times = try require(notes.first { $0.title == "Ferry times" }, "the library has no Ferry times")
+            let packing = try require(notes.first { $0.title == "Packing list" }, "the library has no Packing list")
+            let chores = try model.store.createNote(
+                new: NewNote(kind: .todoList, parentId: model.library.notebooks[0].note.id, title: "Chores"))
+            var anchor: WorkspaceAnchorView?
+            let found = await waitUntil {
+                anchor = anchors().first { $0.workspace?.tree.activeNoteID == times.id }
+                return anchor != nil
+            }
+            check("the window showing a note says whose panes it has", found)
+            let workspace = try require(anchor?.workspace, "no window shows Ferry times")
+            let window = try require(anchor?.window, "the panes are in no window")
+            // Nothing here holds a mouse button down, which is how the
+            // window knows a drag is still going.
+            workspace.isDragHeld = { true }
+
+            let first = workspace.tree.focusedLeafID
+            // The window may have the GitHub board in a tab from before.
+            let tabsAtFirst = workspace.tree.leaf(first)?.tabs ?? []
+            workspace.open(packing.id, inSplit: .right)
+            let second = workspace.tree.focusedLeafID
+            let listed = await waitUntil { model.library.note(chores.id) != nil }
+            workspace.open(chores.id, inSplit: .right)
+            let third = workspace.tree.focusedLeafID
+            await pause()
+            check(
+                "three panes, and nothing lies over them while nothing is dragged",
+                listed && workspace.tree.leaves.count == 3 && catchers(in: window).isEmpty)
+
+            func over(_ leafID: String) async throws -> PaneDropView {
+                var view: PaneDropView?
+                _ = await waitUntil {
+                    view = catchers(in: window).first { $0.leafID == leafID && $0.bounds.width > 0 }
+                    return view != nil
+                }
+                return try require(view, "nothing lies over the pane to take a drag")
+            }
+            /// A drag whose pointer is at a point in a view, from its top left.
+            func drag(at x: CGFloat, _ y: CGFloat, in view: NSView) -> DragStandIn {
+                let drag = DragStandIn(pasteboard(holding: "a drag"))
+                drag.draggingLocation = view.convert(NSPoint(x: x, y: y), to: nil)
+                return drag
+            }
+
+            // A board takes drags of its own: a card let go on a column.
+            // Where it does, the view that lies over it during this kind of
+            // drag has to be in front of the column. The point is found
+            // with a drag begun and ended at once.
+            workspace.beginPaneDrag(.pane(leafID: third))
+            let onBoard = try await over(third)
+            let column = onBoard.convert(NSPoint(x: 80, y: onBoard.bounds.midY), to: nil)
+            workspace.endPaneDrag()
+            _ = await waitUntil { catchers(in: window).isEmpty }
+            check("a board's column takes drags of its own", taker(at: column, in: window) != nil)
+
+            workspace.beginPaneDrag(.pane(leafID: third))
+            let overFirst = try await over(first)
+            check("while a pane is dragged, a view lies over every pane to take it", Set(catchers(in: window).map(\.leafID)) == [first, second, third])
+            check("over the board, it is in front of the board's own", try await taker(at: column, in: window) === over(third))
+            // Two points up from the bottom of the first pane: the edge of
+            // the row of three.
+            let low = drag(at: overFirst.bounds.midX, overFirst.bounds.maxY - 2, in: overFirst)
+            check("held at the bottom edge of a pane in a row, it may land", overFirst.draggingUpdated(low) == .move)
+            check(
+                "and would land below the whole row",
+                workspace.paneDropPlace == .beside(nodeID: workspace.tree.root.id, side: .down))
+            // The tint is drawn over the view, and the note under it has
+            // views of its own that take drags. Of everything at that
+            // point that would take a drag of text, the view must be the
+            // one in front. Over a row of tabs it is not there at all, and
+            // SwiftUI's own drop is.
+            await pause()
+            check(
+                "with the tint drawn, the view over the pane is the frontmost there that takes a drag",
+                taker(at: low.draggingLocation, in: window) === overFirst)
+            let onTabs = taker(at: overFirst.convert(NSPoint(x: overFirst.bounds.midX, y: -12), to: nil), in: window)
+            check("over a row of tabs, what takes a drag is the row's own", onTabs != nil && !(onTabs is PaneDropView))
+            check("let go there, it is taken", overFirst.performDragOperation(low))
+            var isTwoOverOne = false
+            if case .split(let root) = workspace.tree.root, root.axis == .vertical, root.children.count == 2,
+                case .split(let row) = root.children[0], row.axis == .horizontal
+            {
+                isTwoOverOne = row.children.map(\.id) == [first, second] && root.children[1].id == third
+            }
+            check("and the window has two panes side by side over the third", isTwoOverOne)
+            let uncovered = await waitUntil { catchers(in: window).isEmpty }
+            check("and nothing is left lying over the panes", uncovered && workspace.paneDrag == nil)
+
+            // A tab, let go in the middle of another pane. The views that
+            // come up for this drag also show how the panes are laid out.
+            workspace.beginPaneDrag(.tab(leafID: second, noteID: packing.id))
+            let top = try await over(first)
+            let right = try await over(second)
+            let bottom = try await over(third)
+            let widths = top.frameInWindow.width + right.frameInWindow.width
+            check(
+                "the pane across the bottom is as wide as the two over it, and under them",
+                abs(bottom.frameInWindow.width - widths) < 12 && bottom.frameInWindow.maxY <= top.frameInWindow.minY
+                    && abs(top.frameInWindow.minY - right.frameInWindow.minY) < 2)
+            let middle = drag(at: top.bounds.midX, top.bounds.midY, in: top)
+            check("a tab held over the middle of another pane may land", top.draggingUpdated(middle) == .move)
+            check("let go there, it is taken", top.performDragOperation(middle))
+            check(
+                "it joins that pane's tabs, and the pane it left closes",
+                workspace.tree.leaf(first)?.tabs == tabsAtFirst + [packing.id] && workspace.tree.leaves.map(\.id) == [first, third])
+            let shown = await waitUntil { window.title == "Packing list" }
+            check("and its note is the one showing", shown)
+
+            // What would change nothing is not taken.
+            workspace.beginPaneDrag(.pane(leafID: first))
+            let own = try await over(first)
+            // A fifth of the way in: this pane's own left, past the band
+            // at the edge that is the whole window's.
+            let edge = drag(at: own.bounds.width / 5, own.bounds.midY, in: own)
+            check("a pane is not taken beside itself", own.draggingUpdated(edge) == [] && workspace.paneDropPlace == nil)
+
+            // A drag let go somewhere that takes nothing: only the mouse
+            // button going up says it is over.
+            workspace.isDragHeld = { false }
+            let ended = await waitUntil { workspace.paneDrag == nil && catchers(in: window).isEmpty }
+            check("a drag let go anywhere else leaves nothing lying over the panes", ended)
+            check("nothing went wrong in the panes", model.lastError == nil)
+        } catch {
+            check("the panes could be checked (\(error))", false)
+        }
+
         print(failures == 0 ? "\nWINDOW CHECK PASSED" : "\nWINDOW CHECK FAILED (\(failures))")
         return failures == 0
+    }
+
+    /// The marks that say whose panes a window has.
+    private static func anchors() -> [WorkspaceAnchorView] {
+        func find(in view: NSView) -> [WorkspaceAnchorView] {
+            ((view as? WorkspaceAnchorView).map { [$0] } ?? []) + view.subviews.flatMap(find)
+        }
+        return NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(find)
+    }
+
+    /// The views lying over a window's panes to take a drag.
+    private static func catchers(in window: NSWindow) -> [PaneDropView] {
+        func find(in view: NSView) -> [PaneDropView] {
+            ((view as? PaneDropView).map { [$0] } ?? []) + view.subviews.flatMap(find)
+        }
+        return window.contentView.map(find) ?? []
+    }
+
+    /// The frontmost view at a point of a window that is registered to
+    /// take a drag of text. AppKit finds who takes a drag among the views
+    /// registered for what it carries, front to back, and not by where a
+    /// click would go: SwiftUI's own drops are views a click passes through.
+    private static func taker(at point: NSPoint, in window: NSWindow) -> NSView? {
+        let carried: Set<NSPasteboard.PasteboardType> = [
+            .string, NSPasteboard.PasteboardType("public.text"), NSPasteboard.PasteboardType("public.plain-text"),
+            NSPasteboard.PasteboardType("public.data"), NSPasteboard.PasteboardType("public.item"),
+        ]
+        func find(in view: NSView) -> NSView? {
+            guard !view.isHidden else { return nil }
+            // The last subview is the one in front.
+            for subview in view.subviews.reversed() {
+                if let found = find(in: subview) { return found }
+            }
+            let takes = !carried.isDisjoint(with: view.registeredDraggedTypes) && view.convert(view.bounds, to: nil).contains(point)
+            return takes ? view : nil
+        }
+        return window.contentView.flatMap(find)
+    }
+
+    private static func pasteboard(holding string: String) -> NSPasteboard {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("heracles-window-check-\(UUID().uuidString)"))
+        pasteboard.clearContents()
+        pasteboard.setString(string, forType: .string)
+        return pasteboard
     }
 
     /// The sidebars of the windows on the library.
@@ -265,7 +442,8 @@ public enum WindowCheck {
 }
 
 /// Stands in for a drag in progress, for the window check. All a drop is
-/// asked about is what is on its pasteboard.
+/// asked about is what is on its pasteboard, and for a pane where in the
+/// window the pointer is.
 private final class DragStandIn: NSObject, NSDraggingInfo {
     private let pasteboard: NSPasteboard
 
@@ -275,7 +453,7 @@ private final class DragStandIn: NSObject, NSDraggingInfo {
 
     var draggingDestinationWindow: NSWindow? { nil }
     var draggingSourceOperationMask: NSDragOperation { .move }
-    var draggingLocation: NSPoint { .zero }
+    var draggingLocation: NSPoint = .zero
     var draggedImageLocation: NSPoint { .zero }
     var draggedImage: NSImage? { nil }
     var draggingPasteboard: NSPasteboard { pasteboard }
@@ -293,4 +471,9 @@ private final class DragStandIn: NSObject, NSDraggingInfo {
         searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
         using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
     ) {}
+}
+
+extension NSView {
+    /// Where the view is in its window.
+    fileprivate var frameInWindow: NSRect { convert(bounds, to: nil) }
 }

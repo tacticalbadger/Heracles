@@ -127,6 +127,16 @@ public final class Workspace {
         return tree.drop(drag, at: place)
     }
 
+    /// Something was let go at a place with no drag known to be in flight:
+    /// one the window lost track of before its drop arrived. What the drop
+    /// carries says what it was.
+    @discardableResult
+    public func dropPaneDrag(carried text: String, at place: PaneDropPlace) -> Bool {
+        endPaneDrag()
+        guard let drag = PaneDrag(text: text) else { return false }
+        return tree.drop(drag, at: place)
+    }
+
     public func endPaneDrag() {
         dragWatch?.invalidate()
         dragWatch = nil

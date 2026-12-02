@@ -120,6 +120,27 @@ struct PaneDragTests {
         #expect(workspace.paneDropPlace == nil)
     }
 
+    @Test func aDropTheWindowLostTrackOfIsMadeFromWhatItCarries() {
+        // No drag in flight: it was ended before the drop arrived. A row of
+        // tabs then goes by the text the drop carries, as it always did.
+        let end = PaneDropPlace.tabs(leafID: second, index: nil)
+        #expect(!workspace.dropPaneDrag(carried: "some text", at: end))
+        #expect(!workspace.dropPaneDrag(carried: CardDrag(taskID: "t").text, at: end), "a card is not a tab")
+        #expect(
+            !workspace.dropPaneDrag(carried: PaneDrag.tab(leafID: "elsewhere", noteID: "a").text, at: end),
+            "nor is a tab from another window this window's to move")
+        #expect(workspace.tree.leaves.map(\.tabs) == [["a"], ["b"]])
+
+        #expect(workspace.dropPaneDrag(carried: PaneDrag.tab(leafID: first, noteID: "a").text, at: end))
+        #expect(workspace.tree.leaves.map(\.tabs) == [["b", "a"]])
+    }
+
+    @Test func whatADropCarriesEndsADragStillInFlight() {
+        workspace.beginPaneDrag(.pane(leafID: second))
+        workspace.dropPaneDrag(carried: "some text", at: below)
+        #expect(workspace.paneDrag == nil)
+    }
+
     @Test func endingTwiceIsNothing() {
         workspace.beginPaneDrag(.pane(leafID: second))
         workspace.endPaneDrag()

@@ -332,6 +332,15 @@ public struct PaneTree: Equatable, Codable, Sendable {
                 return .leaf(leaf)
             }
             next.focusedLeafID = source
+            // Moved along the row it was in, it changes places and nothing
+            // changes size.
+            if let before = Self.parent(of: source, in: root), let after = Self.parent(of: source, in: next.root),
+                before.id == after.id
+            {
+                let had = Dictionary(zip(before.children.map(\.id), Self.shares(of: before))) { first, _ in first }
+                let shares = after.children.compactMap { had[$0.id] }
+                if shares.count == after.children.count { next.setRatios(after.id, shares) }
+            }
         }
         return Arrangement(next.root) == Arrangement(root) ? nil : next
     }
@@ -361,6 +370,14 @@ public struct PaneTree: Equatable, Codable, Sendable {
             if let rest = path(to: id, in: child) { return [node] + rest }
         }
         return nil
+    }
+
+    /// The split a pane or a split is directly in.
+    private static func parent(of id: String, in root: PaneNode) -> PaneSplit? {
+        guard let path = path(to: id, in: root), path.count > 1, case .split(let split) = path[path.count - 2] else {
+            return nil
+        }
+        return split
     }
 
     /// Put a pane on one side of a pane or a split. In a row that runs the

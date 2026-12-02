@@ -129,9 +129,22 @@ private struct PaneLeafView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // The focused pane's strip is tinted when there is more than one pane.
         .background(isFocused && hasNeighbours ? AnyShapeStyle(.tint.opacity(0.08)) : AnyShapeStyle(.clear))
-        .onDrop(of: [.text], isTargeted: isOver(.tabs(leafID: leaf.id, index: nil))) { _ in
-            workspace.dropPaneDrag(at: .tabs(leafID: leaf.id, index: nil))
+        .onDrop(of: [.text], isTargeted: isOver(.tabs(leafID: leaf.id, index: nil))) { carried in
+            take(carried, at: .tabs(leafID: leaf.id, index: nil))
         }
+    }
+
+    /// Something was let go on this pane's row of tabs. The window knows
+    /// what is being dragged. If it has lost track, the text the drop
+    /// carries says, as it did before the window kept track at all.
+    private func take(_ carried: [NSItemProvider], at place: PaneDropPlace) -> Bool {
+        if workspace.paneDrag != nil { return workspace.dropPaneDrag(at: place) }
+        guard let text = carried.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return false }
+        _ = text.loadObject(ofClass: NSString.self) { [workspace] object, _ in
+            guard let text = object as? String else { return }
+            Task { @MainActor in workspace.dropPaneDrag(carried: text, at: place) }
+        }
+        return true
     }
 
     /// What the pane is picked up by, with every tab in it. There is one
@@ -192,8 +205,8 @@ private struct PaneLeafView: View {
         .contentShape(Rectangle())
         .onTapGesture { workspace.tree.activate(note.id, in: leaf.id) }
         .onDrag { carry(.tab(leafID: leaf.id, noteID: note.id)) }
-        .onDrop(of: [.text], isTargeted: isOver(.tabs(leafID: leaf.id, index: index))) { _ in
-            workspace.dropPaneDrag(at: .tabs(leafID: leaf.id, index: index))
+        .onDrop(of: [.text], isTargeted: isOver(.tabs(leafID: leaf.id, index: index))) { carried in
+            take(carried, at: .tabs(leafID: leaf.id, index: index))
         }
         .contextMenu {
             Button("Split Right") { workspace.tree.split(leaf.id, .right, opening: note.id) }

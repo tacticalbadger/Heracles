@@ -96,6 +96,32 @@ struct PaneDropTests {
         #expect(shape(tree.root) == "v[(c*) (a*) (b*)]", "a row left with one thing in it is that thing")
     }
 
+    @Test func aPaneMovedAlongItsOwnRowKeepsEveryPanesRoom() {
+        // `var taken` is not needed: only the shares are looked at.
+        var tree = PaneTree()
+        tree.open("a")
+        let a = tree.focusedLeafID
+        let b = tree.split(a, .right, opening: "b")
+        tree.open("c", in: b)
+        tree.drop(.tab(leafID: b, noteID: "c"), at: .beside(nodeID: b, side: .right))
+        #expect(shape(tree.root) == "h[(a*) (b*) (c*)]")
+        let c = tree.focusedLeafID
+        tree.setRatios(tree.root.id, [0.2, 0.3, 0.5])
+
+        tree.drop(.pane(leafID: a), at: .beside(nodeID: c, side: .right))
+        #expect(shape(tree.root) == "h[(b*) (c*) (a*)]")
+        #expect(near(ratios(tree.root), [0.3, 0.5, 0.2]), "it changed places, and nothing changed size")
+
+        tree.drop(.pane(leafID: c), at: .beside(nodeID: b, side: .left))
+        #expect(shape(tree.root) == "h[(c*) (b*) (a*)]")
+        #expect(near(ratios(tree.root), [0.5, 0.3, 0.2]))
+
+        // Out of the row, the room it had is shared out as before.
+        tree.drop(.pane(leafID: a), at: .beside(nodeID: b, side: .down))
+        #expect(shape(tree.root) == "h[(c*) v[(b*) (a*)]]")
+        #expect(near(ratios(tree.root), [0.625, 0.375]))
+    }
+
     @Test func aPaneDroppedInAPaneJoinsItsTabs() {
         // `#expect` cannot hold a call that changes the tree it is made on.
         var taken: Bool

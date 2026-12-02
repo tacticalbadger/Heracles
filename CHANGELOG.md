@@ -5,10 +5,14 @@ All notable changes to Heracles are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.2] - 2026-12-02
 
-To be 0.5.2, build 9, which is what a build of this tree calls itself. It
-is not published. There is no 0.5.1.
+A sidebar that is arranged by dragging, underline, headings that fold, and
+a `/` menu that shows everything it has. Build 9. There is no 0.5.1.
+
+It arrives in the app: **Heracles ▸ Check for Updates…** in 0.4.0 and
+0.5.0 finds it. To install it by hand, get `Heracles-0.5.2-mac.dmg` from
+the [release page](https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.2).
 
 ### Added
 
@@ -354,5 +358,6 @@ The original app, built on web technology: a local-first, hierarchical
 notebook with a block editor, split panes and kanban boards. It is no
 longer in this repository. The native app replaced it from 0.2.1 on.
 
+[0.5.2]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.2
 [0.5.0]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.0
 [0.4.0]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.4.0

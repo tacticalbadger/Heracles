@@ -1,24 +1,21 @@
 # Status
 
-Updated 2026-12-01. What is built, the choices behind it, what is missing
+Updated 2026-12-02. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-Version 0.5.0, build 8, is the published version. It was published on
-2026-11-30 from commit `8cf5696`, and is the first to reach installed
-copies over the air: 0.4.0 (build 7, published from commit `b5559c6`) was
-the first that updates itself, and the last installed by hand.
+Version 0.5.2, build 9, is the version this describes. There is no 0.5.1.
+The version before it, 0.5.0 (build 8), was published on 2026-11-30 from
+commit `8cf5696`, and was the first to reach installed copies over the
+air: 0.4.0 (build 7, published from commit `b5559c6`) was the first that
+updates itself, and the last installed by hand.
 
-The tree is numbered 0.5.2, build 9: the next version, which is not
-published. There is no 0.5.1. What is below describes the tree, and says
-where it is ahead of 0.5.0.
-
-Since 0.5.0, and in no published version yet: underline, a heading that
-folds, and a slash menu that scrolls and finds a block by more than its
-title (see [The native editor](#the-native-editor)), and a sidebar whose
-notes and notebooks are dragged to a new place (see
-[The sidebar](#the-sidebar)). They are the first two of six pieces planned
-for the next version. The other four are an emoji picker, tables, links to
-pages and sections, and attachments, each to have a design of its own in
+New in 0.5.2: underline, a heading that folds, and a slash menu that
+scrolls and finds a block by more than its title (see
+[The native editor](#the-native-editor)), and a sidebar whose notes and
+notebooks are dragged to a new place (see [The sidebar](#the-sidebar)).
+They are the first two of six pieces that were planned together. The other
+four are not built: an emoji picker, tables, links to pages and sections,
+and attachments, each to have a design of its own in
 `docs/superpowers/specs/`.
 
 New in 0.5.0: what the Windows app could do and this one could not (see

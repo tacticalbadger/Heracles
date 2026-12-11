@@ -66,6 +66,8 @@ done
 # Sparkle's license asks that its notice travels with every copy.
 mkdir -p "$APP/Contents/Resources/Licenses"
 cp "$SPARKLE_BIN/../LICENSE" "$APP/Contents/Resources/Licenses/Sparkle.txt"
+# So does Unicode's, whose data the list of emoji in the core is made from.
+cp core/src/emoji/UNICODE-LICENSE.txt "$APP/Contents/Resources/Licenses/Unicode.txt"
 
 # The executable finds the framework beside it in the bundle. SwiftPM
 # leaves search paths into its own build folder instead, which the bundle

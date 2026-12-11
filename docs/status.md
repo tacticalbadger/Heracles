@@ -3,8 +3,9 @@
 Updated 2026-12-11. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-Version 0.5.4, build 11, is the version this describes. The version before
-it, 0.5.3 (build 10), was published on 2026-12-02 from commit `d56d003`:
+Version 0.5.4, build 11, is the version this describes. It was published
+on 2026-12-11 from commit `a90d3b8`. The version before it, 0.5.3 (build
+10), was published on 2026-12-02 from commit `d56d003`:
 the tree was given its number on a Mac that cannot make a release, and the
 Mac that can built and published it. 0.5.2 (build 9) was published the
 same day from commit `261f6cf`. There is no 0.5.1. The version before
@@ -567,8 +568,8 @@ as it was written.
   paths from the Mac they were made on, and a published release here
   cannot have its files replaced. Their tags are still in git, and
   `CHANGELOG.md` still says what each one changed.
-- 0.4.0, 0.5.0, 0.5.2 and 0.5.3 are notarized: Apple accepted the app and
-  the disk image of each, both tickets are stapled, and Gatekeeper passes
+- 0.4.0, 0.5.0, 0.5.2, 0.5.3 and 0.5.4 are notarized: Apple accepted the
+  app and the disk image of each, both tickets are stapled, and Gatekeeper passes
   the image and the app. For 0.4.0 that was checked from a script, on a
   copy of the image marked the way macOS marks a download, with the app
   copied out of it. From 0.5.0 on it was checked by `macos/release.sh` and
@@ -585,6 +586,13 @@ as it was written.
   checks for 0.5.2, the drops in the sidebar among them, and its 56 for
   0.5.3, with a pane and a tab dragged among the panes. Nothing was tried
   by hand for either release.
+- **0.5.4 was built on the Mac it was written on**, on the commit that was
+  published. Before the release build: `cargo test` (345), `swift test`
+  (556) and `macos/test-release-scripts.sh`, all passing. On the notarized
+  build: its self-test, the update rehearsal, and `macos/window-check.sh`,
+  which passed its 76 checks, the right-click on text and both panels of
+  emoji among them. No executable in it holds a path from that Mac.
+  Nothing was tried by hand for the release.
 - The importer has only been run on databases built by its tests. No real
   library from the original app was on the machine it was written on. Try
   it first with `HERACLES_DATA_DIR` pointing at a copy.
@@ -709,11 +717,13 @@ as it was written.
   rehearsal on the notarized build, the draft's three files against the
   local ones, the three files as GitHub serves them, byte for byte, and
   the key, the feed address and the bundle identifier of the published
-  0.5.2 app against the 0.5.3 zip. Not checked as this is written: an
-  update from one published version to the next. No record says an
-  installed copy ever took 0.5.0 or 0.5.2 from the feed, and the feed now
-  offers 0.5.3 alone, so the first will be an installed 0.4.0, 0.5.0 or
-  0.5.2 taking 0.5.3. The rehearsal reads the two menu
+  0.5.2 app against the 0.5.3 zip. For 0.5.4 it was all done once more and
+  held, against the published 0.5.3 app. Not checked by anything here: an
+  update from one published version to the next. One may have happened.
+  The copy in Applications on the Mac that makes releases was 0.4.0 on
+  2026-12-02 and was 0.5.3 on 2026-12-11. Whether it took that from the
+  feed or was replaced by hand was not said, and nothing here saw it. The
+  feed now offers 0.5.4 alone. The rehearsal reads the two menu
   items as the menu draws them (greyed out in a trial run, available and
   ticked otherwise), but nobody has clicked Check for Updates… or seen the
   update window. Also not checked: an update of a copy in a folder its user

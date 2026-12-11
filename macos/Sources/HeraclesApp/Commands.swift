@@ -80,6 +80,8 @@ struct HeraclesCommands: Commands {
                 .keyboardShortcut("e")
             // Command-K, while text is selected. Otherwise it is Quick Open.
             Button("Link…") { format(.link) }
+            // The app's own panel, with every emoji. The system's is in Edit.
+            Button("Emoji…") { format(.emoji) }
             Divider()
             Button("Text") { format(.block(.paragraph)) }
                 .keyboardShortcut("0", modifiers: [.command, .option])

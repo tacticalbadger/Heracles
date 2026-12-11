@@ -11,6 +11,16 @@ public final class Workspace {
     public let model: AppModel
     public var tree = PaneTree()
     public var isSwitcherShown = false
+    /// Where a note's icon is being chosen: the pane the panel of emoji is
+    /// up in. The button by a note's title asks for it here, and so does
+    /// the window check, which has no way to press that button.
+    public var iconPanel: IconPanel?
+
+    /// A note, in one of the panes showing it.
+    public struct IconPanel: Equatable, Sendable {
+        public var leafID: String
+        public var noteID: String
+    }
     /// For each note opened by a link to one of its blocks, the block to
     /// bring into view once the note is showing.
     private var reveals: [String: String] = [:]
@@ -33,6 +43,13 @@ public final class Workspace {
         } else {
             tree.open(noteID)
         }
+    }
+
+    /// Put the panel of emoji up for a note's icon, in a pane showing the
+    /// note. A note in the trash keeps the icon it has.
+    public func chooseIcon(for noteID: String, in leafID: String) {
+        guard let note = model.library.note(noteID), !note.trashed else { return }
+        iconPanel = IconPanel(leafID: leafID, noteID: noteID)
     }
 
     public func closeActiveTab() {

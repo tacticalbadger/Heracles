@@ -223,7 +223,40 @@ final class BlockTextView: NSTextView {
 
     // MARK: Mouse
 
+    /// What was selected when a click that brings up the menu arrived, and
+    /// whether the keyboard was here. The text view selects the word under
+    /// such a click before anyone is asked what goes in the menu, so what
+    /// the person had selected themselves has to be noted first.
+    private var beforeMenu: (event: NSEvent, range: NSRange, hadKeyboard: Bool)?
+
+    private func noteSelection(before event: NSEvent) {
+        guard beforeMenu?.event !== event else { return }
+        beforeMenu = (event, selectedRange(), window?.firstResponder === self)
+    }
+
+    /// What the person had selected here when `event` arrived, or `nil`
+    /// when the keyboard was somewhere else, where what a text view calls
+    /// its selection is only left over.
+    func selection(before event: NSEvent) -> NSRange? {
+        guard let beforeMenu, beforeMenu.event === event, beforeMenu.hadKeyboard else { return nil }
+        return beforeMenu.range
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        noteSelection(before: event)
+        super.rightMouseDown(with: event)
+        beforeMenu = nil
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        noteSelection(before: event)
+        return super.menu(for: event)
+    }
+
     override func mouseDown(with event: NSEvent) {
+        // A click with Control held brings up the menu, as a right-click does.
+        if event.modifierFlags.contains(.control) { noteSelection(before: event) }
+        defer { beforeMenu = nil }
         // A shift-click from another block selects the blocks between.
         if event.modifierFlags.contains(.shift), editor?.extendSelection(toBlock: blockID) == true { return }
         editor?.textViewWillTrackMouse(self)

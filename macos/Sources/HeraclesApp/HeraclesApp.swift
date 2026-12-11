@@ -45,6 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Over-the-air updates. Not every run looks: see `UpdatePolicy`.
         Updates.shared.start()
+        // Which emoji this Mac can draw is worked out once, and takes a
+        // moment. Done now, off to the side, the panel never waits for it.
+        Task.detached(priority: .utility) { _ = EmojiCatalog.system }
         if windowCheck, let model = Self.model {
             Task { @MainActor in
                 let passed = await WindowCheck.run(model)

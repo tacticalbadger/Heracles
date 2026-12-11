@@ -35,6 +35,28 @@ struct WorkspaceTests {
         #expect(beside.parentId == list.parentId, "a todo list cannot hold notes, so the new one goes beside it")
     }
 
+    @Test func aNotesIconIsChosenInOnePaneAtATime() throws {
+        let a = try #require(workspace.createNote(.page))
+        let first = workspace.tree.focusedLeafID
+        #expect(workspace.iconPanel == nil)
+        workspace.chooseIcon(for: a.id, in: first)
+        #expect(workspace.iconPanel == Workspace.IconPanel(leafID: first, noteID: a.id))
+        // The same note in a second pane: the panel moves there.
+        workspace.splitFocused(.right)
+        let second = workspace.tree.focusedLeafID
+        workspace.chooseIcon(for: a.id, in: second)
+        #expect(workspace.iconPanel == Workspace.IconPanel(leafID: second, noteID: a.id))
+        // Not for a note that is not there, or one in the trash, whose
+        // icon cannot be changed.
+        workspace.iconPanel = nil
+        workspace.chooseIcon(for: "no such note", in: first)
+        #expect(workspace.iconPanel == nil)
+        model.trash(a.id)
+        #expect(model.library.note(a.id)?.trashed == true)
+        workspace.chooseIcon(for: a.id, in: first)
+        #expect(workspace.iconPanel == nil)
+    }
+
     @Test func openingWithSplitPutsTheNoteInANewPane() throws {
         let a = try #require(workspace.createNote(.page))
         let b = try #require(model.createNote(.page, in: notebook.id))

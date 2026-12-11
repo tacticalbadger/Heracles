@@ -10,7 +10,6 @@ struct NoteDetailView: View {
     let workspace: Workspace
     let leafID: String
     @State private var title = ""
-    @State private var choosingIcon = false
     /// Goes up each time the title is left for the note's text.
     @State private var intoTheNote = 0
     @FocusState private var titleFocused: Bool
@@ -19,7 +18,7 @@ struct NoteDetailView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Button {
-                    choosingIcon = true
+                    workspace.chooseIcon(for: note.id, in: leafID)
                 } label: {
                     if let icon = note.icon, !icon.isEmpty {
                         Text(icon).font(.largeTitle)
@@ -30,11 +29,13 @@ struct NoteDetailView: View {
                 .buttonStyle(.plain)
                 .disabled(note.trashed)
                 .help("Choose an icon")
-                .popover(isPresented: $choosingIcon, arrowEdge: .bottom) {
-                    IconPicker(current: note.icon) { icon in
+                .accessibilityLabel("Icon")
+                .popover(isPresented: choosingIcon, arrowEdge: .bottom) {
+                    EmojiPanel(purpose: .noteIcon, current: note.icon, canRemove: note.icon?.isEmpty == false) { icon in
                         model.setIcon(note.id, to: icon)
-                        choosingIcon = false
+                        workspace.iconPanel = nil
                     }
+                    .frame(width: EmojiPickerController.size.width, height: EmojiPickerController.size.height)
                 }
                 TextField("Untitled", text: $title)
                     .textFieldStyle(.plain)
@@ -75,7 +76,11 @@ struct NoteDetailView: View {
             }
         }
         .onAppear { title = note.title }
-        .onChange(of: note.id) { title = note.title }
+        .onChange(of: note.id) {
+            title = note.title
+            // The panel was for the note this pane showed before.
+            if workspace.iconPanel?.leafID == leafID { workspace.iconPanel = nil }
+        }
         .onChange(of: note.title) { if !titleFocused { title = note.title } }
         .onChange(of: titleFocused) {
             if titleFocused {
@@ -86,6 +91,17 @@ struct NoteDetailView: View {
         }
     }
 
+    /// True while the panel of emoji is up for this note's icon in this
+    /// pane. The window's workspace holds it, so that one thing asks for
+    /// the panel whoever wants it.
+    private var choosingIcon: Binding<Bool> {
+        Binding(
+            get: { workspace.iconPanel == Workspace.IconPanel(leafID: leafID, noteID: note.id) },
+            set: { shown in
+                if !shown, workspace.iconPanel?.leafID == leafID { workspace.iconPanel = nil }
+            })
+    }
+
     private func commitTitle() {
         if title != note.title {
             model.rename(note.id, to: title)
@@ -94,47 +110,4 @@ struct NoteDetailView: View {
 
     /// A board is as wide as its pane. A page keeps to a line's width.
     private var isBoard: Bool { note.kind == .todoList || note.kind == .githubBoard }
-}
-
-/// A grid of icons to give a note, and a way to take its icon away.
-struct IconPicker: View {
-    let current: String?
-    let choose: (String?) -> Void
-    @State private var typed = ""
-
-    private static let groups: [(String, [String])] = [
-        ("Notes", ["📝", "📓", "📔", "📒", "📚", "📖", "🗒️", "📄", "📌", "📎", "🔖", "✏️"]),
-        ("Work", ["💼", "📊", "📈", "🗂️", "📁", "🧾", "💡", "🎯", "✅", "⏰", "📅", "🔧"]),
-        ("Life", ["🏠", "🧭", "✈️", "🚗", "🍳", "🛒", "💰", "🎁", "🎵", "🎬", "🏃", "🌱"]),
-        ("Signs", ["⭐", "🔥", "❤️", "⚠️", "❓", "🔒", "🚀", "🌍", "☀️", "🌙", "🧪", "🐛"]),
-    ]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Self.groups, id: \.0) { name, icons in
-                Text(name).font(.caption).foregroundStyle(.secondary)
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 4), count: 6), spacing: 4) {
-                    ForEach(icons, id: \.self) { icon in
-                        Button(icon) { choose(icon) }
-                            .buttonStyle(.plain)
-                            .font(.title2)
-                            .frame(width: 30, height: 30)
-                            .background(icon == current ? AnyShapeStyle(.tint.opacity(0.25)) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 6))
-                    }
-                }
-            }
-            Divider()
-            HStack {
-                // Any emoji at all, from the keyboard or the emoji panel.
-                TextField("Or type one", text: $typed)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit {
-                        if let first = typed.trimmingCharacters(in: .whitespaces).first { choose(String(first)) }
-                    }
-                Button("Remove") { choose(nil) }.disabled(current == nil)
-            }
-        }
-        .padding(12)
-        .frame(width: 230)
-    }
 }

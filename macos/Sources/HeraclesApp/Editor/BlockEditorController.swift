@@ -65,6 +65,12 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     private var blockHead: String?
     private var slash: (block: String, start: Int)?
     private var popover: NSPopover?
+    /// Shows a small panel beside part of a view: a popover, which goes
+    /// away at a click anywhere else. A test puts its own in its place.
+    var showPanel: (NSViewController, NSRect, NSView) -> Void = { _, _, _ in }
+    /// Where the emoji chosen lately and the skin tone are kept: the app's
+    /// preferences, unless a test says otherwise.
+    var emojiMemory = EmojiMemory.standard
 
     static let pasteboardType = NSPasteboard.PasteboardType("com.heracles.notes.blocks")
 
@@ -76,6 +82,26 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         scrollView.drawsBackground = false
         scrollView.documentView = page
         page.setFrameSize(NSSize(width: scrollView.contentSize.width, height: page.frame.height))
+        showPanel = { [weak self] controller, anchor, view in
+            let popover = NSPopover()
+            popover.behavior = .transient
+            popover.contentViewController = controller
+            self?.popover = popover
+            popover.show(relativeTo: anchor, of: view, preferredEdge: .maxY)
+        }
+    }
+
+    /// Take away the panel that `showPanel` put up.
+    private func closePanel() {
+        popover?.close()
+        popover = nil
+    }
+
+    /// Where some of a text view's characters are, to show a panel by.
+    private func anchor(for range: Range<Int>, in textView: BlockTextView) -> NSRect {
+        guard let window = textView.window else { return NSRect(x: 0, y: 0, width: 10, height: 18) }
+        let screen = textView.firstRect(forCharacterRange: NSRange(location: range.lowerBound, length: range.count), actualRange: nil)
+        return textView.convert(window.convertFromScreen(screen), from: nil)
     }
 
     // MARK: The document
@@ -693,6 +719,10 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         switch format {
         case .mark(let mark): toggle(mark)
         case .link: editLink()
+        case .emoji:
+            // At the caret, or over the selection. Whole blocks selected
+            // are no place for one.
+            if case .text(let id, let range) = selection { chooseEmoji(in: id, replacing: range) }
         case .block(let target): turnCurrentBlock(into: target)
         }
     }
@@ -764,19 +794,66 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         let shown = currentLink?.range ?? range
         guard !shown.isEmpty else { return }
         let field = LinkField(address: currentLink?.link.href ?? "") { [weak self] address in
-            self?.popover?.close()
+            self?.closePanel()
             self?.setLink(address)
         }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = field
-        self.popover = popover
-        var anchor = NSRect(x: 0, y: 0, width: 10, height: 18)
-        if let window = textView.window {
-            let screen = textView.firstRect(forCharacterRange: NSRange(location: shown.lowerBound, length: shown.count), actualRange: nil)
-            anchor = textView.convert(window.convertFromScreen(screen), from: nil)
+        showPanel(field, anchor(for: shown, in: textView), textView)
+    }
+
+    // MARK: Emoji
+
+    /// Where an emoji asked for with a click goes. A right-click selects
+    /// the word under it, which the person did not ask for and an emoji
+    /// must not replace. So what counts is what was selected before the
+    /// click: when the click was in that, the emoji goes over it, as
+    /// typing would. Otherwise it goes where a plain click there would
+    /// have put the caret.
+    static func emojiRange(clickedAt insertion: Int, selectedBefore before: NSRange?) -> Range<Int> {
+        if let before, before.length > 0, insertion >= before.location, insertion <= before.upperBound {
+            return before.location..<before.upperBound
         }
-        popover.show(relativeTo: anchor, of: textView, preferredEdge: .maxY)
+        return insertion..<insertion
+    }
+
+    /// Where an emoji asked for from the menu that `event` brought up
+    /// goes. A menu the keyboard brought up is for the selection as it is.
+    private func emojiRange(in textView: BlockTextView, for event: NSEvent) -> Range<Int> {
+        let clicks: [NSEvent.EventType] = [.rightMouseDown, .leftMouseDown, .otherMouseDown]
+        guard clicks.contains(event.type) else {
+            let selected = textView.selectedRange()
+            return selected.location..<selected.upperBound
+        }
+        let point = textView.convert(event.locationInWindow, from: nil)
+        return Self.emojiRange(
+            clickedAt: textView.characterIndexForInsertion(at: point), selectedBefore: textView.selection(before: event))
+    }
+
+    /// Ask which emoji, in a panel by the place it will go, and type the
+    /// answer there.
+    func chooseEmoji(in id: String, replacing range: Range<Int>) {
+        guard isEditable, document.block(id)?.hasText == true else { return }
+        // The caret goes where the emoji will. That lets go of a word a
+        // right-click selected, so it does not look about to be replaced.
+        select(.text(block: id, range: range))
+        guard case .text(let landed, let place) = selection, landed == id, let textView = page.textView(for: id) else { return }
+        let picker = EmojiPickerController(purpose: .text, memory: emojiMemory) { [weak self] emoji in
+            self?.closePanel()
+            if let emoji { self?.insertEmoji(emoji, in: id, replacing: place) }
+        }
+        showPanel(picker, anchor(for: place, in: textView), textView)
+    }
+
+    /// Type an emoji into a block's text, over `range` of it. It is typed
+    /// as the keyboard would type it, so it takes the style of the text it
+    /// lands in, and it is one step to undo.
+    func insertEmoji(_ emoji: String, in id: String, replacing range: Range<Int>) {
+        guard isEditable, document.block(id)?.hasText == true else { return }
+        select(.text(block: id, range: range))
+        guard case .text(let landed, let place) = selection, landed == id, let textView = page.textView(for: id) else { return }
+        // Not part of a run of typing before it or after.
+        typing = nil
+        textView.insertText(emoji, replacementRange: NSRange(location: place.lowerBound, length: place.count))
+        typing = nil
     }
 
     // MARK: Changing blocks
@@ -852,16 +929,16 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         }
     }
 
+    /// Ask for a callout's icon, in a panel by the icon it has.
     func chooseEmoji(for id: String, from view: NSView) {
-        let picker = EmojiPicker(current: document.block(id)?.emoji) { [weak self] emoji in
-            self?.popover?.close()
-            self?.setEmoji(id, emoji ?? "💡")
+        guard isEditable else { return }
+        let picker = EmojiPickerController(
+            purpose: .calloutIcon, current: document.block(id)?.emoji, memory: emojiMemory
+        ) { [weak self] emoji in
+            self?.closePanel()
+            if let emoji { self?.setEmoji(id, emoji) }
         }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = picker
-        self.popover = popover
-        popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+        showPanel(picker, view.bounds, view)
     }
 
     /// Add an empty line below a block and put the caret in it.
@@ -924,15 +1001,17 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     }
 
     public func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
-        guard isEditable, let textView = view as? BlockTextView, !textView.isCode else { return menu }
+        guard isEditable, let textView = view as? BlockTextView else { return menu }
+        let id = textView.blockID
         var items: [NSMenuItem] = []
-        if textView.selectedRange().length > 0 || currentLink != nil {
+        // Links and marks are not for code.
+        if !textView.isCode, textView.selectedRange().length > 0 || currentLink != nil {
             items.append(ActionMenuItem(currentLink == nil ? "Add Link…" : "Edit Link…") { [weak self] in self?.editLink() })
             if currentLink != nil {
                 items.append(ActionMenuItem("Remove Link") { [weak self] in self?.setLink(nil) })
             }
         }
-        if textView.selectedRange().length > 0 {
+        if !textView.isCode, textView.selectedRange().length > 0 {
             let marks: [(String, TextMark)] = [
                 ("Bold", .bold), ("Italic", .italic), ("Underline", .underline), ("Strikethrough", .strike), ("Code", .code),
             ]
@@ -940,11 +1019,16 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
                 items.append(ActionMenuItem(title) { [weak self] in self?.toggle(mark) })
             }
         }
-        let id = textView.blockID
-        items.append(ActionMenuItem("Copy Link to Block") { [weak self] in
-            guard let self else { return }
-            self.host?.editor(self, copyLinkToBlock: id)
-        })
+        // Worked out now, while the event that brought the menu up says
+        // where the click was.
+        let place = emojiRange(in: textView, for: event)
+        items.append(ActionMenuItem("Insert Emoji…") { [weak self] in self?.chooseEmoji(in: id, replacing: place) })
+        if !textView.isCode {
+            items.append(ActionMenuItem("Copy Link to Block") { [weak self] in
+                guard let self else { return }
+                self.host?.editor(self, copyLinkToBlock: id)
+            })
+        }
         items.append(.separator())
         for item in items.reversed() { menu.insertItem(item, at: 0) }
         return menu
@@ -1348,49 +1432,11 @@ private final class LinkField: NSViewController, NSTextFieldDelegate {
     @objc private func removeLink() { done(nil) }
 }
 
-/// A few icons to give a callout, and a field for any other.
-private final class EmojiPicker: NSViewController {
-    private let current: String?
-    private let done: (String?) -> Void
-    private static let choices = ["💡", "📌", "⚠️", "❗", "✅", "❓", "🔥", "⭐", "📝", "🎯", "🚀", "🐛"]
-
-    init(current: String?, done: @escaping (String?) -> Void) {
-        self.current = current
-        self.done = done
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func loadView() {
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 6 * 34 + 12, height: 2 * 34 + 12 + 34))
-        for (index, emoji) in Self.choices.enumerated() {
-            let button = NSButton(title: emoji, target: self, action: #selector(pick(_:)))
-            button.isBordered = false
-            button.font = .systemFont(ofSize: 20)
-            button.frame = NSRect(x: 6 + CGFloat(index % 6) * 34, y: 40 + CGFloat(1 - index / 6) * 34, width: 34, height: 34)
-            box.addSubview(button)
-        }
-        let field = NSTextField(frame: NSRect(x: 10, y: 10, width: box.frame.width - 20, height: 22))
-        field.placeholderString = "Or type one"
-        field.target = self
-        field.action = #selector(typed(_:))
-        box.addSubview(field)
-        view = box
-    }
-
-    @objc private func pick(_ sender: NSButton) { done(sender.title) }
-
-    @objc private func typed(_ sender: NSTextField) {
-        if let first = sender.stringValue.trimmingCharacters(in: .whitespaces).first { done(String(first)) }
-    }
-}
-
 /// What the Format menu can ask of an editor.
 enum EditorFormat {
     case mark(TextMark)
     case link
+    case emoji
     case block(BlockTarget)
 }
 

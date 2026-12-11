@@ -5,6 +5,57 @@ All notable changes to Heracles are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.4] - 2026-12-11
+
+Every emoji, for an icon and in the text. Build 11.
+
+It arrives in the app: **Heracles ▸ Check for Updates…** in 0.4.0 and
+later finds it. To install it by hand, get `Heracles-0.5.4-mac.dmg` from
+the [release page](https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.4).
+
+### Added
+
+- **Every emoji can be chosen.** The panel a note's icon is chosen from,
+  and a callout's, holds Unicode's whole list in its nine groups: Emoji
+  18.0, 3,963 emoji, shown as 1,923 with their skin tones on them. It held
+  48 for a note and 12 for a callout. A word typed finds one by its name
+  or by another word for it ("heart", "happy", "france"), and Return takes
+  the first found. ↓ goes into the pictures, where the arrow keys move and
+  Return or Space chooses. What was chosen lately comes first.
+- **Skin tones.** A menu in the panel sets the tone every emoji that has
+  one is shown and chosen in, and it is remembered. A right-click on a
+  picture offers every tone of it, and for two people every pairing of
+  two, whatever the menu is set to.
+- **Insert Emoji…** in the menu a right-click brings up on text, also in a
+  code block, and **Emoji…** in the Format menu. The emoji goes where the
+  click was. The word a right-click selects is left as it is. Text you had
+  selected yourself is replaced, as typing would replace it.
+- **An emoji the Mac has no picture for is left out**, so that nothing is
+  offered as a box with a question mark in it. The emoji font is asked,
+  not the system's version. On macOS 27.0.1 that is 19 of the newest.
+- The list is in the core (`core/src/emoji/`), so that the Windows app can
+  offer the same one, and what is chosen is a standard sequence either can
+  store and read back. `tools/emoji/generate.py` writes it from Unicode's
+  own files: `BUILDING.md` says how.
+- `--snapshot` also draws the panel as it opens for an icon
+  (`emoji-panel`), and in the dark with a word typed and a skin tone
+  chosen (`emoji-search`).
+- `macos/window-check.sh` puts a right-click to a note's text in the
+  running app, chooses Insert Emoji… and an emoji from the panel that
+  opens, and checks where it landed. Then it opens the panel for the
+  note's icon and sets one.
+
+### Changed
+
+- The emoji the old panels offered are still there, first, as Suggested.
+- The field in the panel looks for an emoji by a word. It was "Or type
+  one", and took the first character typed, whatever it was. An emoji or a
+  sign typed or pasted there can still be chosen. A letter cannot be an
+  icon any more.
+- The app carries Unicode's license notice, beside Sparkle's
+  (`Contents/Resources/Licenses/Unicode.txt`): the list is made from
+  Unicode's data.
+
 ## [0.5.3] - 2026-12-02
 
 Panes that are arranged by dragging. Build 10.
@@ -402,6 +453,7 @@ The original app, built on web technology: a local-first, hierarchical
 notebook with a block editor, split panes and kanban boards. It is no
 longer in this repository. The native app replaced it from 0.2.1 on.
 
+[0.5.4]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.4
 [0.5.3]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.3
 [0.5.2]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.2
 [0.5.0]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.0

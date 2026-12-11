@@ -59,7 +59,8 @@ and exits 0 if all pass.
 `Heracles --snapshot <folder>` draws the app's window and the editor, filled
 with a sample note that has one of every kind of block, into PNG files. It is
 a way to look at the interface from a script. It draws the GitHub board too,
-from invented issues answered by a stand-in for GitHub.
+from invented issues answered by a stand-in for GitHub, and the panel emoji
+are chosen from.
 
 `macos/window-check.sh` checks what only the running app has: its menu bar
 and its windows. It starts a copy of `build/Heracles.app` that has a bundle
@@ -69,9 +70,12 @@ Divider, and that a task opens in a window of its own, one for each task,
 which is called what the task is called and closes when the task is deleted
 or its list goes to the trash. Then that File has GitHub Issues, that the
 library's one GitHub board opens in a window, and that the copy, being on a
-library of its own, asks GitHub nothing. Last it drags: rows in the
+library of its own, asks GitHub nothing. Then it drags: rows in the
 sidebar, and a pane and a tab among the panes, by putting a drag to the
-views that take one, and it checks where each thing ended up. The copy's
+views that take one, and it checks where each thing ended up. Last it puts
+a right-click to a note's text, chooses Insert Emoji… and an emoji from the
+panel that opens, and checks where it landed, and sets the note's icon
+from the same panel. The copy's
 windows show on the
 screen for a few seconds. It does not take the keyboard, and the app refuses
 `--window-check` anywhere but in such a copy.
@@ -79,6 +83,36 @@ screen for a few seconds. It does not take the keyboard, and the app refuses
 Two more checks belong to releases and are described under
 [Releasing](#releasing): `macos/test-release-scripts.sh`
 and `macos/update-rehearsal.sh`.
+
+### The list of emoji
+
+The emoji the app offers are Unicode's own list, kept in the core as
+`core/src/emoji/data.tsv`. A script writes that file from three of
+Unicode's, which are not kept in this repository. In a folder outside it:
+
+```bash
+curl -fsSLO https://unicode.org/Public/emoji/latest/emoji-test.txt
+curl -fsSL -o annotations.xml https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/en.xml
+curl -fsSL -o derived.xml https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotationsDerived/en.xml
+python3 /path/to/Heracles/tools/emoji/generate.py emoji-test.txt annotations.xml derived.xml release-49 \
+    > /path/to/Heracles/core/src/emoji/data.tsv
+```
+
+`emoji-test.txt` is the list: every emoji, its group, its name, and the
+Emoji version it came in with. The two CLDR files give the other words each
+is found by. Run the script again when Unicode publishes a new version,
+with the CLDR release of the same season, then `cargo test --test emoji`:
+the tests count what the file holds against what Unicode listed, and check
+that every skin tone found the emoji it belongs to. The script stops, and
+says why, where the list has taken a shape it does not expect.
+
+The data is Unicode's, under the Unicode License v3. Its notice is beside
+the data (`core/src/emoji/UNICODE-LICENSE.txt`), and `build-app.sh` copies
+it into the app. If Unicode's `license.txt` changes, replace that file.
+
+Nothing in the Mac app changes with the list. It asks the emoji font which
+emoji it can draw and leaves out the rest, so a list newer than the system
+shows no empty boxes.
 
 ### The app icon
 

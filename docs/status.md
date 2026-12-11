@@ -1,18 +1,22 @@
 # Status
 
-Updated 2026-12-02. What is built, the choices behind it, what is missing
+Updated 2026-12-11. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-Version 0.5.3, build 10, is the version this describes. It was published
-on 2026-12-02 from commit `d56d003`: the tree was given its number on a
-Mac that cannot make a release, and the Mac that can built and published
-it. The version before it, 0.5.2 (build 9), was published the same day
-from commit `261f6cf`. There is no 0.5.1. The version before that, 0.5.0
-(build 8),
+Version 0.5.4, build 11, is the version this describes. The version before
+it, 0.5.3 (build 10), was published on 2026-12-02 from commit `d56d003`:
+the tree was given its number on a Mac that cannot make a release, and the
+Mac that can built and published it. 0.5.2 (build 9) was published the
+same day from commit `261f6cf`. There is no 0.5.1. The version before
+that, 0.5.0 (build 8),
 was published on 2026-11-30 from commit `8cf5696`, and was the first to
 reach installed copies over the air: 0.4.0 (build 7, published from commit
 `b5559c6`) was the first that updates itself, and the last installed by
 hand.
+
+New in 0.5.4: every emoji Unicode lists can be chosen, for a note's icon,
+a callout's icon and in the text, where a right-click offers it (see
+[Emoji](#emoji)). The owner asked for both on 2026-12-11.
 
 New in 0.5.3: panes and tabs are dragged to any side of any pane or group
 of panes (see [Panes](#panes)).
@@ -21,10 +25,10 @@ New in 0.5.2: underline, a heading that folds, and a slash menu that
 scrolls and finds a block by more than its title (see
 [The native editor](#the-native-editor)), and a sidebar whose notes and
 notebooks are dragged to a new place (see [The sidebar](#the-sidebar)).
-They are the first two of six pieces that were planned together. The other
-four are not built: an emoji picker, tables, links to pages and sections,
-and attachments, each to have a design of its own in
-`docs/superpowers/specs/`.
+They were the first two of six pieces that were planned together. The
+emoji of 0.5.4 are the third. The other three are not built: tables, links
+to pages and sections, and attachments, each to have a design of its own
+in `docs/superpowers/specs/`.
 
 New in 0.5.0: what the Windows app could do and this one could not (see
 [The Windows app](#the-windows-app) below), and a board for GitHub issues
@@ -37,7 +41,7 @@ across a library that it left behind.
 
 ## Built
 
-**The core** (`core/`, Rust, 327 tests via `cargo test`):
+**The core** (`core/`, Rust, 345 tests via `cargo test`):
 
 - SQLite schema with foreign keys, `ON DELETE CASCADE`, WAL, and one write
   transaction per user action. `CHECK` constraints hold the invariants:
@@ -61,9 +65,11 @@ across a library that it left behind.
 - The GitHub board's rules and its data: where an issue's card sits, what
   to ask GitHub for each change, and how an answer changes the library. It
   talks to no network and never sees the sign-in.
+- Unicode's whole list of emoji, with the words each is found by, and a
+  search over it. See [Emoji](#emoji) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 503 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 556 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -90,7 +96,9 @@ and `macos/window-check.sh`):
   lets Heracles see, as cards, in GitHub's own statuses and one more
   column, New. See [The GitHub board](#the-github-board) below.
 - Import of Markdown and HTML files, and Markdown export.
-- Quick Open (⌘K), icon picker, and a menu bar with a Format menu.
+- Quick Open (⌘K), and a menu bar with a Format menu.
+- A panel of every emoji the Mac can draw, for a note's icon, a callout's
+  icon and the text. See [Emoji](#emoji) below.
 - An app icon: a notebook page with a heading, a checklist and lines of
   text. It is a layered Icon Composer icon, which macOS 26 and later draw in
   their light, dark, clear and tinted styles.
@@ -266,6 +274,55 @@ corrected.
 - **The tint is SwiftUI's**, over a pane or a whole split, and takes no
   clicks and no drags.
 
+## Emoji
+
+Built from `docs/superpowers/specs/2026-12-11-emoji-library-design.md`,
+which was not put to the owner first either: its calls are there to be
+corrected. The design says why each call was made. This says what is
+there.
+
+- **The list is Unicode's, in the core** (`core/src/emoji/`): Emoji 18.0,
+  3,963 emoji in nine groups, with CLDR 49's English words for each. It
+  is one file, `data.tsv`, which `tools/emoji/generate.py` writes from
+  Unicode's own files. Those are not kept here. `BUILDING.md` says how to
+  take a newer list.
+- **A choice is an emoji without a skin tone.** Its five tones are on it,
+  and for two people its twenty pairings of two: 1,923 choices. The parts
+  emoji are built from, a skin tone or a hair colour by itself, are not
+  choices.
+- **The search is in the core**, so that both apps find the same things.
+  Every word typed has to begin a word of the name or of the other words.
+  Names that begin with what was typed come first, then names, then other
+  words, each in Unicode's order.
+- **The Mac leaves out what it has no picture for**
+  (`EmojiGlyphs.swift`). It asks the emoji font to lay each emoji out and
+  keeps those that come out in the room of one, all from that font. It
+  does not count glyphs: two people in two tones are two, one over the
+  other. On macOS 27.0.1, 19 of the 3,963 are left out, all of Emoji
+  18.0, and 1,914 choices are shown. This is worked out once, off to the
+  side, when the app starts.
+- **One panel for all three uses** (`EmojiPickerController.swift`, AppKit):
+  a field that looks for an emoji by a word, a menu of skin tones, a
+  button for each group, the pictures eight to a row in a collection view
+  of the system's, and the name of the one pointed at. A SwiftUI popover
+  holds it for a note's icon, and one of the editor's for a callout's and
+  for the text.
+- **Suggested is what the old panels offered**, the 48 for a note and the
+  12 for a callout, in their old order, ahead of the groups. Recent, the
+  last 24 chosen, is ahead of that.
+- **What was chosen lately and the skin tone are in the app's
+  preferences** (`emojiRecent`, `emojiSkinTone`), not in the library.
+- **In the text, an emoji goes where the click was.** The text view
+  selects the word under a right-click before it asks what goes in the
+  menu. So it notes what was selected when the click arrived: the emoji
+  goes over that if the click was in it, and otherwise where a plain click
+  would have put the caret. It is typed as the keyboard would type it.
+- **The panel for a note's icon is asked for of the window's workspace**
+  (`Workspace.iconPanel`), one pane at a time. The button asks there and
+  so does the window check, which cannot press a SwiftUI button.
+- **The app carries Unicode's license notice**, beside Sparkle's. The
+  list is made from Unicode's data, under the Unicode License v3.
+
 ## Choices
 
 Each is easy to change now and harder later.
@@ -395,6 +452,13 @@ Left as they are, on purpose:
   Swift has, so this core keeps the nested one. `core/uniffi.toml` there is
   read only by the C# generator. Everything else in `core/` is the same,
   file for file.
+- **The Windows app's core has no list of emoji yet.** Since 2026-12-11
+  this one has, in `core/src/emoji/` with its test in
+  `core/tests/emoji.rs`. Nothing in them depends on this app or on the
+  library, so that repository can take them as they are, with the two
+  lines in `core/src/lib.rs` that name them. The binding gains four
+  functions and two records. Which emoji Windows can draw is for that app
+  to find out: each one says which Emoji version it came in with.
 - **The Windows app's core has no underline yet.** Since 2026-12-01 this
   core reads and writes the mark, in `core/src/doc/html.rs` and
   `core/src/doc/markdown.rs`. Nothing in the change depends on this app,
@@ -432,6 +496,9 @@ repository's notes.
   undo for a move.
 - Moving a subtask under a different task. A subtask can be promoted to a
   card.
+- With emoji: names and words in any language but English, an emoji typed
+  by its name between colons, a place for emoji in the slash menu, and an
+  emoji for a board's card or a sidebar row other than a note's own icon.
 - HTML export.
 
 Further off, from the app's first goals: sync between Macs, a calendar
@@ -440,6 +507,37 @@ well as for opening notes.
 
 ## Not verified
 
+On 2026-12-11 the owner wrote, of the app as 0.5.3 had it, "all features
+are actually great", and sent two pictures of it in use: the icon panel
+open over a note's title, and the menu a right-click brings up on text
+they had typed and underlined. So the app has been used by hand, by its
+owner. Which of the items below that covers was not said, and each is left
+as it was written.
+
+- **The panel of emoji was checked by tests, by pictures and in the
+  running app, and not by hand.** The core's list is counted against what
+  Unicode's file says it holds, and every skin tone is checked to have
+  found its emoji (18 tests, which caught the keycap that begins with a
+  hash being read as a comment). What the Mac draws was measured for all
+  3,963 on macOS 27.0.1, and against sequences made up to be wrong. The
+  panel's tests put real mouse and key events to its views in a window
+  nobody sees: a click on a picture, a click that ends elsewhere, the menu
+  of tones on a picture, Return in the field, the arrow keys into the
+  pictures and back. The right-click is an event of the tests' own put to
+  the text view, which does what it does for a real one: it selects the
+  word, and with the rule for where an emoji goes taken out, the tests
+  fail. `macos/window-check.sh` did the same in the built app, where the
+  panel is a real popover: Insert Emoji…, a word typed, a click on the
+  first found, the emoji in the note where the click was and saved, then
+  the panel for the note's icon, which set it. `--snapshot` drew the panel
+  in light and in dark (`emoji-panel`, `emoji-search`). Never done: a
+  right-click with a mouse; Control-click, which is noted the same way and
+  was not put to a test; scrolling the pictures with a trackpad, and how
+  smooth that is; whether the field has the keyboard when the panel opens
+  under a real pointer, and what Escape does there; the arrow keys
+  crossing from one group to the next; VoiceOver; the panel on macOS 14 or
+  15, whose emoji fonts are older and should show fewer; and the button by
+  a note's title itself, which the window check goes around.
 - **The GitHub board has been used by nobody, and has sent GitHub one
   request.** Everything about it was checked against answers written for
   the tests, shaped as GitHub's documentation of 2026-11-27 describes

@@ -24,6 +24,7 @@ What is built, what is missing and what has not been checked is recorded in [`do
 - **Panes and tabs.** Split a window right or down, drag the dividers, and drag tabs between panes. Drag a pane by the grip in its row of tabs, or a tab, to any side of any pane or group of panes: two side by side over one across the bottom, or any other arrangement. Each window remembers its layout, and any number of windows can be open on the same library (**File ▸ New Window**).
 - **Block editor.** Headings, lists, task lists, quotes, callouts, toggles, code blocks, images and column layouts. Each block's text is a system text view, so typing, selection, spelling and dictation work as they do across the Mac.
 - **Markdown as you type**, a slash menu of blocks, and a Format menu with the usual shortcuts.
+- **Every emoji.** A note's icon, a callout's icon and the text itself take any emoji in Unicode's list, from one panel: find one by a word, choose a skin tone, and see what you chose lately first. In the text it is **Insert Emoji…** on a right-click, or **Format ▸ Emoji…**. Emoji your Mac has no picture for are left out.
 - **Blocks you can pick up.** Each block has a handle to drag it, make columns with it, duplicate it, turn it into another kind of block, or copy a link to it. Whole blocks can be selected, copied and moved together.
 - **Kanban boards.** A todo list is a board with your own columns, which you can rename and reorder. A card opens as a task in a window of its own, so the board stays in reach and several tasks can be open at once. Tasks carry notes, priority, a due date, a deadline, labels, a location, reminders, comments and subtasks nested to any depth.
 - **GitHub issues as a board.** Connect a GitHub account and the issues of the repositories you choose become cards on one board, in GitHub's own statuses. Moving a card sets the status on GitHub, and titles, descriptions, labels and comments go both ways. What a card has besides (notes, subtasks, priority, dates, reminders) stays on your Mac. See [GitHub](#github). New in 0.5.0.
@@ -104,6 +105,7 @@ core/                      heracles-core: the app's data layer (Rust)
 ├── src/doc/               Block document model, HTML and Markdown conversion
 ├── src/store/             SQLite schema, notes, boards, search, image store
 ├── src/github/            The GitHub board's rules, and GitHub's answers as they are read
+├── src/emoji/             Unicode's list of emoji, and finding one in it
 ├── src/transfer.rs        Import and export of files
 ├── src/legacy.rs          One-time import of the original app's library
 ├── src/changes.rs         Change feed that keeps every window current
@@ -126,9 +128,11 @@ macos/                     The Mac app (Swift)
 ├── Sources/HeraclesCore/  Generated bindings to the core
 ├── Sources/HeraclesApp/   Model, sidebar, panes, board
 │   ├── Editor/            The block editor: document model, text views, page
+│   ├── Emoji/             The panel emoji are chosen from
 │   └── GitHub/            The GitHub board: sign-in, client, model, views
 └── Tests/                 Binding, app model and editor tests
 tools/bindgen/             UniFFI's Swift bindings generator, version-pinned
+tools/emoji/               Writes the core's list of emoji from Unicode's data files
 ```
 
 ## Data storage
@@ -160,3 +164,5 @@ HERACLES_DATA_DIR=~/heracles-trial build/Heracles.app/Contents/MacOS/Heracles
 Heracles is proprietary software, not open source. Copyright © 2026 tacticalbadger. All rights reserved.
 
 The source is public so that it can be read. You may download and run the released app. Copying, changing or redistributing the code or the app needs written permission. The terms are in [`LICENSE`](./LICENSE).
+
+The list of emoji in `core/src/emoji/data.tsv` is made from Unicode's data files. Those are Unicode's, used under the Unicode License v3, whose notice is in [`core/src/emoji/UNICODE-LICENSE.txt`](./core/src/emoji/UNICODE-LICENSE.txt) and in the app. That license covers Unicode's data and nothing else here.

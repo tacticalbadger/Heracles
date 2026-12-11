@@ -13,9 +13,12 @@
 # its own, one for each task, which follows the task's name and closes when
 # the task is deleted or its list goes to the trash. Then that File has
 # GitHub Issues, that the library's one GitHub board opens in a window, and
-# that this run, being on a library of its own, asks GitHub nothing. Last,
+# that this run, being on a library of its own, asks GitHub nothing. Then
 # that a row of the sidebar, and a pane and a tab of a window, go where a
-# drag puts them: the drag is put to the views that take one.
+# drag puts them: the drag is put to the views that take one. Last, that
+# a right-click on a note's text offers Insert Emoji…, that an emoji
+# chosen from the panel it opens lands where the click was, and that the
+# same panel sets the note's icon.
 #
 # Needs build/Heracles.app (macos/build-app.sh, or a release build). The
 # copy's windows show on the screen for a few seconds. It does not take the

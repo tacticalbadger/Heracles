@@ -50,6 +50,7 @@ public enum Snapshot {
             try await draw(SwitcherView(workspace: workspace).padding(40), to: file("switcher"))
             try await drawArranging(model: model, page: page, list: list, to: file)
             try await drawEditor(model: model, page: page, to: file)
+            try await drawEmoji(to: file)
             try await drawGitHub(model: model, to: file)
             return true
         } catch {
@@ -158,6 +159,33 @@ public enum Snapshot {
         }
     }
 
+    /// The panel emoji are chosen from, as it opens for a note's icon, and
+    /// in the dark with a word typed and a skin tone chosen.
+    private static func drawEmoji(to file: (String) -> URL) async throws {
+        let size = EmojiPickerController.size
+        for (name, dark, typed, tone) in [("emoji-panel", false, "", 0), ("emoji-search", true, "hand", 3)] {
+            // Remembered for the picture, and not in the app's preferences.
+            let memory = EmojiMemory(defaults: nil)
+            memory.tone = tone
+            for chosen in ["🎉", "👍🏽", "🧭"] { memory.note(chosen) }
+            let picker = EmojiPickerController(purpose: .noteIcon, current: "🧭", canRemove: true, memory: memory) { _ in }
+            try await draw(
+                ControllerHolder(controller: picker).frame(width: size.width, height: size.height),
+                to: file(name), appearance: NSAppearance(named: dark ? .darkAqua : .aqua), size: size
+            ) {
+                guard !typed.isEmpty else { return }
+                picker.searchField.stringValue = typed
+                picker.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: picker.searchField))
+            }
+        }
+    }
+
+    private struct ControllerHolder: NSViewControllerRepresentable {
+        let controller: NSViewController
+        func makeNSViewController(context: Context) -> NSViewController { controller }
+        func updateNSViewController(_ controller: NSViewController, context: Context) {}
+    }
+
     private struct EditorHolder: NSViewRepresentable {
         let scrollView: NSScrollView
         func makeNSView(context: Context) -> NSScrollView { scrollView }
@@ -223,10 +251,11 @@ public enum Snapshot {
     }
 
     static func draw(
-        _ view: some View, to file: URL, appearance: NSAppearance? = nil, prepare: @MainActor () -> Void = {}
+        _ view: some View, to file: URL, appearance: NSAppearance? = nil, size: NSSize = NSSize(width: 1100, height: 700),
+        prepare: @MainActor () -> Void = {}
     ) async throws {
         defer { print("Wrote \(file.path)") }
-        let frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
+        let frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(
             contentRect: frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         // Swift owns the window. AppKit must not also release it on close.

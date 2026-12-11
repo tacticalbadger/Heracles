@@ -54,6 +54,7 @@ public enum WindowCheck {
         check("File has New Window", newWindow != nil)
         check("Format has Divider", menuItem("Divider", in: "Format") != nil)
         check("Format has Underline", menuItem("Underline", in: "Format") != nil)
+        check("Format has Emoji…", menuItem("Emoji…", in: "Format") != nil)
         check(
             "Format still has every other kind of block",
             ["Text", "Heading 1", "Bullet List", "Numbered List", "Task List", "Quote", "Callout", "Toggle", "Code Block"]
@@ -333,9 +334,135 @@ public enum WindowCheck {
             check("the panes could be checked (\(error))", false)
         }
 
+        // Emoji. Nothing here can press a mouse button, so the menu a
+        // right-click brings up is asked of the text view with an event
+        // made here, which is all a right-click is to it. The panel that
+        // opens is the real one, and the click on a picture is put to it
+        // the same way.
+        do {
+            let notebook = model.library.notebooks[0].note
+            let content = #"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello world"}]}]}"#
+            let note = try model.store.createNote(new: NewNote(parentId: notebook.id, title: "Greetings", content: content))
+            model.pendingLink = AppLink(noteID: note.id, blockID: nil)
+            var found: BlockEditorView?
+            let shown = await waitUntil {
+                found = pages().first { $0.editor?.document.blocks.first?.text.string == "Hello world" }
+                return found?.window?.title == "Greetings"
+            }
+            check("a note's text is in an editor in a window", shown)
+            let page = try require(found, "no window shows the note")
+            let editor = try require(page.editor, "the page has no editor")
+            let block = try require(editor.document.blocks.first?.id, "the note has no text")
+            let textView = try require(page.textView(for: block), "the text has no view")
+            let window = try require(page.window, "the editor is in no window")
+
+            // Between the o and the r of "world".
+            editor.select(.caret(block, 8))
+            let x = textView.caretX
+            editor.select(.caret(block, 0))
+            let place = textView.convert(NSPoint(x: x + 1, y: textView.bounds.midY), to: nil)
+            let click = try require(
+                NSEvent.mouseEvent(
+                    with: .rightMouseDown, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
+                "no click could be made")
+            let menu = try require(textView.menu(for: click), "a right-click on text brings up no menu")
+            let item = menu.items.firstIndex { $0.title == "Insert Emoji…" }
+            check("a right-click on a note's text offers Insert Emoji…", item != nil)
+            check("the click selected the word under it, as the system does", textView.selectedRange() == NSRange(location: 6, length: 5))
+            menu.performActionForItem(at: try require(item, "the menu has no Insert Emoji…"))
+
+            var panel: EmojiPickerController?
+            let opened = await waitUntil {
+                panel = pickers().first
+                return panel != nil
+            }
+            check("choosing it opens the panel of emoji", opened)
+            let picker = try require(panel, "no panel of emoji opened")
+            check("the word is let go of, and the caret is where the click was", textView.selectedRange() == NSRange(location: 8, length: 0))
+            let drawn = EmojiCatalog.system.groups.flatMap(\.emoji).count
+            check(
+                "the panel holds every emoji this Mac draws (\(drawn) of Unicode's), in its nine groups",
+                picker.sections.map(\.title) == emojiLibrary().map(\.name) && picker.sections.flatMap(\.tiles).count == drawn
+                    && drawn > 1_800)
+            check("the panel opened by the text it is for", picker.view.window?.parent === window || picker.view.window === window)
+
+            picker.searchField.stringValue = "party popper"
+            picker.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: picker.searchField))
+            await pause()
+            check("a word typed in its field finds one", picker.sections.first?.tiles.first?.text == "🎉")
+            let first = picker.grid.frame(of: IndexPath(item: 0, section: 0))
+            let middle = picker.grid.convert(NSPoint(x: first.midX, y: first.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let press = try require(
+                    NSEvent.mouseEvent(
+                        with: type, location: middle, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: picker.view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
+                    "no click could be made")
+                if type == .leftMouseDown { picker.grid.mouseDown(with: press) } else { picker.grid.mouseUp(with: press) }
+            }
+            let typed = await waitUntil { editor.document.blocks.first?.text.string == "Hello wo🎉rld" }
+            check("a click on it types it where the right-click was, and the word is whole", typed)
+            let gone = await waitUntil { pickers().isEmpty }
+            check("and the panel goes away", gone)
+            let saved = await waitUntil { (try? model.store.getDocument(noteId: note.id))?.content.contains("Hello wo🎉rld") == true }
+            check("the note is saved with it", saved)
+
+            // The note's icon. The button by its title is SwiftUI's, which
+            // nothing in here can press, so the panel is asked for where
+            // the button asks for it: of the window's own workspace.
+            let workspace = try require(
+                anchors().first { $0.window === window }?.workspace, "the window does not say whose panes it has")
+            let leaf = try require(
+                workspace.tree.leaves.first { $0.tabs.contains(note.id) }?.id, "no pane of the window shows the note")
+            workspace.chooseIcon(for: note.id, in: leaf)
+            var icons: EmojiPickerController?
+            let up = await waitUntil {
+                icons = pickers().first
+                return icons != nil
+            }
+            check("asking for the note's icon opens the same panel", up)
+            let iconPanel = try require(icons, "no panel opened for the icon")
+            check("it is a panel for an icon, in a window over the note's", iconPanel.purpose == .noteIcon && iconPanel.view.window !== window)
+            check(
+                "it starts with what was chosen lately and what was suggested before",
+                iconPanel.sections.prefix(2).map(\.title) == ["Recent", "Suggested"] && iconPanel.sections[0].tiles.first?.text == "🎉"
+                    && iconPanel.sections[1].tiles.count == 48)
+            check(
+                "it is as big as it asks to be, and its pictures are laid out",
+                iconPanel.view.frame.size == EmojiPickerController.size && iconPanel.grid.frame(of: IndexPath(item: 0, section: 0)).width > 0)
+            check("a note with no icon is offered no Remove", iconPanel.removeButton.isHidden)
+            iconPanel.choose("🧭")
+            let set = await waitUntil { model.library.note(note.id)?.icon == "🧭" }
+            check("choosing one makes it the note's icon", set)
+            let closed = await waitUntil { pickers().isEmpty && workspace.iconPanel == nil }
+            check("and that panel goes away too", closed)
+            check("nothing went wrong with emoji", model.lastError == nil)
+        } catch {
+            check("emoji could be checked (\(error))", false)
+        }
+
         print(failures == 0 ? "\nWINDOW CHECK PASSED" : "\nWINDOW CHECK FAILED (\(failures))")
         return failures == 0
     }
+
+    /// The editors of the notes showing in windows.
+    private static func pages() -> [BlockEditorView] {
+        func find(in view: NSView) -> [BlockEditorView] {
+            ((view as? BlockEditorView).map { [$0] } ?? []) + view.subviews.flatMap(find)
+        }
+        return NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(find)
+    }
+
+    /// The panels of emoji that are up, in whatever window each is in.
+    private static func pickers() -> [EmojiPickerController] {
+        func find(in view: NSView) -> [EmojiGridView] {
+            ((view as? EmojiGridView).map { [$0] } ?? []) + view.subviews.flatMap(find)
+        }
+        return NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(find)
+            .compactMap { $0.delegate as? EmojiPickerController }
+    }
+
 
     /// The marks that say whose panes a window has.
     private static func anchors() -> [WorkspaceAnchorView] {

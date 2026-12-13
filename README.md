@@ -34,7 +34,7 @@ What is built, what is missing and what has not been checked is recorded in [`do
 - **Reminders** arrive as system notifications, whether or not the app is open.
 - **Search** across every note's title and text.
 - **Quick Open** (⌘K) to jump to a note by name.
-- **Import and export.** Import Markdown, HTML, Word (`.docx`), Excel (`.xlsx`) and CSV files as pages, and PDFs as themselves, from **File ▸ Import…** or by dropping them on the sidebar. A sheet comes in as a table showing what Excel showed, and a Word file with its headings, lists, tables and pictures. Nothing is saved back as Word or Excel. Export a note as Markdown with its pictures beside it. Word, Excel, CSV and PDF are not yet in a release. See [Importing files](#importing-files).
+- **Import and export.** Import Markdown, HTML, Word (`.docx`), Excel (`.xlsx`) and CSV files as pages, and PDFs as themselves, from **File ▸ Import…** or by dropping them on the sidebar. A sheet comes in as a table showing what Excel showed, and a Word file with its headings, lists, tables and pictures. Nothing is saved back as Word or Excel. Export a note as Markdown with its pictures beside it. See [Importing files](#importing-files).
 - **Links between notes.** `heracles://` links open a note, or scroll to one block of it.
 
 ## GitHub

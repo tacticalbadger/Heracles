@@ -1,8 +1,10 @@
 # Building Heracles
 
-Heracles is a native Mac app: a Swift interface over a Rust core. Version
-0.4.0 is its current preview release. For what works and what has not been
-checked, see [`docs/status.md`](./docs/status.md).
+Heracles is a native Mac app: a Swift interface over a Rust core. It is a
+preview, and its current version is the newest on the
+[releases page](https://github.com/tacticalbadger/Heracles/releases). For
+what works and what has not been checked, see
+[`docs/status.md`](./docs/status.md).
 
 ## Prerequisites
 
@@ -12,7 +14,12 @@ and `x86_64-apple-darwin` targets), Xcode, and Git.
 ```bash
 git clone https://github.com/tacticalbadger/Heracles.git
 cd Heracles
+git config core.hooksPath .githooks
 ```
+
+The last line turns on the repository's one hook, which stops a commit
+that adds a file of more than 10 MB. Git does not turn a clone's hooks on
+by itself, so it is done once in each clone.
 
 ## Building
 

@@ -1,7 +1,13 @@
 # Status
 
-Updated 2026-12-11. What is built, the choices behind it, what is missing
+Updated 2026-12-12. What is built, the choices behind it, what is missing
 and what has not been checked.
+
+**Not published yet:** tables, and the import of Word, Excel and CSV
+files, built on 2026-12-12 on the branch `tables-and-files`, which is on
+this Mac only and has not been pushed. See
+[Tables and files](#tables-and-files). Everything else here is as
+published.
 
 Version 0.5.4, build 11, is the version this describes. It was published
 on 2026-12-11 from commit `a90d3b8`. The version before it, 0.5.3 (build
@@ -27,9 +33,17 @@ scrolls and finds a block by more than its title (see
 [The native editor](#the-native-editor)), and a sidebar whose notes and
 notebooks are dragged to a new place (see [The sidebar](#the-sidebar)).
 They were the first two of six pieces that were planned together. The
-emoji of 0.5.4 are the third. The other three are not built: tables, links
-to pages and sections, and attachments, each to have a design of its own
-in `docs/superpowers/specs/`.
+emoji of 0.5.4 are the third. Tables are the fourth, built and not yet
+published. The other two are not built: links to pages and sections, and
+attachments, each to have a design of its own in
+`docs/superpowers/specs/`.
+
+On 2026-12-12 the owner asked for two more things: files of other kinds
+brought in and worked with (HTML, Word, PDF, Excel, CSV), and a
+whiteboard to stand beside xTiles. That was agreed as three pieces in
+this order: tables with Word, Excel and CSV, which is built; PDFs, kept
+whole in the library and shown as they are; and the whiteboard. The
+second and third are not designed yet.
 
 New in 0.5.0: what the Windows app could do and this one could not (see
 [The Windows app](#the-windows-app) below), and a board for GitHub issues
@@ -42,7 +56,7 @@ across a library that it left behind.
 
 ## Built
 
-**The core** (`core/`, Rust, 345 tests via `cargo test`):
+**The core** (`core/`, Rust, 487 tests via `cargo test`):
 
 - SQLite schema with foreign keys, `ON DELETE CASCADE`, WAL, and one write
   transaction per user action. `CHECK` constraints hold the invariants:
@@ -68,9 +82,14 @@ across a library that it left behind.
   talks to no network and never sees the sign-in.
 - Unicode's whole list of emoji, with the words each is found by, and a
   search over it. See [Emoji](#emoji) below.
+- Tables: a table node, made from an HTML or a Markdown table, written
+  back as Markdown, and found by search a row to a line. Not published.
+- Readers of CSV, Excel and Word files, over a reader of the zip container
+  the last two come in, and Excel's number formats. Not published. See
+  [Tables and files](#tables-and-files) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 556 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 719 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -97,6 +116,9 @@ and `macos/window-check.sh`):
   lets Heracles see, as cards, in GitHub's own statuses and one more
   column, New. See [The GitHub board](#the-github-board) below.
 - Import of Markdown and HTML files, and Markdown export.
+- Tables in the editor, and import of Word, Excel and CSV files, also by
+  dropping them on the sidebar. Not published. See
+  [Tables and files](#tables-and-files) below.
 - Quick Open (⌘K), and a menu bar with a Format menu.
 - A panel of every emoji the Mac can draw, for a note's icon, a callout's
   icon and the text. See [Emoji](#emoji) below.
@@ -147,6 +169,9 @@ design keeps it from happening.
 | The GitHub sign-in ends up in the library | It is kept in the keychain, by the app. The core, which owns the library, is never given it. |
 | Issue text does something | It is shown as text. Nothing in it is drawn, fetched or followed. |
 | A test or a trial reaches GitHub | One decision at launch, tested: a test never connects, and a trial library only when told to, with a keychain item of its own. |
+| A Word or Excel file made to do harm | Every offset and size in the zip is checked against the bytes there are, a part is unpacked against a limit and not the size it states, XML with a document type is refused, and nothing outside the file is opened or fetched. Tested with archives that lie about themselves, every cut of a good one, a file nested 5,000 deep, and a picture the file only points to. |
+| An edit leaves half a table | A table is selected, moved, copied and removed whole, and no edit names a row or a cell. After every edit a table is made whole again. Tested. |
+| A big sheet makes a note slow to type in | A page takes 10,000 cells of tables, and a sheet past that is cut and says so. Measured: see [Tables and files](#tables-and-files). |
 
 ## The native editor
 
@@ -324,9 +349,84 @@ there.
 - **The app carries Unicode's license notice**, beside Sparkle's. The
   list is made from Unicode's data, under the Unicode License v3.
 
+## Tables and files
+
+Built from `docs/superpowers/specs/2026-12-12-tables-and-files-design.md`
+on 2026-12-12. The owner was asked one question, what "work with" should
+mean for a file, shown the design in outline, and answered "proceed": a
+file is turned into a page and not kept. Everything below that is the
+designer's call, there to be corrected. The design says why each was made.
+This says what is there. None of it is published.
+
+- **A table is blocks in the note**, as the design chose: a table holds
+  rows, a row holds cells, and a cell has its text on it as a list item
+  has (`EditorBlock.swift`, `EditorDocument+Tables.swift`). So typing,
+  marks, links, emoji, undo and paste in a cell are the ones every block
+  has.
+- **A cell holds text and nothing else**, and no cell is merged. A table
+  from somewhere else that has more in it (a list in a cell, a merged
+  cell) is kept as a block this editor does not know.
+- **One view draws a table** (`TableBlockView.swift`), and has one text
+  view, which it puts over the cell being typed in. A cell's text is
+  measured and drawn by TextKit 2 (`CellTextLayout.swift`), the engine the
+  text view uses, so a cell does not shift when it is clicked into. A test
+  holds the two to the same height.
+- **Plain text on one line is not laid out to be measured.** It is given
+  the height of a line of its font. Everything else is laid out. That is
+  what lets a sheet of thousands of cells open.
+- **The rules that keep a table whole** are in the edits every block has
+  (`EditorDocument+Editing.swift`): a cell is not split, joined, moved or
+  removed, and whatever would select part of a table selects all of it.
+- **The readers are in the core** (`core/src/formats/`): `zip.rs` for the
+  container, `csv.rs`, `xlsx.rs` with `numfmt.rs` for Excel's number
+  formats, `docx.rs`. `miniz_oxide` unpacks and `roxmltree` reads XML.
+  The `zip` crate was tried and left out: with everything optional off it
+  still brought `nix`, `getrandom` and `zeroize`.
+- **`Store::import_file` chooses a reader by the file's extension**, and
+  `import_extensions()` across the binding says which there are.
+- **The library's schema did not change.**
+
+**The limit, measured.** A page of one table of 10,000 cells (1,000 rows
+of ten, 1.4 MB as stored), on this Mac on 2026-12-12, built for release
+as the app is: 254 ms to open, 47 ms to save (33 for the editor to write
+the note, 14 for the core to keep it), 3.8 ms for a letter typed in a
+cell, 1.7 for Tab, 7 to add a row. The aim was a save under 50 ms, so
+`PAGE_CELLS` is 10,000. It is close: the editor's writing of the note is
+the larger part and has not been looked at for speed.
+`EditorTableLimitTests` prints these.
+
+Where it stops short of the design, or went another way:
+
+- **Footnotes and endnotes share one run of numbers**, in the order each
+  is first referred to. Word numbers them apart.
+- **A numbered heading comes in as a heading**, without its number, and a
+  list item with nothing in it is left out.
+- **The separator of a CSV file is found by counting each candidate
+  outside quotes**, row by row, not by splitting the rows with each.
+- **In the menu bar, Move Row Up and the like are not greyed out at a
+  table's edge.** They do nothing there. The menu a right-click brings up
+  does grey them out. The menu bar is told three things of the table the
+  caret is in, through the window's `Workspace`: its two header switches
+  and how the caret's cell is aligned.
+- **To accessibility the grid says it is a table and how big.** Its cells
+  are not offered one by one: the cell being typed in is a text view like
+  any other.
+- **Excel's built-in formats 27 to 36 and 50 to 58**, the East Asian date
+  forms, are not written out, and a date in one shows as its number.
+- **A picture in a Word file that the Mac's pictures do not cover** (EMF,
+  WMF) is left out.
+
 ## Choices
 
 Each is easy to change now and harder later.
+
+- **A cell of a table holds text only**, and a table has no merged cells.
+  The stored shape is ProseMirror's table, so a cell that held more could
+  be read by a later version, and this one would keep it as a block it
+  does not know.
+- **A page takes 10,000 cells of tables.** It is one number in the core.
+  Raising it wants the editor's writing of a note made quicker first.
+- **A file that is imported is not kept.** PDFs, the next piece, are to be.
 
 - **Minimum macOS is 14.** Set in `macos/Package.swift` and
   `macos/build-core.sh`.
@@ -460,6 +560,15 @@ Left as they are, on purpose:
   lines in `core/src/lib.rs` that name them. The binding gains four
   functions and two records. Which emoji Windows can draw is for that app
   to find out: each one says which Emoji version it came in with.
+- **The Windows app's core has no tables and none of the readers yet.**
+  Since 2026-12-12 this one has, unpublished: `core/src/doc/table.rs`,
+  the changes to `html.rs`, `markdown.rs` and `mod.rs` beside it,
+  `core/src/formats/`, and `import_file` in `core/src/transfer.rs`, with
+  their tests in `core/tests/` and `core/tests/support/office.rs`.
+  Nothing in them depends on this app, and `miniz_oxide` and `roxmltree`
+  are plain Rust. The binding gains one function, `import_extensions`.
+  Until that app's editor knows tables it keeps one as a block it does
+  not know, and an import there would make pages it cannot yet show.
 - **The Windows app's core has no underline yet.** Since 2026-12-01 this
   core reads and writes the mark, in `core/src/doc/html.rs` and
   `core/src/doc/markdown.rs`. Nothing in the change depends on this app,
@@ -501,6 +610,15 @@ repository's notes.
   by its name between colons, a place for emoji in the slash menu, and an
   emoji for a board's card or a sidebar row other than a note's own icon.
 - HTML export.
+- In a table: merged cells, a selection of some of its cells, anything in
+  a cell but text, sorting, dragging a row or a column to move it, a
+  height for a row, and plain tab-separated text pasted as a table (a
+  spreadsheet's paste arrives as a table because it carries HTML).
+- Of files: `.doc` and `.xls`, `.odt`, `.ods`, `.rtf`, Numbers and Pages
+  files, a file with a password, and writing Word, Excel or CSV. Fractions
+  and conditions in Excel's number formats show the plain number.
+- PDFs, and the whiteboard: the second and third of the three pieces
+  agreed on 2026-12-12.
 
 Further off, from the app's first goals: sync between Macs, a calendar
 integration, notifications to chat, and a command palette for actions as
@@ -515,6 +633,36 @@ they had typed and underlined. So the app has been used by hand, by its
 owner. Which of the items below that covers was not said, and each is left
 as it was written.
 
+- **Tables and the new imports were checked by tests, by pictures and in
+  the running app, and not by hand, and no real Word or Excel file has
+  been read.** The readers are tested against files the tests make
+  themselves, to the formats' specifications (142 tests: the zip
+  container 12, CSV 15, number formats 15, Excel 22, Word 29, tables in
+  HTML and Markdown and the import itself the rest). What Word, Pages,
+  Google Docs, LibreOffice, Excel and Numbers each really write differs
+  in ways a specification does not say, and none of them has been tried.
+  The owner's own files were not read to test with. In the editor the
+  model's rules were written test first, and the view's tests drive the
+  real text view in a window nobody sees: typing in a cell, Tab, Return,
+  the arrows, undo with the caret in a cell that goes, a table inside a
+  column, a toggle, a callout and a list item, the menus, the two buttons
+  by `performClick`, a column's edge by the call a drag makes.
+  `--self-test` in the built app imports a CSV file, types in a cell and
+  finds the word by search (29 checks). `macos/window-check.sh` (87
+  checks) reads Format ▸ Table off the real menu bar, imports a CSV file
+  through the window's own workspace, sees the window learn that the
+  caret is in a table, types in a cell, adds a row, and puts a file to
+  the sidebar as a drop. `--snapshot` drew a table in light with the
+  caret in a cell and in dark selected whole (`table`, `table-dark`), and
+  both were looked at. Never done: a click in a cell with a mouse, which
+  the grid hands on to the text view by a call no test makes; a
+  right-click on a cell that is not being typed in; dragging a column's
+  edge; the two buttons appearing under a real pointer; a trackpad
+  scrolling a wide table sideways and the page up and down through it;
+  an input method composing in a cell; a file dragged out of the Finder;
+  VoiceOver on a table; a table on macOS 14 or 15; an Intel Mac; and the
+  speed of a page at the limit anywhere but on this Mac. These checks
+  were run on a build for this Mac's processor only, not a release build.
 - **The panel of emoji was checked by tests, by pictures and in the
   running app, and not by hand.** The core's list is counted against what
   Unicode's file says it holds, and every skin tone is checked to have

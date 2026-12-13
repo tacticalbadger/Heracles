@@ -11,6 +11,10 @@ public enum BlockTarget: Hashable, Sendable {
     case toggleHeading(Int)
     case code
     case divider
+    /// A new table. Unlike the others it is not what the block becomes:
+    /// an empty line gives the table its place, and any other block gets
+    /// the table below it.
+    case table
 }
 
 /// Where a dragged block lands, relative to another block.
@@ -24,6 +28,16 @@ public enum DropTarget: Equatable, Sendable {
     public var blockID: String {
         switch self {
         case .before(let id), .after(let id), .leftOf(let id), .rightOf(let id): id
+        }
+    }
+
+    /// The same side of another block.
+    func beside(_ id: String) -> DropTarget {
+        switch self {
+        case .before: .before(id)
+        case .after: .after(id)
+        case .leftOf: .leftOf(id)
+        case .rightOf: .rightOf(id)
         }
     }
 }
@@ -44,14 +58,14 @@ extension EditorDocument {
 
     @discardableResult
     public mutating func insert(_ new: [Block], after id: String) -> Bool {
-        guard let path = path(to: id) else { return false }
+        guard let path = path(to: outside(id)) else { return false }
         withSiblings(of: path) { siblings, index in siblings.insert(contentsOf: new, at: index + 1) }
         return true
     }
 
     @discardableResult
     public mutating func insert(_ new: [Block], before id: String) -> Bool {
-        guard let path = path(to: id) else { return false }
+        guard let path = path(to: outside(id)) else { return false }
         withSiblings(of: path) { siblings, index in siblings.insert(contentsOf: new, at: index) }
         return true
     }
@@ -85,12 +99,44 @@ extension EditorDocument {
     // MARK: Keeping the tree valid
 
     /// Remove what an edit can leave behind: containers with nothing in
-    /// them, rows with fewer than two columns, and blocks inside a block
-    /// that cannot hold any.
+    /// them, rows with fewer than two columns, blocks inside a block that
+    /// cannot hold any, and a table that is not rows of cells.
     mutating func tidy() {
+        /// A cell that is not in a table is a paragraph of its text.
+        func paragraph(of cell: Block) -> [Block] {
+            cell.text.isEmpty ? [] : [Block(id: cell.id, kind: .paragraph, text: cell.text)]
+        }
         func clean(_ blocks: [Block], inRow: Bool, inColumn: Bool) -> [Block] {
             var kept: [Block] = []
             for var block in blocks {
+                if block.kind == .table {
+                    // A table is rows of cells. Anything else found in it
+                    // comes out after it, so nothing is lost.
+                    var rows: [Block] = []
+                    var strays: [Block] = []
+                    for var row in block.children {
+                        guard row.kind == .tableRow else {
+                            strays.append(row)
+                            continue
+                        }
+                        var cells: [Block] = []
+                        for var cell in row.children {
+                            guard cell.kind == .tableCell else {
+                                strays.append(cell)
+                                continue
+                            }
+                            strays.append(contentsOf: cell.children)
+                            cell.children = []
+                            cells.append(cell)
+                        }
+                        row.children = cells
+                        if !cells.isEmpty { rows.append(row) }
+                    }
+                    block.children = rows
+                    if !rows.isEmpty { kept.append(block) }
+                    kept.append(contentsOf: clean(strays, inRow: false, inColumn: inColumn))
+                    continue
+                }
                 block.children = clean(
                     block.children, inRow: block.kind == .columns, inColumn: inColumn || block.kind == .column)
                 switch block.kind {
@@ -113,6 +159,13 @@ extension EditorDocument {
                     }
                 case .bullet, .numbered, .todo:
                     kept.append(block)
+                case .tableRow:
+                    // A row outside a table: its cells were made paragraphs
+                    // on the way here.
+                    kept.append(contentsOf: block.children)
+                case .tableCell:
+                    kept.append(contentsOf: paragraph(of: block))
+                    kept.append(contentsOf: block.children)
                 default:
                     let children = block.children
                     block.children = []
@@ -125,9 +178,12 @@ extension EditorDocument {
         blocks = clean(blocks, inRow: false, inColumn: false)
     }
 
-    /// `tidy`, and a note is never left with no blocks at all.
+    /// `tidy`, every table whole, and a note is never left with no blocks
+    /// at all.
     public mutating func normalize(ids: inout BlockIDs) {
         tidy()
+        padTables(ids: &ids)
+        refreshTables()
         if blocks.isEmpty {
             blocks = [Block(id: ids.make(), kind: .paragraph)]
         }
@@ -138,7 +194,9 @@ extension EditorDocument {
     /// Split a block where the caret is, as Return does. Text that is
     /// selected is replaced by the split.
     public mutating func split(_ id: String, at range: Range<Int>, ids: inout BlockIDs) -> EditorSelection {
-        guard var block = block(id), block.hasText, block.kind != .code, let path = path(to: id) else { return .none }
+        // A cell is not split: Return in one is a new line in it.
+        guard var block = block(id), block.hasText, block.kind != .code, block.kind != .tableCell, let path = path(to: id)
+        else { return .none }
         block.text.replace(range, with: RichText())
         let offset = min(max(range.lowerBound, 0), block.text.length)
         let parentPath = Array(path.dropLast())
@@ -201,7 +259,8 @@ extension EditorDocument {
     /// Backspace with the caret at the start of a block. `nil` when there
     /// is nothing for it to do.
     public mutating func deleteBackward(atStartOf id: String, ids: inout BlockIDs) -> EditorSelection? {
-        guard let block = block(id), block.hasText, let path = path(to: id) else { return nil }
+        // A cell is never joined to the one before it.
+        guard let block = block(id), block.hasText, block.kind != .tableCell, let path = path(to: id) else { return nil }
         if block.kind == .code {
             return block.text.isEmpty ? turn(id, into: .paragraph, ids: &ids) : nil
         }
@@ -221,6 +280,15 @@ extension EditorDocument {
         }
         // Then it joins whatever is above it.
         guard let previous = stop(before: id) else { return nil }
+        if previous.kind == .tableCell, let table = tableID(holding: previous.id) {
+            // Above is a table. It is selected whole, as a picture is, so
+            // that a second Backspace removes it.
+            if block.text.isEmpty {
+                take(id)
+                normalize(ids: &ids)
+            }
+            return .blocks([table])
+        }
         if previous.kind == .code || !previous.hasText {
             if block.text.isEmpty {
                 take(id)
@@ -238,9 +306,10 @@ extension EditorDocument {
 
     /// Forward delete with the caret at the end of a block.
     public mutating func deleteForward(atEndOf id: String) -> EditorSelection? {
-        guard let block = block(id), block.hasText, block.kind != .code, let next = stop(after: id),
-            next.kind != .code
+        guard let block = block(id), block.hasText, block.kind != .code, block.kind != .tableCell,
+            let next = stop(after: id), next.kind != .code
         else { return nil }
+        if next.kind == .tableCell, let table = tableID(holding: next.id) { return .blocks([table]) }
         guard next.hasText, let nextPath = path(to: next.id) else { return .blocks([next.id]) }
         // What was inside the joined block stays where that block was.
         withSiblings(of: nextPath) { siblings, index in siblings.replaceSubrange(index...index, with: next.children) }
@@ -293,11 +362,12 @@ extension EditorDocument {
 
     @discardableResult
     public mutating func turn(_ id: String, into target: BlockTarget, ids: inout BlockIDs) -> EditorSelection {
-        guard var block = block(id), let path = path(to: id) else { return .none }
+        // No part of a table is turned into anything.
+        guard var block = block(id), !block.isTablePart, let path = path(to: id) else { return .none }
         let containers: [BlockTarget: Block.Kind] = [.quote: .quote, .callout: .callout, .toggle: .toggle]
 
         if block.isContainer {
-            guard block.kind != .columns, block.kind != .column else { return .none }
+            guard block.kind != .columns, block.kind != .column, target != .table else { return .none }
             let inside = EditorDocument(blocks: block.children).stops.first
             if case .toggleHeading(let level) = target {
                 block.kind = .toggle
@@ -362,6 +432,15 @@ extension EditorDocument {
                 block.children = []
             }
             withSiblings(of: path) { siblings, index in siblings.replaceSubrange(index...index, with: [block] + after) }
+        case .table:
+            let table = Self.newTable(rows: 3, columns: 3, ids: &ids)
+            if block.kind != .code, block.text.isEmpty, block.children.isEmpty {
+                self[path] = table
+            } else {
+                // A block with something in it is kept, and the table goes below.
+                insert([table], after: id)
+            }
+            return .caret(table.children[0].children[0].id, 0)
         case .quote, .callout, .toggle, .toggleHeading:
             break
         }
@@ -380,7 +459,7 @@ extension EditorDocument {
 
     /// Remove blocks, with everything inside them.
     public mutating func remove(_ removing: [String], ids: inout BlockIDs) -> EditorSelection {
-        let present = removing.filter(contains)
+        let present = whole(removing).filter(contains)
         guard !present.isEmpty else { return .none }
         let before = stops
         func isGoing(_ block: Block) -> Bool { present.contains { isBlock(block.id, inside: $0) } }
@@ -401,7 +480,7 @@ extension EditorDocument {
 
     /// Put a copy of a block after it. Returns the copy's id.
     public mutating func duplicate(_ id: String, ids: inout BlockIDs) -> String? {
-        guard let block = block(id) else { return nil }
+        guard let block = block(id), block.kind != .tableRow, block.kind != .tableCell else { return nil }
         var copy = Self.fresh([block], ids: &ids)[0]
         copy.startsList = false
         insert([copy], after: id)
@@ -413,7 +492,14 @@ extension EditorDocument {
     /// Move blocks to a new place. False, with nothing changed, when the
     /// move makes no sense: into itself, or a row of columns into a column.
     public mutating func move(_ moving: [String], to target: DropTarget, ids: inout BlockIDs) -> Bool {
-        let targetID = target.blockID
+        // A row or a cell is never moved, and what is dropped on one lands
+        // beside its table.
+        let isPartOfATable = { (id: String) in
+            self.block(id).map { $0.kind == .tableRow || $0.kind == .tableCell } ?? false
+        }
+        guard !moving.contains(where: isPartOfATable) else { return false }
+        let asked = target.beside(outside(target.blockID))
+        let targetID = asked.blockID
         guard !moving.isEmpty, moving.allSatisfy(contains), let targetPath = path(to: targetID),
             !moving.contains(where: { isBlock(targetID, inside: $0) })
         else { return false }
@@ -425,7 +511,7 @@ extension EditorDocument {
             EditorDocument(blocks: [block]).allBlocks.contains { $0.kind == .columns }
         }
         let column = column(holding: targetID)
-        var target = target
+        var target = asked
         switch target {
         case .leftOf, .rightOf:
             if column == nil, targetPath.count > 1 {
@@ -547,6 +633,7 @@ extension EditorDocument {
             normalize(ids: &ids)
             return end(of: fresh)
         case .blocks(let selected):
+            let selected = whole(selected)
             guard let first = selected.first(where: contains) else { return selection }
             let fresh = Self.fresh(pasted, ids: &ids)
             insert(fresh, before: first)
@@ -555,6 +642,13 @@ extension EditorDocument {
             return end(of: fresh)
         case .text(let id, let range):
             guard let block = block(id) else { return selection }
+            if block.kind == .tableCell {
+                // A cell holds text and nothing else.
+                let text = Self.runOfText(pasted)
+                guard !text.isEmpty else { return selection }
+                update(id) { $0.text.replace(range, with: text) }
+                return .caret(id, range.lowerBound + text.length)
+            }
             if block.kind == .code {
                 // Code takes only the words.
                 let words = EditorDocument(blocks: pasted).allBlocks.filter(\.hasText).map(\.text.string)
@@ -593,6 +687,12 @@ extension EditorDocument {
         func reduce(_ blocks: [Block]) -> [String] {
             var selected: [String] = []
             for block in blocks {
+                if block.kind == .table {
+                    // A table any of whose cells is reached is selected whole.
+                    let reached = block.children.contains { row in row.children.contains { chosen.contains($0.id) } }
+                    if reached { selected.append(block.id) }
+                    continue
+                }
                 if chosen.contains(block.id) {
                     selected.append(block.id)
                     continue
@@ -648,7 +748,8 @@ extension EditorDocument {
                 lines.append(contentsOf: Self.lines(block.children, indent: indent + "> "))
             case .toggle, .columns, .column:
                 lines.append(contentsOf: Self.lines(block.children, indent: indent))
-            case .table, .tableRow, .tableCell: break
+            case .table: lines.append(contentsOf: markdownLines(block).map { indent + $0 })
+            case .tableRow, .tableCell: break
             case .unknown: break
             }
             if block.isListItem {

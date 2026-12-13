@@ -257,7 +257,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
 
     /// The caret's stops inside some blocks, in order.
     private func stops(in blocks: [String]) -> [String] {
-        document.stops.map(\.id).filter { stop in blocks.contains { document.isBlock(stop, inside: $0) } }
+        document.stops(inside: blocks)
     }
 
     private func collapseFocusedText() {

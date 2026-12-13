@@ -1,8 +1,10 @@
-//! The store: one SQLite database and one image folder, behind one lock.
+//! The store: one SQLite database, a folder of images and a folder of kept
+//! files, behind one lock.
 //!
 //! Every user action is one write transaction. Either all of it is stored or
 //! none of it is, and its changes reach subscribers only after it commits.
 
+mod files;
 mod github;
 mod images;
 mod notes;
@@ -10,6 +12,7 @@ mod schema;
 mod search;
 mod tasks;
 
+pub(crate) use files::PDF_MIME;
 pub(crate) use images::{image_hash, percent_decode};
 pub(crate) use tasks::string_list;
 

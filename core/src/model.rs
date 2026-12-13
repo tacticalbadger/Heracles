@@ -98,6 +98,36 @@ pub struct NewNote {
     pub content: Option<String>,
 }
 
+/// What an app read from a PDF it is importing. The core reads no PDF: the
+/// system the app runs on has a reader, and this is what it found.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct PdfText {
+    /// The text of each page, in order, lines separated by `\n`. A page
+    /// with no text is an empty string, so that the pages keep their
+    /// numbers.
+    pub pages: Vec<String>,
+    /// Whether the PDF lets its text be copied out of it.
+    pub copyable: bool,
+}
+
+/// The file a note shows instead of an editor: a PDF, kept whole.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NoteFile {
+    pub note_id: String,
+    /// The SHA-256 of the file's bytes, in lowercase hex.
+    pub hash: String,
+    pub mime: String,
+    pub byte_count: i64,
+    /// Whether the file lets its text be copied out of it. When it does
+    /// not, the text is searched and is never made into a page or exported.
+    pub copyable: bool,
+    /// Whether any text was read from it. A scan has none, and neither has
+    /// a PDF that was locked when it was imported.
+    pub has_text: bool,
+    /// Where the file is. `None` if it is gone from the library's folder.
+    pub path: Option<String>,
+}
+
 /// A note's content as stored.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct StoredDocument {

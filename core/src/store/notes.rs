@@ -491,7 +491,10 @@ impl Store {
     /// content equal to what is stored changes nothing and announces nothing.
     pub fn save_document(&self, note_id: &str, content: &str, origin: Option<&str>) -> Result<StoredDocument> {
         self.write(|tx, changes| {
-            require_note(tx, note_id)?;
+            if require_note(tx, note_id)?.kind == NoteKind::Pdf {
+                // Its document is what the PDF says, for the search.
+                return Err(CoreError::invalid("a PDF's text cannot be changed"));
+            }
             let document = Document::from_json(content)?;
             let (stored, changed) = self.write_document(tx, note_id, document)?;
             if changed {

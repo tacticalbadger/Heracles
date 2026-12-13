@@ -98,6 +98,31 @@ struct BindingTests {
         #expect(extensions.contains("csv"))
     }
 
+    @Test func aPDFCrossesTheBinding() throws {
+        // The core reads no PDF: its first bytes and what an app read of it.
+        let bytes = Data("%PDF-1.4\nthe pages".utf8)
+        let source = directory.appendingPathComponent("Ferry timetable.pdf")
+        try bytes.write(to: source)
+        let note = try store.importPdf(
+            path: source.path, parentId: nil, text: PdfText(pages: ["Ferry times", "", "Winter"], copyable: false))
+        #expect(note.kind == .pdf)
+        #expect(note.title == "Ferry timetable")
+
+        let file = try #require(try store.noteFile(noteId: note.id))
+        #expect(file.mime == "application/pdf")
+        #expect(file.byteCount == Int64(bytes.count))
+        #expect(!file.copyable)
+        #expect(file.hasText)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: try #require(file.path))) == bytes)
+        #expect(try store.searchNotes(query: "winter", limit: 5).map(\.note.kind) == [.pdf])
+
+        let copy = directory.appendingPathComponent("copy.pdf")
+        try store.exportNoteFile(noteId: note.id, destination: copy.path)
+        #expect(try Data(contentsOf: copy) == bytes)
+        #expect(importExtensions().contains("pdf"))
+        #expect(try store.noteFile(noteId: "no such note") == nil)
+    }
+
     @Test func imageBytesCross() throws {
         let bytes = Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF])
         let image = try store.storeImage(bytes: bytes, mime: "image/png")

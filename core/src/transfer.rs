@@ -6,10 +6,11 @@ use crate::doc::{Document, Node};
 use crate::error::{CoreError, Result};
 use crate::formats::csv::csv_to_doc;
 use crate::formats::docx::docx_to_doc;
+use crate::formats::pdf::pdf_text_document;
 use crate::formats::xlsx::xlsx_pages;
 use crate::formats::{MAX_FILE_BYTES, Pages, ReadError};
-use crate::model::{NewNote, Note, NoteKind};
-use crate::store::{Store, image_hash, percent_decode};
+use crate::model::{NewNote, Note, NoteKind, PdfText};
+use crate::store::{PDF_MIME, Store, image_hash, percent_decode};
 use std::path::{Path, PathBuf};
 
 /// The largest picture an import will read in.
@@ -36,12 +37,29 @@ const IMAGE_TYPES: &[(&str, &str)] = &[
 const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "txt"];
 const HTML_EXTENSIONS: &[&str] = &["html", "htm"];
 const OTHER_EXTENSIONS: &[&str] = &["docx", "xlsx", "xlsm", "csv", "tsv", "tab"];
+/// Read by `import_pdf`, which is given the text with the file.
+const PDF_EXTENSIONS: &[&str] = &["pdf"];
 
-/// The file extensions `import_file` reads, lowercase and without the dot,
-/// for an open panel to offer.
+/// The file extensions that can be imported, lowercase and without the
+/// dot, for an open panel to offer. `import_file` reads all but `pdf`,
+/// which goes to `import_pdf`.
 #[uniffi::export]
 pub fn import_extensions() -> Vec<String> {
-    [MARKDOWN_EXTENSIONS, HTML_EXTENSIONS, OTHER_EXTENSIONS].concat().into_iter().map(String::from).collect()
+    [MARKDOWN_EXTENSIONS, HTML_EXTENSIONS, OTHER_EXTENSIONS, PDF_EXTENSIONS]
+        .concat()
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+/// What a note made from a file is called: the file's name without its
+/// extension. ".md" has no name before the dot. Rust calls the whole of it
+/// the stem.
+fn title_for(path: &Path) -> Option<&str> {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(str::trim)
+        .filter(|stem| !stem.is_empty() && !stem.starts_with('.'))
 }
 
 /// A file's bytes, unless it is larger than a reader is ever given.
@@ -145,6 +163,11 @@ impl Store {
         let path = Path::new(path);
         let extension =
             path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase();
+        if PDF_EXTENSIONS.contains(&extension.as_str()) {
+            // The core cannot read a PDF's text by itself, and one imported
+            // without its text would be one that search never finds.
+            return Err(CoreError::invalid("a PDF is imported with its text: use import_pdf"));
+        }
         let one_page = |document: Document| Pages { document, children: Vec::new() };
         let pages = match extension.as_str() {
             "docx" => {
@@ -165,12 +188,7 @@ impl Store {
             }
         };
 
-        // ".md" has no name before the dot. Rust calls the whole of it the stem.
-        let title = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .map(str::trim)
-            .filter(|stem| !stem.is_empty() && !stem.starts_with('.'));
+        let title = title_for(path);
         let page = |parent_id: Option<&str>, title: Option<&str>, mut document: Document| {
             document.ensure_block_ids();
             self.create_note(NewNote {
@@ -186,6 +204,16 @@ impl Store {
             page(Some(&note.id), Some(&name), document)?;
         }
         Ok(note)
+    }
+
+    /// Keep a PDF whole in the library and make the note that shows it,
+    /// named for the file. `text` is what the app read from it: the note's
+    /// document is that text, which is what search finds it by.
+    pub fn import_pdf(&self, path: &str, parent_id: Option<&str>, text: PdfText) -> Result<Note> {
+        let path = Path::new(path);
+        let incoming = self.copy_in_pdf(path)?;
+        let title = title_for(path).unwrap_or(NoteKind::Pdf.default_title());
+        self.create_file_note(incoming, PDF_MIME, parent_id, title, pdf_text_document(&text.pages), text.copyable)
     }
 
     /// Write a note's content to `destination` as Markdown. Its images are

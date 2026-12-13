@@ -303,4 +303,167 @@ struct WhiteboardPointerTests {
         #expect(harness.board.selection == ["b"])
         #expect(harness.window.firstResponder === canvas, "and the canvas has the keyboard")
     }
+
+    // MARK: The tools that make things
+
+    private func empty() -> BoardHarness { BoardHarness(#"{"type":"doc"}"#) }
+
+    @Test func theCardToolMakesACardAtAClickAndAsWideAsADrag() throws {
+        let harness = empty()
+        harness.board.tool = .card
+        harness.click(CGPoint(x: 100, y: 120))
+        let first = try #require(harness.board.document.items.first)
+        #expect(first.kind == .card(frame: CGRect(x: 100, y: 120, width: 320, height: 0), color: nil, blocks: []))
+        #expect(harness.board.selection == [first.id])
+        #expect(harness.board.tool == .select, "one thing made, and the tool is put down")
+        #expect(harness.board.view(of: first.id) is WhiteboardCardView)
+
+        harness.board.tool = .card
+        harness.drag(from: CGPoint(x: 0, y: 400), to: CGPoint(x: 500, y: 430))
+        #expect(harness.board.document.items.count == 2)
+        #expect(harness.board.document.items[1].kind == .card(frame: CGRect(x: 0, y: 400, width: 500, height: 0), color: nil, blocks: []))
+        // Dragged the other way, it is still where the drag was.
+        harness.board.tool = .card
+        harness.drag(from: CGPoint(x: 900, y: 900), to: CGPoint(x: 700, y: 880))
+        #expect(harness.board.document.items[2].kind == .card(frame: CGRect(x: 700, y: 880, width: 200, height: 0), color: nil, blocks: []))
+    }
+
+    @Test func theStickyToolMakesAYellowSquare() throws {
+        let harness = empty()
+        harness.board.tool = .sticky
+        harness.click(CGPoint(x: 50, y: 60))
+        #expect(harness.board.document.items.first?.kind == .card(frame: CGRect(x: 50, y: 60, width: 200, height: 200), color: .yellow, blocks: []))
+        #expect(harness.board.tool == .select)
+        harness.board.stickyColor = .pink
+        harness.board.tool = .sticky
+        harness.click(CGPoint(x: 400, y: 60))
+        #expect(harness.board.document.items.last?.kind.cardColor == .pink)
+        #expect(harness.frame(harness.board.document.items[0].id).height == 200)
+    }
+
+    @Test func aShapeIsMadeByADragOrAtItsUsualSizeByAClick() throws {
+        let harness = empty()
+        harness.board.color = .teal
+        harness.board.tool = .shape(.ellipse)
+        // Up and to the left: its frame is still the right way round.
+        harness.drag(from: CGPoint(x: 300, y: 300), to: CGPoint(x: 100, y: 150), letGo: false)
+        #expect(harness.board.document.items.count == 1, "it is seen as it is dragged out")
+        harness.board.pointerUp(at: CGPoint(x: 100, y: 150), modifiers: [])
+        let made = try #require(harness.board.document.items.first)
+        #expect(made.kind == .shape(frame: CGRect(x: 100, y: 150, width: 200, height: 150), shape: .ellipse, color: .teal))
+        #expect(harness.board.selection == [made.id])
+        #expect(harness.board.tool == .select)
+
+        harness.board.tool = .shape(.diamond)
+        harness.click(CGPoint(x: 500, y: 500))
+        #expect(harness.board.document.items.last?.kind == .shape(frame: CGRect(x: 420, y: 450, width: 160, height: 100), shape: .diamond, color: .teal))
+    }
+
+    @Test func anArrowIsDrawnFromOneThingToAnotherAndJoinsThem() throws {
+        let harness = BoardHarness([
+            boardShape("a", CGRect(x: 0, y: 0, width: 100, height: 100)), boardShape("b", CGRect(x: 300, y: 0, width: 100, height: 100)),
+        ])
+        harness.board.color = .purple
+        harness.board.tool = .arrow
+        harness.drag(from: harness.middle("a"), to: harness.middle("b"), letGo: false)
+        #expect(harness.board.joinTarget == "b")
+        harness.board.pointerUp(at: harness.middle("b"), modifiers: [])
+        #expect(harness.board.joinTarget == nil)
+        let arrow = try #require(harness.board.document.items.last)
+        #expect(arrow.kind == .arrow(from: .item("a"), to: .item("b"), heads: .end, color: .purple))
+        #expect(harness.board.selection == [arrow.id])
+        #expect(harness.board.tool == .select)
+        // It is drawn from edge to edge.
+        let ends = try #require(harness.board.document.ends(of: arrow, harness.board.layout))
+        #expect(ends.from == CGPoint(x: 100, y: 50) && ends.to == CGPoint(x: 300, y: 50))
+    }
+
+    @Test func anArrowLetGoOnNothingEndsAtAPoint() {
+        let harness = BoardHarness([boardShape("a", CGRect(x: 0, y: 0, width: 100, height: 100))])
+        harness.board.tool = .arrow
+        harness.drag(from: harness.middle("a"), to: CGPoint(x: 600, y: 600))
+        #expect(harness.board.document.items.last?.kind == .arrow(from: .item("a"), to: .point(CGPoint(x: 600, y: 600)), heads: .end, color: .gray))
+        harness.board.tool = .arrow
+        harness.drag(from: CGPoint(x: 200, y: 700), to: CGPoint(x: 400, y: 750))
+        #expect(harness.board.document.items.last?.kind == .arrow(from: .point(CGPoint(x: 200, y: 700)), to: .point(CGPoint(x: 400, y: 750)), heads: .end, color: .gray))
+        // An arrow does not join a thing to itself.
+        harness.board.tool = .arrow
+        harness.drag(from: CGPoint(x: 20, y: 20), to: CGPoint(x: 80, y: 80))
+        #expect(harness.board.document.items.last?.kind == .arrow(from: .item("a"), to: .point(CGPoint(x: 80, y: 80)), heads: .end, color: .gray))
+    }
+
+    @Test func anArrowTooShortToSeeIsNotMade() {
+        let harness = empty()
+        harness.board.tool = .arrow
+        harness.click(CGPoint(x: 50, y: 50))
+        #expect(harness.board.document.items.isEmpty)
+        #expect(!harness.board.canUndo, "and nothing is left to undo")
+        #expect(harness.board.tool == .arrow, "the tool is still in hand for another try")
+        harness.drag(from: CGPoint(x: 50, y: 50), to: CGPoint(x: 54, y: 53))
+        #expect(harness.board.document.items.isEmpty)
+        #expect(!harness.board.canUndo)
+        #expect(harness.changes == 0 || harness.board.document.items.isEmpty)
+    }
+
+    @Test func thePenDrawsAStrokeThinnedWhenItIsLiftedAndStaysThePen() throws {
+        let harness = empty()
+        harness.board.color = .red
+        harness.board.tool = .pen
+        harness.drag(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 200, y: 0), steps: 40, letGo: false)
+        guard case .ink(let drawing, _, _) = try #require(harness.board.document.items.first).kind else {
+            Issue.record("a stroke is there while it is drawn")
+            return
+        }
+        #expect(drawing.count == 41)
+        harness.board.pointerUp(at: CGPoint(x: 200, y: 0), modifiers: [])
+        #expect(harness.board.document.items.first?.kind == .ink(points: [CGPoint(x: 0, y: 0), CGPoint(x: 200, y: 0)], width: 3, color: .red))
+        #expect(harness.board.tool == .pen, "the pen stays in hand")
+        #expect(harness.board.selection.isEmpty)
+        harness.drag(from: CGPoint(x: 0, y: 50), to: CGPoint(x: 200, y: 90), steps: 10)
+        #expect(harness.board.document.items.count == 2)
+        // A touch of the pen is a dot.
+        harness.click(CGPoint(x: 300, y: 300))
+        #expect(harness.board.document.items.last?.kind == .ink(points: [CGPoint(x: 300, y: 300)], width: 3, color: .red))
+        harness.board.undo()
+        harness.board.undo()
+        #expect(harness.board.document.items.count == 1, "each stroke is a step")
+    }
+
+    @Test func aDoubleClickOnEmptyCanvasMakesACard() throws {
+        let harness = empty()
+        harness.click(CGPoint(x: 240, y: 160), clicks: 2)
+        let card = try #require(harness.board.document.items.first)
+        #expect(card.kind == .card(frame: CGRect(x: 240, y: 160, width: 320, height: 0), color: nil, blocks: []))
+        #expect(harness.board.selection == [card.id])
+    }
+
+    @Test func eachThingMadeIsOneStep() {
+        let harness = empty()
+        harness.board.tool = .shape(.rectangle)
+        harness.drag(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 200, y: 100), steps: 8)
+        harness.board.undo()
+        #expect(harness.board.document.items.isEmpty)
+        #expect(!harness.board.canUndo)
+        harness.board.tool = .arrow
+        harness.drag(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 200, y: 100), steps: 8)
+        harness.board.undo()
+        #expect(harness.board.document.items.isEmpty && !harness.board.canUndo)
+        harness.board.tool = .sticky
+        harness.click(CGPoint(x: 10, y: 10))
+        harness.board.undo()
+        #expect(harness.board.document.items.isEmpty && !harness.board.canUndo)
+        harness.board.redo()
+        #expect(harness.board.document.items.count == 1)
+    }
+
+    @Test func aBoardThatCannotBeChangedMakesNothing() {
+        let harness = empty()
+        harness.board.tool = .card
+        harness.board.isEditable = false
+        harness.click(CGPoint(x: 10, y: 10))
+        harness.click(CGPoint(x: 10, y: 10), clicks: 2)
+        harness.board.tool = .pen
+        harness.drag(from: .zero, to: CGPoint(x: 100, y: 100))
+        #expect(harness.board.document.items.isEmpty)
+    }
 }

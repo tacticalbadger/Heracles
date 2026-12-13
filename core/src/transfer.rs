@@ -4,6 +4,10 @@ use crate::doc::html::{HtmlOptions, html_to_doc, url_scheme};
 use crate::doc::markdown::{doc_to_markdown, markdown_to_doc};
 use crate::doc::{Document, Node};
 use crate::error::{CoreError, Result};
+use crate::formats::csv::csv_to_doc;
+use crate::formats::docx::docx_to_doc;
+use crate::formats::xlsx::xlsx_pages;
+use crate::formats::{MAX_FILE_BYTES, Pages, ReadError};
 use crate::model::{NewNote, Note, NoteKind};
 use crate::store::{Store, image_hash, percent_decode};
 use std::path::{Path, PathBuf};
@@ -26,6 +30,27 @@ const IMAGE_TYPES: &[(&str, &str)] = &[
     ("avif", "image/avif"),
     ("heic", "image/heic"),
 ];
+
+/// The extensions `import_file` reads, by the kind of file each is. A file
+/// with any other extension is read as Markdown, as it always was.
+const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "txt"];
+const HTML_EXTENSIONS: &[&str] = &["html", "htm"];
+const OTHER_EXTENSIONS: &[&str] = &["docx", "xlsx", "xlsm", "csv", "tsv", "tab"];
+
+/// The file extensions `import_file` reads, lowercase and without the dot,
+/// for an open panel to offer.
+#[uniffi::export]
+pub fn import_extensions() -> Vec<String> {
+    [MARKDOWN_EXTENSIONS, HTML_EXTENSIONS, OTHER_EXTENSIONS].concat().into_iter().map(String::from).collect()
+}
+
+/// A file's bytes, unless it is larger than a reader is ever given.
+fn read_within_limit(path: &Path) -> Result<Vec<u8>> {
+    if std::fs::metadata(path)?.len() > MAX_FILE_BYTES {
+        return Err(ReadError::TooLarge.into());
+    }
+    Ok(std::fs::read(path)?)
+}
 
 /// Convert HTML into document JSON, by the same rules as an import. For
 /// content pasted into the editor.
@@ -107,23 +132,38 @@ impl Store {
         }
     }
 
-    /// Create a page from a Markdown or HTML file. The page is named for the
-    /// file, and images the file refers to beside it are brought into the
-    /// image store.
+    /// Create a page from a file. The page is named for the file.
+    ///
+    /// A Word document, an Excel workbook, or a CSV or TSV file is read by
+    /// its own reader, which opens nothing but the file. Anything else is
+    /// read as HTML or as Markdown, and the images it refers to beside it
+    /// are brought into the image store.
+    ///
+    /// A workbook too big for one page becomes a page for each sheet, inside
+    /// the page that is returned.
     pub fn import_file(&self, path: &str, parent_id: Option<&str>) -> Result<Note> {
         let path = Path::new(path);
-        let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
-        let is_html = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "html" | "htm"));
-        let mut document: Document = if is_html {
-            html_to_doc(&text, HtmlOptions { collapse_deep_headings: true })
-        } else {
-            markdown_to_doc(&text)
+        let extension =
+            path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let one_page = |document: Document| Pages { document, children: Vec::new() };
+        let pages = match extension.as_str() {
+            "docx" => {
+                let mut keep = |bytes: &[u8], mime: &str| self.store_image(bytes, mime).ok().map(|image| image.url);
+                one_page(docx_to_doc(&read_within_limit(path)?, &mut keep)?)
+            }
+            "xlsx" | "xlsm" => xlsx_pages(&read_within_limit(path)?)?,
+            "csv" | "tsv" | "tab" => one_page(csv_to_doc(&read_within_limit(path)?, &extension)),
+            _ => {
+                let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
+                let mut document: Document = if HTML_EXTENSIONS.contains(&extension.as_str()) {
+                    html_to_doc(&text, HtmlOptions { collapse_deep_headings: true })
+                } else {
+                    markdown_to_doc(&text)
+                };
+                self.adopt_local_images(&mut document.root, path.parent().unwrap_or(Path::new(".")));
+                one_page(document)
+            }
         };
-        self.adopt_local_images(&mut document.root, path.parent().unwrap_or(Path::new(".")));
-        document.ensure_block_ids();
 
         // ".md" has no name before the dot. Rust calls the whole of it the stem.
         let title = path
@@ -131,13 +171,21 @@ impl Store {
             .and_then(|stem| stem.to_str())
             .map(str::trim)
             .filter(|stem| !stem.is_empty() && !stem.starts_with('.'));
-        self.create_note(NewNote {
-            kind: Some(NoteKind::Page),
-            parent_id: parent_id.map(String::from),
-            title: title.map(String::from),
-            icon: None,
-            content: Some(document.to_json()),
-        })
+        let page = |parent_id: Option<&str>, title: Option<&str>, mut document: Document| {
+            document.ensure_block_ids();
+            self.create_note(NewNote {
+                kind: Some(NoteKind::Page),
+                parent_id: parent_id.map(String::from),
+                title: title.map(String::from),
+                icon: None,
+                content: Some(document.to_json()),
+            })
+        };
+        let note = page(parent_id, title, pages.document)?;
+        for (name, document) in pages.children {
+            page(Some(&note.id), Some(&name), document)?;
+        }
+        Ok(note)
     }
 
     /// Write a note's content to `destination` as Markdown. Its images are

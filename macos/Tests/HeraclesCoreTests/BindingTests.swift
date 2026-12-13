@@ -90,6 +90,14 @@ struct BindingTests {
         #expect(moved.columnId == column.id)
     }
 
+    @Test func theExtensionsTheCoreImportsCross() {
+        let extensions = importExtensions()
+        #expect(extensions.first == "md")
+        #expect(extensions.contains("xlsx"))
+        #expect(extensions.contains("docx"))
+        #expect(extensions.contains("csv"))
+    }
+
     @Test func imageBytesCross() throws {
         let bytes = Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF])
         let image = try store.storeImage(bytes: bytes, mime: "image/png")

@@ -24,4 +24,4 @@ pub use error::{CoreError, Result};
 pub use github::*;
 pub use model::*;
 pub use store::Store;
-pub use transfer::html_to_document;
+pub use transfer::{html_to_document, import_extensions};

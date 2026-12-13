@@ -39,9 +39,10 @@ impl Store {
         self.save_document(note_id, content, origin.as_deref())
     }
 
-    /// Create a page from a Markdown or HTML file. The page is named for the
-    /// file, and images the file refers to beside it are brought into the
-    /// image store. With no parent it goes in the first notebook.
+    /// Create a page from a file: Markdown, HTML, a Word document, an Excel
+    /// workbook, or CSV. `import_extensions()` lists what is read. The page
+    /// is named for the file, and its pictures are brought into the image
+    /// store. With no parent it goes in the first notebook.
     #[uniffi::method(name = "import_file")]
     pub fn ffi_import_file(&self, path: &str, parent_id: Option<String>) -> Result<Note> {
         self.import_file(path, parent_id.as_deref())

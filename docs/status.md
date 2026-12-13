@@ -1,23 +1,12 @@
 # Status
 
-Updated 2026-12-12. What is built, the choices behind it, what is missing
+Updated 2026-12-13. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-**Not published yet:** tables, and the import of Word, Excel and CSV
-files, built on 2026-12-12 on the branch `tables-and-files`; PDFs, kept
-whole, built the same day on the branch `pdfs`, which is on top of it;
-and the whiteboard, built the same day on the branch `whiteboard`, on
-top of that, with a fix for pasting a screenshot. The three branches are
-on this Mac only and have not been pushed. See
-[Tables and files](#tables-and-files), [PDFs](#pdfs),
-[The whiteboard](#the-whiteboard) and
-[Pasting a screenshot](#pasting-a-screenshot). Everything else here is
-as published. **PDFs and whiteboards change the library's format**: a
-library this build has opened is refused by every published version.
-
-Version 0.5.4, build 11, is the version this describes. It was published
-on 2026-12-11 from commit `a90d3b8`. The version before it, 0.5.3 (build
-10), was published on 2026-12-02 from commit `d56d003`:
+Version 0.6.0, build 12, is the version this describes. It was published
+on 2026-12-13 from commit `1ddbeed`. The version before it, 0.5.4 (build
+11), was published on 2026-12-11 from commit `a90d3b8`. 0.5.3 (build
+10) was published on 2026-12-02 from commit `d56d003`:
 the tree was given its number on a Mac that cannot make a release, and the
 Mac that can built and published it. 0.5.2 (build 9) was published the
 same day from commit `261f6cf`. There is no 0.5.1. The version before
@@ -26,6 +15,15 @@ was published on 2026-11-30 from commit `8cf5696`, and was the first to
 reach installed copies over the air: 0.4.0 (build 7, published from commit
 `b5559c6`) was the first that updates itself, and the last installed by
 hand.
+
+New in 0.6.0: tables, and Word, Excel and CSV files brought in as pages
+(see [Tables and files](#tables-and-files)); PDFs, kept whole (see
+[PDFs](#pdfs)); whiteboards (see [The whiteboard](#the-whiteboard)); and
+a screenshot pasted into a note (see
+[Pasting a screenshot](#pasting-a-screenshot)). All of it was asked for
+and built on 2026-12-12. **0.6.0 changes the library's format**: a
+library it has opened is refused by 0.5.4 and everything before it.
+None of it has been used by hand: see [Not verified](#not-verified).
 
 New in 0.5.4: every emoji Unicode lists can be chosen, for a note's icon,
 a callout's icon and in the text, where a right-click offers it (see
@@ -39,8 +37,8 @@ scrolls and finds a block by more than its title (see
 [The native editor](#the-native-editor)), and a sidebar whose notes and
 notebooks are dragged to a new place (see [The sidebar](#the-sidebar)).
 They were the first two of six pieces that were planned together. The
-emoji of 0.5.4 are the third. Tables are the fourth, built and not yet
-published. The other two are not built: links to pages and sections, and
+emoji of 0.5.4 are the third. Tables, in 0.6.0, are the fourth. The
+other two are not built: links to pages and sections, and
 attachments, each to have a design of its own in
 `docs/superpowers/specs/`.
 
@@ -51,7 +49,7 @@ this order: tables with Word, Excel and CSV; PDFs, kept whole in the
 library and shown as they are; and the whiteboard. All three were built
 that day. The same day the owner wrote that a screenshot could not be
 pasted into a note, which is put right, and asked for a release "once
-all of today's changes are finished".
+all of today's changes are finished". That release is 0.6.0.
 
 New in 0.5.0: what the Windows app could do and this one could not (see
 [The Windows app](#the-windows-app) below), and a board for GitHub issues
@@ -91,15 +89,15 @@ across a library that it left behind.
 - Unicode's whole list of emoji, with the words each is found by, and a
   search over it. See [Emoji](#emoji) below.
 - Tables: a table node, made from an HTML or a Markdown table, written
-  back as Markdown, and found by search a row to a line. Not published.
+  back as Markdown, and found by search a row to a line.
 - Readers of CSV, Excel and Word files, over a reader of the zip container
-  the last two come in, and Excel's number formats. Not published. See
+  the last two come in, and Excel's number formats. See
   [Tables and files](#tables-and-files) below.
 - A store of files kept whole, named by the hash of their bytes, and
   PDF notes over it: the file, the text the app read from it, and pages
-  made of that text. Not published. See [PDFs](#pdfs) below.
+  made of that text. See [PDFs](#pdfs) below.
 - Which notes are whiteboards. A board's things are its document, so
-  the core knows nothing else of one. Not published. See
+  the core knows nothing else of one. See
   [The whiteboard](#the-whiteboard) below.
 - UniFFI bindings for Swift.
 
@@ -131,14 +129,14 @@ and `macos/window-check.sh`):
   column, New. See [The GitHub board](#the-github-board) below.
 - Import of Markdown and HTML files, and Markdown export.
 - Tables in the editor, and import of Word, Excel and CSV files, also by
-  dropping them on the sidebar. Not published. See
+  dropping them on the sidebar. See
   [Tables and files](#tables-and-files) below.
 - PDFs kept whole and shown as their pages in the system's PDF view,
-  found by search, with a page made of a PDF's text. Not published. See
+  found by search, with a page made of a PDF's text. See
   [PDFs](#pdfs) below.
 - Whiteboards: a canvas to pan and zoom, with cards that hold the
   editor every page has, sticky notes, links to notes, shapes, arrows
-  that stay joined, and a pen. Not published. See
+  that stay joined, and a pen. See
   [The whiteboard](#the-whiteboard) below.
 - Quick Open (⌘K), and a menu bar with a Format menu.
 - A panel of every emoji the Mac can draw, for a note's icon, a callout's
@@ -390,7 +388,7 @@ on 2026-12-12. The owner was asked one question, what "work with" should
 mean for a file, shown the design in outline, and answered "proceed": a
 file is turned into a page and not kept. Everything below that is the
 designer's call, there to be corrected. The design says why each was made.
-This says what is there. None of it is published.
+This says what is there. It was published in 0.6.0.
 
 - **A table is blocks in the note**, as the design chose: a table holds
   rows, a row holds cells, and a cell has its text on it as a list item
@@ -537,7 +535,7 @@ four lines with the first piece and answered "proceed": a PDF is kept
 whole in the library as a note of its own kind, opens as its real pages
 in the system's own PDF view, is found by search, and a command makes an
 editable page of its text. Everything below that is the designer's call,
-there to be corrected. None of it is published.
+there to be corrected. It was published in 0.6.0.
 
 - **The file is kept**, in `files/` in the library's folder, named by
   the hash of its bytes as a picture is, so the same PDF imported twice
@@ -741,7 +739,7 @@ pen; snapping, grouping, front and back, undo, export, and search.
 xTiles was taken to mean cards of real content arranged freely, more
 than a drawing board. The owner was told that reading and did not
 correct it. Everything below it is the designer's
-call, there to be corrected. None of it is published.
+call, there to be corrected. It was published in 0.6.0.
 
 - **A whiteboard is a page underneath**, with a row in a table of its
   own, `whiteboards`, as a PDF is. **The library has a fourth schema**,
@@ -1115,7 +1113,7 @@ Left as they are, on purpose:
   functions and two records. Which emoji Windows can draw is for that app
   to find out: each one says which Emoji version it came in with.
 - **The Windows app's core has no tables and none of the readers yet.**
-  Since 2026-12-12 this one has, unpublished: `core/src/doc/table.rs`,
+  Since 0.6.0 this one has: `core/src/doc/table.rs`,
   the changes to `html.rs`, `markdown.rs` and `mod.rs` beside it,
   `core/src/formats/`, and `import_file` in `core/src/transfer.rs`, with
   their tests in `core/tests/` and `core/tests/support/office.rs`.
@@ -1242,8 +1240,9 @@ as it was written.
   after a change; and Split Right on a board, by hand. Whether it rivals xTiles is the
   owner's to say: xTiles has templates, sharing and working together, a
   phone and a web app, and views of a page as a table or a timeline,
-  and this has none of them. These checks were run on a build for this
-  Mac's processor only, not a release build.
+  and this has none of them. The tests and the pictures were run on a build for this Mac's
+  processor only. The self-test and the window check were run again on
+  the notarized build of 0.6.0, and passed.
 - **PDFs were checked by tests, by pictures and in the running app, and
   not by hand, and no PDF but ones drawn here has been read.** The core's
   half has 54 tests: the file store, the text as a document, the pages
@@ -1276,8 +1275,9 @@ as it was written.
   Mac; and a published version refusing a library this build has opened,
   where the refusal is tested in this build's core and not by running
   0.5.4. A form in a PDF can be typed in, in the view, and what is typed
-  is not kept: nothing stops it. These checks were run on a build for
-  this Mac's processor only, not a release build.
+  is not kept: nothing stops it. The tests and the pictures were run on a build for this Mac's
+  processor only. The self-test and the window check were run again on
+  the notarized build of 0.6.0, and passed.
 - **Tables and the new imports were checked by tests, by pictures and in
   the running app, and not by hand, and no real Word or Excel file has
   been read.** The readers are tested against files the tests make
@@ -1305,8 +1305,9 @@ as it was written.
   scrolling a wide table sideways and the page up and down through it;
   an input method composing in a cell; a file dragged out of the Finder;
   VoiceOver on a table; a table on macOS 14 or 15; an Intel Mac; and the
-  speed of a page at the limit anywhere but on this Mac. These checks
-  were run on a build for this Mac's processor only, not a release build.
+  speed of a page at the limit anywhere but on this Mac. The tests and the pictures were run on a build for this Mac's
+  processor only. The self-test and the window check were run again on
+  the notarized build of 0.6.0, and passed.
 - **The panel of emoji was checked by tests, by pictures and in the
   running app, and not by hand.** The core's list is counted against what
   Unicode's file says it holds, and every skin tone is checked to have
@@ -1360,8 +1361,8 @@ as it was written.
   paths from the Mac they were made on, and a published release here
   cannot have its files replaced. Their tags are still in git, and
   `CHANGELOG.md` still says what each one changed.
-- 0.4.0, 0.5.0, 0.5.2, 0.5.3 and 0.5.4 are notarized: Apple accepted the
-  app and the disk image of each, both tickets are stapled, and Gatekeeper passes
+- 0.4.0, 0.5.0, 0.5.2, 0.5.3, 0.5.4 and 0.6.0 are notarized: Apple
+  accepted the app and the disk image of each, both tickets are stapled, and Gatekeeper passes
   the image and the app. For 0.4.0 that was checked from a script, on a
   copy of the image marked the way macOS marks a download, with the app
   copied out of it. From 0.5.0 on it was checked by `macos/release.sh` and
@@ -1385,6 +1386,19 @@ as it was written.
   which passed its 76 checks, the right-click on text and both panels of
   emoji among them. No executable in it holds a path from that Mac.
   Nothing was tried by hand for the release.
+- **0.6.0 was built on the Mac it was written on**, on the commit that was
+  published. Before the release build: `cargo test` (567), `swift test`
+  (950) and `macos/test-release-scripts.sh`, all passing. On the notarized
+  build: its self-test (46 checks), the update rehearsal, and
+  `macos/window-check.sh`, which passed its 125 checks, a table, a PDF
+  and a whiteboard among them. No executable in it holds a path from that
+  Mac. Nothing was tried by hand for the release, and it is the first
+  release whose every new feature has been used by nobody: no table typed
+  in, no Word, Excel or PDF file of anyone's read, no whiteboard drawn
+  on. It also moves the library's format forward twice, so a person who
+  opens their library with it cannot go back to 0.5.4 with that library.
+  That 0.5.4 refuses such a library was read in its source and tested in
+  this version's core, and not seen by running 0.5.4.
 - The importer has only been run on databases built by its tests. No real
   library from the original app was on the machine it was written on. Try
   it first with `HERACLES_DATA_DIR` pointing at a copy.
@@ -1510,12 +1524,13 @@ as it was written.
   local ones, the three files as GitHub serves them, byte for byte, and
   the key, the feed address and the bundle identifier of the published
   0.5.2 app against the 0.5.3 zip. For 0.5.4 it was all done once more and
-  held, against the published 0.5.3 app. Not checked by anything here: an
+  held, against the published 0.5.3 app, and for 0.6.0 against the
+  published 0.5.4 app. Not checked by anything here: an
   update from one published version to the next. One may have happened.
   The copy in Applications on the Mac that makes releases was 0.4.0 on
   2026-12-02 and was 0.5.3 on 2026-12-11. Whether it took that from the
   feed or was replaced by hand was not said, and nothing here saw it. The
-  feed now offers 0.5.4 alone. The rehearsal reads the two menu
+  feed now offers 0.6.0 alone. The rehearsal reads the two menu
   items as the menu draws them (greyed out in a trial run, available and
   ticked otherwise), but nobody has clicked Check for Updates… or seen the
   update window. Also not checked: an update of a copy in a folder its user

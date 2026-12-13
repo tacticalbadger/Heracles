@@ -7,6 +7,7 @@
 //! it leaves out is a kind of thing, never an odd case.
 
 pub mod csv;
+pub mod docx;
 pub mod numfmt;
 pub mod xlsx;
 mod xml;

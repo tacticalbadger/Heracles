@@ -70,6 +70,13 @@ fn decoded(path: &str) -> String {
     String::from_utf8_lossy(&percent_decode(path)).into_owned()
 }
 
+/// The type of a picture by its file extension, for the kinds an import
+/// brings in.
+pub(crate) fn image_mime(extension: &str) -> Option<&'static str> {
+    let extension = extension.to_ascii_lowercase();
+    IMAGE_TYPES.iter().find(|(known, _)| *known == extension).map(|(_, mime)| *mime)
+}
+
 fn mime_for(path: &Path) -> Option<&'static str> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     IMAGE_TYPES.iter().find(|(known, _)| *known == extension).map(|(_, mime)| *mime)

@@ -254,3 +254,99 @@ fn finish(mut parts: Vec<(String, Vec<u8>)>, extra: Vec<(String, Vec<u8>)>) -> V
     let borrowed: Vec<(&str, &[u8])> = parts.iter().map(|(name, content)| (name.as_str(), content.as_slice())).collect();
     zip_deflated(&borrowed)
 }
+
+const WORD_NAMESPACES: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+
+/// The smallest Word document that is still one.
+#[derive(Default)]
+pub struct Docx {
+    body: String,
+    /// Other parts of the document, by the name of their root element:
+    /// `styles`, `numbering`, `footnotes`, `endnotes`.
+    others: Vec<(&'static str, String)>,
+    /// Relationships of the main part: id, kind, target, and whether it
+    /// leads outside the file.
+    relations: Vec<(String, String, String, bool)>,
+    extra: Vec<(String, Vec<u8>)>,
+}
+
+impl Docx {
+    /// A document whose `<w:body>` holds this. The prefixes w, r, a, wp,
+    /// pic, v, mc, wps and m are declared.
+    pub fn new(body: &str) -> Docx {
+        Docx { body: body.to_string(), ..Docx::default() }
+    }
+
+    /// What goes inside `<w:styles>`.
+    pub fn styles(mut self, inside: &str) -> Docx {
+        self.others.push(("styles", inside.to_string()));
+        self
+    }
+
+    /// What goes inside `<w:numbering>`.
+    pub fn numbering(mut self, inside: &str) -> Docx {
+        self.others.push(("numbering", inside.to_string()));
+        self
+    }
+
+    /// What goes inside `<w:footnotes>`.
+    pub fn footnotes(mut self, inside: &str) -> Docx {
+        self.others.push(("footnotes", inside.to_string()));
+        self
+    }
+
+    /// What goes inside `<w:endnotes>`.
+    pub fn endnotes(mut self, inside: &str) -> Docx {
+        self.others.push(("endnotes", inside.to_string()));
+        self
+    }
+
+    /// A relationship of the main part. `kind` is `hyperlink` or `image`.
+    pub fn rel(mut self, id: &str, kind: &str, target: &str, external: bool) -> Docx {
+        self.relations.push((id.to_string(), kind.to_string(), target.to_string(), external));
+        self
+    }
+
+    /// Any other part, such as a picture under `word/media/`.
+    pub fn part(mut self, name: &str, content: &[u8]) -> Docx {
+        self.extra.push((name.to_string(), content.to_vec()));
+        self
+    }
+
+    pub fn build(self) -> Vec<u8> {
+        let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut related = String::new();
+        for (index, (root, inside)) in self.others.iter().enumerate() {
+            related += &format!(r#"<Relationship Id="rIdPart{index}" Type="{REL_NS}/{root}" Target="{root}.xml"/>"#);
+            parts.push((
+                format!("word/{root}.xml"),
+                format!("{XML}<w:{root} {WORD_NAMESPACES}>{inside}</w:{root}>").into_bytes(),
+            ));
+        }
+        for (id, kind, target, external) in &self.relations {
+            let mode = if *external { r#" TargetMode="External""# } else { "" };
+            related +=
+                &format!(r#"<Relationship Id="{id}" Type="{REL_NS}/{kind}" Target="{}"{mode}/>"#, escaped(target));
+        }
+        parts.push((
+            "word/document.xml".to_string(),
+            format!("{XML}<w:document {WORD_NAMESPACES}><w:body>{}<w:sectPr/></w:body></w:document>", self.body).into_bytes(),
+        ));
+        parts.push((
+            "word/_rels/document.xml.rels".to_string(),
+            format!(r#"{XML}<Relationships xmlns="{PACKAGE_RELS}">{related}</Relationships>"#).into_bytes(),
+        ));
+        parts.push((
+            "_rels/.rels".to_string(),
+            format!(
+                r#"{XML}<Relationships xmlns="{PACKAGE_RELS}"><Relationship Id="rId1" Type="{REL_NS}/officeDocument" Target="word/document.xml"/></Relationships>"#
+            )
+            .into_bytes(),
+        ));
+        parts.push((
+            "[Content_Types].xml".to_string(),
+            format!(r#"{XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#).into_bytes(),
+        ));
+        finish(parts, self.extra)
+    }
+}

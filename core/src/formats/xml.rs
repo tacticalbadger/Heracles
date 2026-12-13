@@ -34,6 +34,12 @@ pub(super) fn attribute<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
     node.attributes().find(|attribute| attribute.name() == name).map(|attribute| attribute.value())
 }
 
+/// The `val` of the element of this name directly inside `node`, which is
+/// how Word writes most of what it says: `<w:pStyle w:val="Title"/>`.
+pub(super) fn value<'a>(node: Node<'a, '_>, name: &'static str) -> Option<&'a str> {
+    child(node, name).and_then(|found| attribute(found, "val"))
+}
+
 /// One relationship of a part: where it leads, and what kind of thing is
 /// there.
 #[derive(Debug, Clone)]

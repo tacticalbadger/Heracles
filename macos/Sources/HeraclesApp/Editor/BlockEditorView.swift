@@ -9,6 +9,8 @@ final class BlockEditorView: NSView {
     private(set) weak var editor: BlockEditorController?
     private(set) var rootViews: [BlockView] = []
     private var views: [String: BlockView] = [:]
+    /// The view of the table each cell is in. A cell has no view of its own.
+    private var cellOwners: [String: TableBlockView] = [:]
     private let overlay = SelectionOverlay()
     private let dropLine = NSView()
     private let handle = BlockHandleView()
@@ -56,6 +58,7 @@ final class BlockEditorView: NSView {
         guard let editor else { return }
         var old = views
         var new: [String: BlockView] = [:]
+        var owners: [String: TableBlockView] = [:]
 
         func build(_ blocks: [Block], in container: NSView) -> [BlockView] {
             var built: [BlockView] = []
@@ -75,7 +78,15 @@ final class BlockEditorView: NSView {
                 view.isHidden = false
                 view.configure(block, ordinal: number)
                 if view.superview !== container { container.addSubview(view) }
-                view.childViews = build(block.children, in: view)
+                if let table = view as? TableBlockView {
+                    // A table's view draws its rows and cells itself.
+                    view.childViews = []
+                    for row in block.children {
+                        for cell in row.children { owners[cell.id] = table }
+                    }
+                } else {
+                    view.childViews = build(block.children, in: view)
+                }
                 built.append(view)
                 new[block.id] = view
             }
@@ -85,6 +96,7 @@ final class BlockEditorView: NSView {
         rootViews = build(document.blocks, in: self)
         for stale in old.values { stale.removeFromSuperview() }
         views = new
+        cellOwners = owners
         // What floats stays above the blocks.
         for floating in [overlay, dropLine, handle, slashMenu] { addSubview(floating) }
         if let hoveredBlock, views[hoveredBlock] == nil { hideHandle() }
@@ -92,11 +104,31 @@ final class BlockEditorView: NSView {
     }
 
     func blockView(for id: String) -> BlockView? { views[id] }
-    func textView(for id: String) -> BlockTextView? { views[id]?.textView }
+
+    /// The text view of a block's own text. For a cell of a table, the
+    /// table's one text view, which this puts over the cell.
+    func textView(for id: String) -> BlockTextView? {
+        views[id]?.textView ?? cellOwners[id]?.textView(forCell: id)
+    }
+
+    /// The view of the table a block is, or is a cell of.
+    func tableView(holding id: String) -> TableBlockView? {
+        (views[id] as? TableBlockView) ?? cellOwners[id]
+    }
 
     /// A block's frame on the page.
     func frame(of id: String) -> NSRect? {
-        views[id].map(frame(of:))
+        if let view = views[id] { return frame(of: view) }
+        guard let table = cellOwners[id], let cell = table.frame(ofCell: id) else { return nil }
+        return table.convert(cell, to: self)
+    }
+
+    /// A text view was typed in: whatever shows that block takes note, so
+    /// that it does not write the same text back.
+    func noteShown(_ block: Block) {
+        (views[block.id] as? TextBlockView)?.noteShown(block)
+        (views[block.id] as? CodeBlockView)?.noteShown(block)
+        cellOwners[block.id]?.noteShown(block)
     }
 
     private func frame(of view: BlockView) -> NSRect {
@@ -174,6 +206,14 @@ final class BlockEditorView: NSView {
             return nil
         }
         return search(rootViews)
+    }
+
+    /// The caret's stop at a point: the block there, or where that is a
+    /// table, the cell there.
+    func stop(at point: NSPoint, nearest: Bool) -> String? {
+        guard let view = blockView(at: point, nearest: nearest) else { return nil }
+        guard let table = view as? TableBlockView else { return view.block.id }
+        return table.cellID(at: convert(point, to: table)) ?? view.block.id
     }
 
     // MARK: Selection, drop line and flash

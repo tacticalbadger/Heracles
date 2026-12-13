@@ -224,7 +224,8 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
             selection = .none
             page.selectedBlocks = []
         case .blocks(let selected):
-            let present = selected.filter(document.contains)
+            // A table is selected whole: never a row or a cell of one.
+            let present = document.whole(selected).filter(document.contains)
             guard !present.isEmpty else { return }
             collapseFocusedText()
             selection = .blocks(present)
@@ -396,8 +397,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         guard text != block.text else { return }
         block.text = text
         document.update(block.id) { $0.text = text }
-        (page.blockView(for: block.id) as? TextBlockView)?.noteShown(block)
-        (page.blockView(for: block.id) as? CodeBlockView)?.noteShown(block)
+        page.noteShown(block)
         page.hideHandle()
 
         // While an input method is composing, the text is not final.
@@ -1138,7 +1138,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     private func blockUnderDrag() -> String? {
         guard let anchor = mouseAnchor, let window = page.window else { return nil }
         let point = page.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        var hovered = page.blockView(at: point, nearest: true)?.block.id
+        var hovered = page.stop(at: point, nearest: true)
         if hovered == nil, let first = document.stops.first, let last = document.stops.last {
             // Past either end of the note, the selection runs to that end.
             let top = page.frame(of: document.blocks[0].id)?.minY ?? 0
@@ -1369,6 +1369,9 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
             let ancestor = document[path]
             if ancestor.kind == .toggle, !ancestor.isOpen { setOpen(ancestor.id, true) }
         }
+        // A cell far across a wide table is brought into sight first.
+        page.layoutBlocks()
+        if block.kind == .tableCell { page.tableView(holding: block.id)?.reveal(block.id) }
         guard let frame = page.frame(of: block.id) else { return false }
         page.scrollToVisible(frame.insetBy(dx: 0, dy: -80))
         page.flash(block.id)

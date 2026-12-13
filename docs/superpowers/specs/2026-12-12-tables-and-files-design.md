@@ -277,6 +277,12 @@ writing of the note comes on top and is not measured yet.
 
 - **A page takes 10,000 cells of tables in all, and a table at most 50
   columns.** That is 1,000 rows of ten columns.
+- **And 1 MB of text in those cells.** Added after the review of what was
+  built: cells alone do not say how big a note is. One long string shared
+  by every cell of a sheet is a file of a few kilobytes and a page of
+  hundreds of megabytes. A table is cut at the last row whose text fits,
+  and its line says so: "Rows 12 to 400 of the sheet were left out. A
+  page's tables hold 1 MB of text."
 - **A table that would pass the limit is cut** at the last whole row that
   fits what is left, and a line under it says what is missing, in words:
   "Rows 1,001 to 24,318 of the sheet were left out. A page holds 10,000
@@ -310,6 +316,15 @@ on the web is fetched when the note is opened.
   made that would be fetched later. A link's address is kept only if its
   scheme is one the HTML converter keeps.
 - **XML is read with no document type and no entities from outside.**
+- **Nothing a file says makes the reader do more work, or keep more, than
+  the file is long.** Added after the review, which found three small
+  files that did: a list nested twenty thousand deep, a table whose cells
+  each claimed fifty columns and every row below, and a workbook whose
+  every cell named one enormous string. A list is as deep as Word's nine
+  levels and no deeper. A cell is not placed past a table's last column.
+  A cell holds no more than the 32,767 characters Excel lets it, and a
+  number format no more than its 255. A sheet's shape is learnt before
+  any of it is kept, and a CSV row keeps fifty fields and counts the rest.
 
 ### HTML and Markdown
 
@@ -354,7 +369,10 @@ their columns' names, and one click turns it off.
 - **The separator** is a tab for `.tsv` and `.tab`. For `.csv` it is
   whichever of comma, semicolon, tab and `|` splits the first ten lines
   into the same number of fields, more than one, most often, and a comma
-  when none does.
+  when none does. When two do it equally, a tab wins, then a semicolon,
+  then a comma: a file of numbers written `1,5`, with no header, is split
+  alike by its commas and its semicolons, and it is the semicolons that
+  are meant.
 - **Quotes** as RFC 4180 has them: a field in double quotes may hold the
   separator, line breaks, and a quote written twice. A line break in a
   field is a line break in the cell.

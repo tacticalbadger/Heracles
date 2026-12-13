@@ -45,8 +45,9 @@ not yet in a release.
 
 - **An HTML table of text is no longer read as loose paragraphs.** One
   that lays a page out, with pictures or other tables in it, still is.
-- **A page takes 10,000 cells of tables.** A longer sheet is cut and a
-  line under the table says which rows were left out. A workbook whose
+- **A page takes 10,000 cells of tables, and 1 MB of text in them.** A
+  longer sheet is cut and a line under the table says which rows were
+  left out. A workbook whose
   sheets together are more becomes a page for each sheet.
 - The core has two more crates, `miniz_oxide` and `roxmltree`, and reads
   the zip container of a Word or Excel file itself.

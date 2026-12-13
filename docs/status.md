@@ -56,7 +56,7 @@ across a library that it left behind.
 
 ## Built
 
-**The core** (`core/`, Rust, 487 tests via `cargo test`):
+**The core** (`core/`, Rust, 504 tests via `cargo test`):
 
 - SQLite schema with foreign keys, `ON DELETE CASCADE`, WAL, and one write
   transaction per user action. `CHECK` constraints hold the invariants:
@@ -89,7 +89,7 @@ across a library that it left behind.
   [Tables and files](#tables-and-files) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 719 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 721 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -169,9 +169,10 @@ design keeps it from happening.
 | The GitHub sign-in ends up in the library | It is kept in the keychain, by the app. The core, which owns the library, is never given it. |
 | Issue text does something | It is shown as text. Nothing in it is drawn, fetched or followed. |
 | A test or a trial reaches GitHub | One decision at launch, tested: a test never connects, and a trial library only when told to, with a keychain item of its own. |
-| A Word or Excel file made to do harm | Every offset and size in the zip is checked against the bytes there are, a part is unpacked against a limit and not the size it states, XML with a document type is refused, and nothing outside the file is opened or fetched. Tested with archives that lie about themselves, every cut of a good one, a file nested 5,000 deep, and a picture the file only points to. |
+| A Word or Excel file made to do harm | Every offset and size in the zip is checked against the bytes there are, a part is unpacked against a limit and not the size it states, XML with a document type is refused, and nothing outside the file is opened or fetched. Nothing a file says makes the reader keep or do more than the file is long: a list is no deeper than Word's nine levels, a cell holds no more than Excel lets it, a sheet's shape is learnt before any of it is kept. Tested with archives that lie about themselves, every cut of a good one, a file nested 5,000 deep, a list nested 20,000 deep, 20,000 fields left open, one string named by every cell of a sheet, and a picture the file only points to. The first build had three ways for a file of a few kilobytes to take the app down or its memory, which a second reader found: see [Tables and files](#tables-and-files). |
 | An edit leaves half a table | A table is selected, moved, copied and removed whole, and no edit names a row or a cell. After every edit a table is made whole again. Tested. |
-| A big sheet makes a note slow to type in | A page takes 10,000 cells of tables, and a sheet past that is cut and says so. Measured: see [Tables and files](#tables-and-files). |
+| A big sheet makes a note slow to type in | A page takes 10,000 cells of tables and 1 MB of text in them, and a sheet past either is cut and says so. Measured: see [Tables and files](#tables-and-files). |
+| An HTML table made to do harm | A cell is not placed past a table's last column, whatever its spans say. Tested with a table whose every cell claims fifty columns and every row below, which was once as big as the square of its rows. |
 
 ## The native editor
 
@@ -395,6 +396,53 @@ cell, 1.7 for Tab, 7 to add a row. The aim was a save under 50 ms, so
 the larger part and has not been looked at for speed.
 `EditorTableLimitTests` prints these.
 
+**What a second reader found.** When the eighteen tasks were done, the
+whole change was read by a reviewer that had not seen it built. It found
+seven things worth fixing, and each was fixed with a test that failed
+first:
+
+- **A Word file of 57 KB overflowed the stack**: 20,000 paragraphs, each
+  saying it was a list level deeper than the last. A list is now held to
+  Word's nine levels.
+- **An HTML table of 48 KB took a gigabyte**: every cell claimed fifty
+  columns and every row below, so each row began fifty columns further
+  right. Nothing is placed past the fiftieth column now. Reached by a
+  paste as well as by a file.
+- **A workbook of 2 KB took 424 MB**: one long string, named by every
+  cell. A sheet is now gone through twice, first for its shape and then
+  for the cells a page could take, a cell holds no more than Excel's
+  32,767 characters, a format no more than its 255, and a page takes 1 MB
+  of text in its tables.
+- **Deleting a block beside a table of 10,000 cells took ten seconds.**
+  It looked the note over twice for every place the caret can stop. Now
+  it is one walk, and takes milliseconds.
+- **A number past fifteen digits lost its last one**, `861234567890123`
+  shown as `…124`. A number is now written out to fifteen digits and
+  rounded as written, which is what Excel does.
+- **A Word file with 20,000 fields left open took seven seconds.** Sixteen
+  fields inside one another are followed, and notes are found by a table
+  and not by a search.
+- **A CSV file of nothing but commas took 27 times its size.** A row
+  keeps fifty fields and counts the rest.
+
+Two more came out of the same reading: Excel's `_x000D_`, its way of
+writing a carriage return, was shown as typed and is now read, and a tie
+between separators in a CSV file now goes to the semicolon before the
+comma.
+
+It set these aside as small, and they are as they were:
+
+- An import runs on the thread that draws, so a file of many megabytes
+  holds the window still while it is read.
+- A click on a column's edge with no drag is a step to undo that undoes
+  nothing, and takes the steps to redo with it.
+- A picture pasted into a cell does nothing, and says nothing.
+- Day 0 of Excel's calendar shows as 31 December 1899 where Excel shows
+  0 January 1900, and `[ss].00` ends in a dot.
+- A Word table with two header rows has one after it is first saved.
+- A workbook too big for a page, whose import fails part of the way,
+  leaves the pages it had made.
+
 Where it stops short of the design, or went another way:
 
 - **Footnotes and endnotes share one run of numbers**, in the order each
@@ -402,7 +450,8 @@ Where it stops short of the design, or went another way:
 - **A numbered heading comes in as a heading**, without its number, and a
   list item with nothing in it is left out.
 - **The separator of a CSV file is found by counting each candidate
-  outside quotes**, row by row, not by splitting the rows with each.
+  outside quotes**, row by row, not by splitting the rows with each, and
+  a tie goes to a tab, then a semicolon, then a comma.
 - **In the menu bar, Move Row Up and the like are not greyed out at a
   table's edge.** They do nothing there. The menu a right-click brings up
   does grey them out. The menu bar is told three things of the table the
@@ -424,8 +473,9 @@ Each is easy to change now and harder later.
   The stored shape is ProseMirror's table, so a cell that held more could
   be read by a later version, and this one would keep it as a block it
   does not know.
-- **A page takes 10,000 cells of tables.** It is one number in the core.
-  Raising it wants the editor's writing of a note made quicker first.
+- **A page takes 10,000 cells of tables, and 1 MB of text in them.** Each
+  is one number in the core. Raising the first wants the editor's writing
+  of a note made quicker first.
 - **A file that is imported is not kept.** PDFs, the next piece, are to be.
 
 - **Minimum macOS is 14.** Set in `macos/Package.swift` and
@@ -636,8 +686,8 @@ as it was written.
 - **Tables and the new imports were checked by tests, by pictures and in
   the running app, and not by hand, and no real Word or Excel file has
   been read.** The readers are tested against files the tests make
-  themselves, to the formats' specifications (142 tests: the zip
-  container 12, CSV 15, number formats 15, Excel 22, Word 29, tables in
+  themselves, to the formats' specifications (159 tests: the zip
+  container 12, CSV 18, number formats 17, Excel 26, Word 32, tables in
   HTML and Markdown and the import itself the rest). What Word, Pages,
   Google Docs, LibreOffice, Excel and Numbers each really write differs
   in ways a specification does not say, and none of them has been tried.

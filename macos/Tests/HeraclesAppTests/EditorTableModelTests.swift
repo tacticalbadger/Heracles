@@ -379,3 +379,206 @@ struct NewTableTests {
         #expect(result.outline == "bullet#b Item\n\(made)")
     }
 }
+
+/// What is done to a table: rows and columns added, removed and moved, its
+/// headers, its alignment, its widths.
+struct TableEditTests {
+    /// Each row of a table as its cells' text, a header cell in brackets.
+    private func rows(_ document: EditorDocument, _ id: String = "t") -> [String] {
+        (document.block(id)?.children ?? []).map { row in
+            row.children.map { $0.isHeader ? "[\($0.text.string)]" : $0.text.string }.joined(separator: "|")
+        }
+    }
+
+    private func made(_ rows: [[String]], header: Bool = true) -> EditorDocument {
+        doc(p("a", "Above"), table("t", header: header, rows), p("z", "Below"))
+    }
+
+    @Test func aTableSaysHowBigItIsAndWhichCellIsWhere() {
+        let document = made([["A", "B", "C"], ["D", "E", "F"]])
+        #expect(document.tableSize("t")?.rows == 2)
+        #expect(document.tableSize("t")?.columns == 3)
+        #expect(document.tableSize("a") == nil)
+        #expect(document.cell(in: "t", row: 1, column: 2)?.id == "tr1c2")
+        #expect(document.cell(in: "t", row: 2, column: 0) == nil)
+        #expect(document.cell(in: "t", row: 0, column: -1) == nil)
+        #expect(document.cell(in: "a", row: 0, column: 0) == nil)
+    }
+
+    @Test func aRowIsAddedAtAPlaceAndTakesItsColumnsAlignment() {
+        var document = made([["A", "B"], ["C", "D"]])
+        document.alignColumn(1, .right, in: "t")
+        var ids = BlockIDs.sequential()
+        let added = document.insertRow(in: "t", at: 1, ids: &ids)
+        #expect(added)
+        #expect(rows(document) == ["[A]|[B]", "|", "C|D"])
+        #expect(document.cell(in: "t", row: 1, column: 0)?.id == "n2")
+        #expect(document.cell(in: "t", row: 1, column: 1)?.align == .right)
+        #expect(document.cell(in: "t", row: 1, column: 0)?.align == nil)
+
+        // At the top, the new row is the header row: the switch is about the place.
+        let atTop = document.insertRow(in: "t", at: 0, ids: &ids)
+        #expect(atTop)
+        #expect(rows(document) == ["[]|[]", "A|B", "|", "C|D"])
+        #expect(document.cell(in: "t", row: 0, column: 1)?.align == .right)
+    }
+
+    @Test func aPlacePastTheEndAddsAtTheEnd() {
+        var document = made([["A", "B"]])
+        var ids = BlockIDs.sequential()
+        let row = document.insertRow(in: "t", at: 99, ids: &ids)
+        let column = document.insertColumn(in: "t", at: 99, ids: &ids)
+        #expect(row && column)
+        #expect(rows(document) == ["[A]|[B]|[]", "||"])
+        let nowhere = document.insertRow(in: "a", at: 0, ids: &ids)
+        #expect(!nowhere)
+    }
+
+    @Test func aColumnIsAddedAtAPlaceAndTakesAWidthWhenItsNeighbourHasOne() {
+        var document = made([["A", "B"], ["C", "D"]])
+        var ids = BlockIDs.sequential()
+        let unsized = document.insertColumn(in: "t", at: 1, ids: &ids)
+        #expect(unsized)
+        #expect(rows(document) == ["[A]|[]|[B]", "C||D"])
+        #expect(document.block("t")?.table?.widths == [nil, nil, nil])
+
+        document.setColumnWidths([100, 150, 200], in: "t")
+        let sized = document.insertColumn(in: "t", at: 1, ids: &ids)
+        #expect(sized)
+        #expect(document.block("t")?.table?.widths == [100, 100, 150, 200])
+        let first = document.insertColumn(in: "t", at: 0, ids: &ids)
+        #expect(first)
+        #expect(document.block("t")?.table?.widths == [100, 100, 100, 150, 200])
+        #expect(rows(document) == ["[]|[A]|[]|[]|[B]", "|C|||D"])
+    }
+
+    @Test func removingARowOrAColumn() {
+        var document = made([["A", "B", "C"], ["D", "E", "F"], ["G", "H", "I"]])
+        document.setColumnWidths([100, 150, 200], in: "t")
+        var ids = BlockIDs.sequential()
+        let row = document.removeRow(in: "t", at: 1, ids: &ids)
+        let column = document.removeColumn(in: "t", at: 0, ids: &ids)
+        #expect(row && column)
+        #expect(rows(document) == ["[B]|[C]", "H|I"])
+        #expect(document.block("t")?.table?.widths == [150, 200])
+        // The first row gone, the next is the header row.
+        let top = document.removeRow(in: "t", at: 0, ids: &ids)
+        #expect(top)
+        #expect(rows(document) == ["[H]|[I]"])
+        let none = document.removeRow(in: "t", at: 5, ids: &ids)
+        #expect(!none)
+    }
+
+    @Test func removingTheLastRowOrColumnRemovesTheTable() {
+        var oneRow = made([["A", "B"]])
+        var ids = BlockIDs.sequential()
+        let row = oneRow.removeRow(in: "t", at: 0, ids: &ids)
+        #expect(row)
+        #expect(outline(oneRow) == "p#a Above\np#z Below")
+
+        var oneColumn = made([["A"], ["B"]])
+        let column = oneColumn.removeColumn(in: "t", at: 0, ids: &ids)
+        #expect(column)
+        #expect(outline(oneColumn) == "p#a Above\np#z Below")
+
+        var alone = doc(table("t", [["A"]]))
+        let last = alone.removeRow(in: "t", at: 0, ids: &ids)
+        #expect(last)
+        #expect(outline(alone) == "p#n1")
+    }
+
+    @Test func rowsAndColumnsMove() {
+        var document = made([["A", "B", "C"], ["D", "E", "F"], ["G", "H", "I"]])
+        document.setColumnWidths([100, nil, 200], in: "t")
+        let down = document.moveRow(in: "t", from: 0, to: 2)
+        #expect(down)
+        // The header switch stays with the place, not with the row.
+        #expect(rows(document) == ["[D]|[E]|[F]", "G|H|I", "A|B|C"])
+        let left = document.moveColumn(in: "t", from: 2, to: 0)
+        #expect(left)
+        #expect(rows(document) == ["[F]|[D]|[E]", "I|G|H", "C|A|B"])
+        #expect(document.block("t")?.table?.widths == [200, 100, nil])
+    }
+
+    @Test func aMoveToWhereItIsOrOffTheTableChangesNothing() {
+        var document = made([["A", "B"], ["C", "D"]])
+        let before = document
+        let same = document.moveRow(in: "t", from: 1, to: 1)
+        let off = document.moveRow(in: "t", from: 1, to: 2)
+        let under = document.moveColumn(in: "t", from: 0, to: -1)
+        let nowhere = document.moveColumn(in: "z", from: 0, to: 1)
+        #expect(!same && !off && !under && !nowhere)
+        #expect(document == before)
+    }
+
+    @Test func theHeaderSwitches() {
+        var document = made([["A", "B"], ["C", "D"]])
+        document.setHeaderRow(false, in: "t")
+        #expect(rows(document) == ["A|B", "C|D"])
+        document.setHeaderColumn(true, in: "t")
+        #expect(rows(document) == ["[A]|B", "[C]|D"])
+        document.setHeaderRow(true, in: "t")
+        #expect(rows(document) == ["[A]|[B]", "[C]|D"])
+        #expect(document.block("t")?.table == TableSettings(headerRow: true, headerColumn: true, widths: [nil, nil]))
+    }
+
+    @Test func aColumnIsAligned() {
+        var document = made([["A", "B"], ["C", "D"]])
+        document.alignColumn(1, .center, in: "t")
+        #expect(document.block("t")?.children.map { $0.children.map(\.align) } == [[nil, .center], [nil, .center]])
+        document.alignColumn(1, nil, in: "t")
+        #expect(document.block("t")?.children.allSatisfy { $0.children.allSatisfy { $0.attrs["align"] == nil } } == true)
+        // A column that is not there changes nothing.
+        let before = document
+        document.alignColumn(7, .right, in: "t")
+        #expect(document == before)
+    }
+
+    @Test func widthsAreSetAndCleared() {
+        var document = made([["A", "B"], ["C", "D"]])
+        document.setColumnWidths([120.5, 80], in: "t")
+        #expect(document.block("t")?.table?.widths == [120.5, 80])
+        // As many as there are columns, whatever is given.
+        document.setColumnWidths([200], in: "t")
+        #expect(document.block("t")?.table?.widths == [200, nil])
+        document.setColumnWidths([], in: "t")
+        #expect(document.block("t")?.table?.widths == [nil, nil])
+    }
+
+    @Test func aTableBecomesText() {
+        var document = made([["A", ""], ["C", "D"]])
+        document.update("tr1c1") { $0.text.set(.bold, true, in: 0..<1) }
+        var ids = BlockIDs.sequential()
+        let selection = document.convertToText("t", ids: &ids)
+        // Each cell that has any text is a paragraph, and keeps its id, so
+        // a link to the cell still lands on its words.
+        #expect(outline(document) == "p#a Above\np#tr0c0 A\np#tr1c0 C\np#tr1c1 D\np#z Below")
+        #expect(selection.map(shape) == "tr0c0|0")
+        #expect(document.block("tr1c1")?.text.has(.bold, in: 0..<1) == true)
+        #expect(document.block("tr0c0")?.isHeader == false)
+    }
+
+    @Test func aTableOfEmptyCellsBecomesOneEmptyLine() {
+        var document = doc(table("t", [["", ""], ["", ""]]))
+        var ids = BlockIDs.sequential()
+        let selection = document.convertToText("t", ids: &ids)
+        #expect(outline(document) == "p#n1")
+        #expect(selection.map(shape) == "n1|0")
+        let nothing = document.convertToText("n1", ids: &ids)
+        #expect(nothing == nil)
+    }
+
+    @Test func fromCellToCell() {
+        let document = made([["A", "B"], ["C", "D"]])
+        #expect(document.cell(from: "tr0c0", .next)?.id == "tr0c1")
+        #expect(document.cell(from: "tr0c1", .next)?.id == "tr1c0")
+        #expect(document.cell(from: "tr1c1", .next) == nil)
+        #expect(document.cell(from: "tr1c0", .previous)?.id == "tr0c1")
+        #expect(document.cell(from: "tr0c0", .previous) == nil)
+        #expect(document.cell(from: "tr0c1", .down)?.id == "tr1c1")
+        #expect(document.cell(from: "tr1c1", .down) == nil)
+        #expect(document.cell(from: "tr1c0", .up)?.id == "tr0c0")
+        #expect(document.cell(from: "tr0c0", .up) == nil)
+        #expect(document.cell(from: "a", .next) == nil)
+    }
+}

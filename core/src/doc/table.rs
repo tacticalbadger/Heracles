@@ -324,7 +324,7 @@ fn left_out(what: &str, first: usize, last: usize, source: &str) -> String {
 }
 
 /// A number with a comma between its thousands.
-fn grouped(number: usize) -> String {
+pub(crate) fn grouped(number: usize) -> String {
     let digits = number.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {

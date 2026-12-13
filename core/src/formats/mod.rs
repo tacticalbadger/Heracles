@@ -1,5 +1,5 @@
 //! Reading files that other programs write: CSV, Excel workbooks and Word
-//! documents.
+//! documents. A PDF is not read here: `pdf` takes the text the app read.
 //!
 //! Each reader is given the bytes of a file and gives back a document. None
 //! opens anything outside those bytes and none reaches a network. What a
@@ -9,6 +9,7 @@
 pub mod csv;
 pub mod docx;
 pub mod numfmt;
+pub mod pdf;
 pub mod xlsx;
 mod xml;
 pub mod zip;

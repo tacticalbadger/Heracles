@@ -370,7 +370,9 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
 
     public func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
         guard callbacksOff == 0 else { return true }
-        guard isEditable, let textView = textView as? BlockTextView else { return false }
+        // A text view whose block is gone, as a table's is when its cell
+        // went in an undo, is not typed in.
+        guard isEditable, let textView = textView as? BlockTextView, !textView.blockID.isEmpty else { return false }
         typedCharacter = range.length == 0 && replacementString?.count == 1 ? replacementString : nil
         // A run of typing in one block is one step to undo.
         let now = Date()
@@ -407,7 +409,10 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
                 return
             }
             restyle(textView, block)
-            if typed == "/", block.kind != .code { openSlashMenu(in: textView, caret: caret.location) }
+            // The slash menu is a menu of blocks, and a cell holds none.
+            if typed == "/", block.kind != .code, block.kind != .tableCell {
+                openSlashMenu(in: textView, caret: caret.location)
+            }
             updateSlashMenu(for: textView)
             updateTypingAttributes(textView)
         }
@@ -489,6 +494,9 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         let range = textView.selectedRange()
         let length = (textView.string as NSString).length
         let selected = range.location..<range.upperBound
+        if let place = document.cellPlace(of: id), let handled = cellCommand(selector, in: textView, at: place) {
+            return handled
+        }
 
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
@@ -586,17 +594,94 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     private func moveCaret(from textView: BlockTextView, up: Bool) -> Bool {
         let id = textView.blockID
         guard let stop = up ? document.stop(before: id) : document.stop(after: id) else { return false }
+        moveCaret(to: stop, x: caretX(in: textView), up: up)
+        return true
+    }
+
+    /// How far across the page the caret is, or was when it began to move
+    /// up or down through blocks.
+    private func caretX(in textView: BlockTextView) -> CGFloat {
+        goalX ?? textView.convert(NSPoint(x: textView.caretX, y: 0), to: page).x
+    }
+
+    /// Put the caret in a stop above or below where it was, as near as may
+    /// be to `x` across the page. A table is entered in the column under
+    /// the caret: in its first row from above, its last from below.
+    private func moveCaret(to stop: Block, x: CGFloat, up: Bool) {
+        var stop = stop
+        if stop.kind == .tableCell, let table = page.tableView(holding: stop.id), let size = document.tableSize(table.block.id) {
+            let column = table.column(nearestTo: table.convert(NSPoint(x: x, y: 0), from: page).x)
+            stop = document.cell(in: table.block.id, row: up ? size.rows - 1 : 0, column: column) ?? stop
+        }
         guard stop.hasText, let target = page.textView(for: stop.id) else {
             select(.blocks([stop.id]))
-            return true
+            return
         }
-        let x = goalX ?? textView.convert(NSPoint(x: textView.caretX, y: 0), to: page).x
         let offset = target.offset(nearestTo: target.convert(NSPoint(x: x, y: 0), from: page).x, onFirstLine: !up)
         isMovingVertically = true
         select(.caret(stop.id, offset))
         isMovingVertically = false
         goalX = x
-        return true
+    }
+
+    // MARK: Keys in a table
+
+    /// The keys that are different in a cell of a table. `nil` for a key
+    /// that is the same there as anywhere.
+    private func cellCommand(_ selector: Selector, in textView: BlockTextView, at place: CellPlace) -> Bool? {
+        let id = textView.blockID
+        /// Go to a cell with all its text selected, so that what is typed
+        /// next takes its place, as in a spreadsheet.
+        func enter(_ cell: Block) {
+            select(.text(block: cell.id, range: 0..<cell.text.length))
+        }
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            // A cell is not split in two. Return is a new line in it.
+            if isEditable { textView.insertText("\n", replacementRange: textView.selectedRange()) }
+            return true
+        case #selector(NSResponder.insertTab(_:)):
+            if let next = document.cell(from: id, .next) {
+                enter(next)
+            } else {
+                // Past the last cell is a new row.
+                edit { document, ids in
+                    guard let size = document.tableSize(place.table), document.insertRow(in: place.table, at: size.rows, ids: &ids),
+                        let first = document.cell(in: place.table, row: size.rows, column: 0)
+                    else { return nil }
+                    return .caret(first.id, 0)
+                }
+            }
+            return true
+        case #selector(NSResponder.insertBacktab(_:)):
+            if let previous = document.cell(from: id, .previous) { enter(previous) }
+            return true
+        case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)):
+            let up = selector == #selector(NSResponder.moveUp(_:))
+            // Inside a cell of several lines the arrow is the text view's.
+            guard up ? textView.caretIsOnFirstLine : textView.caretIsOnLastLine else { return false }
+            let x = caretX(in: textView)
+            if let cell = document.cell(from: id, up ? .up : .down), let target = page.textView(for: cell.id) {
+                // The same column: the cell above or below.
+                let offset = target.offset(nearestTo: target.convert(NSPoint(x: x, y: 0), from: page).x, onFirstLine: !up)
+                isMovingVertically = true
+                select(.caret(cell.id, offset))
+                isMovingVertically = false
+                goalX = x
+                return true
+            }
+            // From the top or the bottom row: out of the table.
+            guard let size = document.tableSize(place.table),
+                let corner = up
+                    ? document.cell(in: place.table, row: 0, column: 0)
+                    : document.cell(in: place.table, row: size.rows - 1, column: size.columns - 1),
+                let stop = up ? document.stop(before: corner.id) : document.stop(after: corner.id)
+            else { return true }
+            moveCaret(to: stop, x: x, up: up)
+            return true
+        default:
+            return nil
+        }
     }
 
     /// A new line in code starts as far in as the line above it.
@@ -862,6 +947,8 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     public func turnCurrentBlock(into target: BlockTarget) {
         switch selection {
         case .text(let id, let range):
+            // A cell stays a cell.
+            guard document.block(id)?.kind != .tableCell else { return }
             edit { document, ids in
                 let chosen = document.turn(id, into: target, ids: &ids)
                 if case .text(let landed, _) = chosen, landed == id { return .text(block: id, range: range) }
@@ -1171,7 +1258,11 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
             pasteboard.addTypes([Self.pasteboardType], owner: nil)
         } else {
             pasteboard.clearContents()
-            pasteboard.setString(EditorDocument.lines(blocks, indent: "").joined(separator: "\n"), forType: .string)
+            // A table alone is offered as a spreadsheet takes cells: lines
+            // with a tab between each cell and the next.
+            let isOneTable = blocks.count == 1 && blocks[0].kind == .table
+            let text = isOneTable ? EditorDocument.tabSeparated(blocks[0]) : EditorDocument.lines(blocks, indent: "").joined(separator: "\n")
+            pasteboard.setString(text, forType: .string)
         }
         pasteboard.setString(nodes, forType: Self.pasteboardType)
     }

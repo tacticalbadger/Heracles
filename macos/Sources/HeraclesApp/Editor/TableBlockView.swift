@@ -199,9 +199,12 @@ final class TableGridView: NSView {
                     write(cell.text, to: editing, keepingSelection: true)
                 }
             } else {
-                // Its cell is gone: an undo, or a row removed.
+                // Its cell is gone: an undo, a row removed, the note saved
+                // elsewhere without it. The keyboard does not stay in a
+                // text view that is over nothing.
                 editingCell = nil
                 editing.blockID = ""
+                if let window, window.firstResponder === editing { window.makeFirstResponder(table?.editor?.page) }
                 editing.isHidden = true
             }
         }

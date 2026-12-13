@@ -40,6 +40,8 @@ extension WhiteboardController {
             canUndo: { [weak self] in self?.canUndo ?? false }, undo: { [weak self] in self?.undo() },
             canRedo: { [weak self] in self?.canRedo ?? false }, redo: { [weak self] in self?.redo() })
         editor.floatingHost = { [weak self] in self?.floatingView }
+        // A picture dropped on the card being typed in goes into it.
+        editor.page.registerForDraggedTypes([.fileURL])
 
         let page = editor.page!
         if let point, let block = page.blockView(at: page.convert(point, from: canvas), nearest: true)?.block, block.hasText {
@@ -74,6 +76,7 @@ extension WhiteboardController {
         editor.isEditable = false
         editor.onEscape = nil
         editor.outerUndo = nil
+        editor.page.unregisterDraggedTypes()
         if let window = canvas.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: card) {
             window.makeFirstResponder(canvas)
         }

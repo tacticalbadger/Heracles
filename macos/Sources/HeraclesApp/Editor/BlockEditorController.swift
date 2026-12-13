@@ -1464,7 +1464,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
 
     /// Rich text on the clipboard, as HTML. Apps that only offer RTF have
     /// it converted.
-    private static func html(on pasteboard: NSPasteboard) -> String? {
+    static func html(on pasteboard: NSPasteboard) -> String? {
         if let html = pasteboard.string(forType: .html), !html.isEmpty { return html }
         guard let rtf = pasteboard.data(forType: .rtf), let text = NSAttributedString(rtf: rtf, documentAttributes: nil),
             let data = try? text.data(
@@ -1486,13 +1486,13 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         return types[url.pathExtension.lowercased()]
     }
 
-    private static func imageFiles(on pasteboard: NSPasteboard) -> [URL] {
+    static func imageFiles(on pasteboard: NSPasteboard) -> [URL] {
         let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         return (urls ?? []).filter { imageType(of: $0) != nil }
     }
 
     /// Pictures on a clipboard: files copied in the Finder, or image data.
-    private static func images(on pasteboard: NSPasteboard) -> [(data: Data, mime: String, name: String?)] {
+    static func images(on pasteboard: NSPasteboard) -> [(data: Data, mime: String, name: String?)] {
         let files = imageFiles(on: pasteboard)
         if !files.isEmpty { return images(in: files) }
         if let png = pasteboard.data(forType: .png) { return [(png, "image/png", nil)] }
@@ -1504,7 +1504,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         return []
     }
 
-    private static func images(in files: [URL]) -> [(data: Data, mime: String, name: String?)] {
+    static func images(in files: [URL]) -> [(data: Data, mime: String, name: String?)] {
         files.compactMap { url in
             guard let mime = imageType(of: url), let data = try? Data(contentsOf: url), data.count <= 64 * 1024 * 1024
             else { return nil }

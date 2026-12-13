@@ -275,4 +275,202 @@ struct WhiteboardKeyTests {
         canvas.paste(nil)
         #expect(harness.board.document.items.count == 8)
     }
+
+    // MARK: What comes from outside the board
+
+    private func picture(named name: String, in folder: URL) throws -> URL {
+        let image = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { rect in
+            NSColor.systemBlue.setFill()
+            rect.fill()
+            return true
+        }
+        let tiff = try #require(image.tiffRepresentation)
+        let bitmap = try #require(NSBitmapImageRep(data: tiff))
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        let file = folder.appendingPathComponent(name)
+        try png.write(to: file)
+        return file
+    }
+
+    private func blocks(of id: String, in harness: BoardHarness) -> [JSONValue] {
+        guard case .card(_, _, let blocks) = harness.board.document.item(id)?.kind else { return [] }
+        return blocks
+    }
+
+    @Test func aNoteDroppedOnABoardBecomesALinkWhereItWasLetGo() throws {
+        let harness = BoardHarness(#"{"type":"doc"}"#)
+        harness.board.noteID = "this-board"
+        #expect(harness.board.drop(noteID: "note-1", at: CGPoint(x: 500, y: 300)))
+        let link = try #require(harness.board.document.items.first)
+        guard case .link(_, let width, let noteID) = link.kind else {
+            Issue.record("a note dropped is a link")
+            return
+        }
+        #expect(noteID == "note-1" && width == 260)
+        #expect(harness.frame(link.id).midX == 500 && harness.frame(link.id).midY == 300)
+        #expect(harness.board.selection == [link.id])
+        #expect((harness.board.view(of: link.id) as? BoardLinkView)?.title == "Trip plan")
+        harness.board.undo()
+        #expect(harness.board.document.items.isEmpty, "one step")
+
+        // A board is not linked to from itself, and a board in the trash takes nothing.
+        #expect(!harness.board.drop(noteID: "this-board", at: .zero))
+        harness.board.isEditable = false
+        #expect(!harness.board.drop(noteID: "note-1", at: .zero))
+        #expect(harness.board.document.items.isEmpty)
+    }
+
+    @Test func aPictureFileDroppedBecomesACardHoldingThePicture() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("heracles-board-drop-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let map = try picture(named: "Map of the bay.png", in: folder)
+        let words = folder.appendingPathComponent("notes.txt")
+        try "not a picture".write(to: words, atomically: true, encoding: .utf8)
+
+        let harness = BoardHarness(#"{"type":"doc"}"#)
+        #expect(harness.board.drop(pictures: [map, words], at: CGPoint(x: 100, y: 200)))
+        #expect(harness.board.document.items.count == 1)
+        let card = try #require(harness.board.document.items.first)
+        #expect(harness.frame(card.id).origin == CGPoint(x: 100, y: 200))
+        let held = blocks(of: card.id, in: harness)
+        #expect(held.count == 1)
+        #expect(held.first?["type"]?.stringValue == "image")
+        #expect(held.first?["attrs"]?["src"]?.stringValue == "heracles-image://local/image1", "kept by the app, not left as a file's path")
+        #expect(held.first?["attrs"]?["alt"]?.stringValue == "Map of the bay")
+        #expect(harness.cards.stored.count == 1)
+        #expect(harness.board.selection == [card.id])
+        // Nothing that is a picture: nothing is taken.
+        #expect(!harness.board.drop(pictures: [words], at: .zero))
+        #expect(harness.board.document.items.count == 1)
+    }
+
+    @Test func theCanvasTakesDragsOfNotesAndOfPictureFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("heracles-board-drag-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let harness = BoardHarness(#"{"type":"doc"}"#)
+        let canvas = harness.board.canvas
+        #expect(Set(canvas.registeredDraggedTypes) == [.sidebarNote, .fileURL])
+
+        let clipboard = BoardHarness.clipboard()
+        defer { clipboard.releaseGlobally() }
+        clipboard.clearContents()
+        clipboard.setString("note-1", forType: .sidebarNote)
+        let note = DragStandIn(clipboard)
+        note.draggingLocation = canvas.convert(CGPoint(x: 300, y: 200), to: nil)
+        #expect(canvas.draggingEntered(note) == .copy)
+        #expect(canvas.draggingUpdated(note) == .copy)
+        #expect(canvas.performDragOperation(note))
+        #expect(harness.board.document.items.count == 1)
+        #expect(harness.frame(harness.board.document.items[0].id).midX == 300)
+
+        clipboard.clearContents()
+        clipboard.writeObjects([try picture(named: "Bay.png", in: folder) as NSURL])
+        #expect(canvas.draggingEntered(DragStandIn(clipboard)) == .copy)
+        #expect(canvas.performDragOperation(DragStandIn(clipboard)))
+        #expect(harness.board.document.items.count == 2)
+
+        // A file that is no picture, and text, are not taken.
+        let words = folder.appendingPathComponent("notes.txt")
+        try "words".write(to: words, atomically: true, encoding: .utf8)
+        clipboard.clearContents()
+        clipboard.writeObjects([words as NSURL])
+        #expect(canvas.draggingEntered(DragStandIn(clipboard)) == [])
+        #expect(!canvas.performDragOperation(DragStandIn(clipboard)))
+        clipboard.clearContents()
+        clipboard.setString("just words", forType: .string)
+        #expect(canvas.draggingEntered(DragStandIn(clipboard)) == [])
+        #expect(harness.board.document.items.count == 2)
+    }
+
+    @Test func aCardThatIsNotBeingTypedInLeavesDropsToTheCanvas() throws {
+        let harness = BoardHarness([boardCard("card", 0, 0, text: "Friday")])
+        let card = try #require(harness.card("card"))
+        #expect(card.editor.page.registeredDraggedTypes.isEmpty, "or a picture dropped over it would be refused by its page and go nowhere")
+        harness.board.beginEditing("card")
+        #expect(card.editor.page.registeredDraggedTypes == [.fileURL], "while it is typed in, a picture dropped on it goes into it")
+        harness.board.endEditingIfNeeded()
+        #expect(card.editor.page.registeredDraggedTypes.isEmpty)
+    }
+
+    @Test func textPastedFromElsewhereBecomesACard() throws {
+        let harness = BoardHarness(#"{"type":"doc"}"#)
+        let clipboard = BoardHarness.clipboard()
+        defer { clipboard.releaseGlobally() }
+        clipboard.clearContents()
+        clipboard.setString("Book the ferry\n\nWater the plants\n", forType: .string)
+        harness.board.pasteboard = clipboard
+        #expect(harness.board.canPerform(.paste))
+        harness.board.perform(.paste)
+
+        let card = try #require(harness.board.document.items.first)
+        #expect(card.kind.isCard)
+        #expect(harness.cardText(card.id) == "Book the ferry\nWater the plants", "a paragraph for each line that has words")
+        #expect(harness.board.selection == [card.id])
+        let frame = harness.frame(card.id)
+        #expect(frame.width == 320)
+        #expect(abs(frame.midX - harness.visible.midX) < 1, "in the middle of what is in view")
+        #expect(harness.card(card.id)?.editor.document.blocks.map(\.text.string) == ["Book the ferry", "Water the plants"])
+        harness.board.undo()
+        #expect(harness.board.document.items.isEmpty)
+    }
+
+    @Test func richTextPastedIsConvertedByTheCore() throws {
+        let harness = BoardHarness(#"{"type":"doc"}"#)
+        harness.cards.converted = #"{"type":"doc","content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Converted"}]}]}"#
+        let clipboard = BoardHarness.clipboard()
+        defer { clipboard.releaseGlobally() }
+        clipboard.clearContents()
+        clipboard.setString("<h2 onclick=\"x()\">Raw</h2>", forType: .html)
+        clipboard.setString("Raw", forType: .string)
+        harness.board.pasteboard = clipboard
+        harness.board.perform(.paste)
+        #expect(harness.cards.html == ["<h2 onclick=\"x()\">Raw</h2>"], "the app converts it, by the rules it has for a page")
+        let card = try #require(harness.board.document.items.first)
+        #expect(harness.cardText(card.id) == "Converted")
+        #expect(blocks(of: card.id, in: harness).first?["type"]?.stringValue == "heading")
+    }
+
+    @Test func aPicturePastedBecomesACardHoldingIt() throws {
+        let harness = BoardHarness(#"{"type":"doc"}"#)
+        let clipboard = BoardHarness.clipboard()
+        defer { clipboard.releaseGlobally() }
+        clipboard.clearContents()
+        clipboard.setData(Data([0x89, 0x50, 0x4E, 0x47]), forType: .png)
+        harness.board.pasteboard = clipboard
+        #expect(harness.board.canPerform(.paste), "a screenshot on the clipboard is something a board takes")
+        harness.board.perform(.paste)
+        let card = try #require(harness.board.document.items.first)
+        #expect(blocks(of: card.id, in: harness).first?["type"]?.stringValue == "image")
+        #expect(harness.cards.stored.count == 1)
+    }
+
+    @Test func pasteIsOfferedForWhatABoardTakes() {
+        let harness = BoardHarness(#"{"type":"doc"}"#)
+        let clipboard = BoardHarness.clipboard()
+        defer { clipboard.releaseGlobally() }
+        harness.board.pasteboard = clipboard
+        let paste = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        clipboard.clearContents()
+        #expect(!harness.board.canvas.validateUserInterfaceItem(paste))
+        for fill: (NSPasteboard) -> Void in [
+            { $0.setString("words", forType: .string) },
+            { $0.setString("<p>words</p>", forType: .html) },
+            { $0.setData(Data([0x89, 0x50, 0x4E, 0x47]), forType: .png) },
+            { $0.setString(#"{"type":"doc","content":[{"type":"boardShape","attrs":{"id":"s","x":0,"y":0,"width":50,"height":50,"shape":"rectangle","color":"blue"}}]}"#, forType: WhiteboardController.pasteboardType) },
+        ] {
+            clipboard.clearContents()
+            fill(clipboard)
+            #expect(harness.board.canvas.validateUserInterfaceItem(paste), "\(clipboard.types ?? [])")
+        }
+        clipboard.clearContents()
+        clipboard.setData(Data([1, 2, 3]), forType: NSPasteboard.PasteboardType("com.example.unknown"))
+        #expect(!harness.board.canvas.validateUserInterfaceItem(paste))
+        // Words that are only spaces make no card.
+        clipboard.clearContents()
+        clipboard.setString("  \n ", forType: .string)
+        harness.board.perform(.paste)
+        #expect(harness.board.document.items.isEmpty)
+    }
 }

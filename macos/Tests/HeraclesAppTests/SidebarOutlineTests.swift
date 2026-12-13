@@ -439,6 +439,14 @@ struct SidebarDraggingTests {
         #expect(taken == [mixed[1]])
     }
 
+    @Test func aNoteMayBeCopiedToAnotherViewOfTheAppAndIsStillMovedHere() throws {
+        // A whiteboard takes a note dragged from the sidebar, as a link to
+        // it: a copy, since the note stays where it is.
+        // In the sidebar itself a note is still moved: the tests of that
+        // are the ones above, and they pass unchanged.
+        #expect(SidebarOutlineController.dragOperations == [.move, .copy])
+    }
+
     @Test func aDragOfFilesAndADragOfANoteDoNotMeet() throws {
         let harness = try SidebarHarness()
         harness.show()

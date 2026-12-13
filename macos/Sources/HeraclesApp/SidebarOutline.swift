@@ -29,6 +29,9 @@ final class SidebarItem: NSObject {
 /// view's own, and what it asks of the app a test can ask too.
 @MainActor
 final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+    /// What may be done with a note dragged out of the sidebar, inside the app.
+    static let dragOperations: NSDragOperation = [.move, .copy]
+
     let scrollView = NSScrollView()
     let outlineView: NSOutlineView
 
@@ -78,10 +81,12 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         outlineView.backgroundColor = .clear
         outlineView.dataSource = self
         outlineView.delegate = self
-        // A note is moved, never copied, and only within the app. A file
-        // from outside is imported where it is let go.
+        // A note is moved in the sidebar, and only within the app. A
+        // whiteboard takes one as a link to it, which is a copy: the note
+        // stays where it is. A file from outside is imported where it is
+        // let go.
         outlineView.registerForDraggedTypes([.sidebarNote, .fileURL])
-        outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
+        outlineView.setDraggingSourceOperationMask(Self.dragOperations, forLocal: true)
         outlineView.setDraggingSourceOperationMask([], forLocal: false)
         // One menu, filled for the row under the click each time it is asked for.
         let menu = NSMenu()

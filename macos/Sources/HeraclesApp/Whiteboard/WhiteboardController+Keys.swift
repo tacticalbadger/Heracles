@@ -211,15 +211,20 @@ extension WhiteboardController {
         pasteChange = pasteboard.changeCount
     }
 
-    /// Whether the clipboard holds anything a board takes.
+    /// Whether the clipboard holds anything a board takes: things copied
+    /// from a board, or text or a picture from anywhere, which becomes a
+    /// card.
     func canPaste(from pasteboard: NSPasteboard) -> Bool {
-        pasteboard.availableType(from: [Self.pasteboardType]) != nil
+        pasteboard.availableType(from: [Self.pasteboardType, .string, .html, .rtf, .png, .tiff]) != nil
+            || !BlockEditorController.imageFiles(on: pasteboard).isEmpty
     }
 
     private func paste(from pasteboard: NSPasteboard) {
-        guard let text = pasteboard.string(forType: Self.pasteboardType), let copy = BoardDocument(json: text, newID: newID),
-            !copy.items.isEmpty
-        else { return }
+        guard let text = pasteboard.string(forType: Self.pasteboardType) else {
+            pasteFromElsewhere(pasteboard)
+            return
+        }
+        guard let copy = BoardDocument(json: text, newID: newID), !copy.items.isEmpty else { return }
         if pasteChange != pasteboard.changeCount {
             pasteChange = pasteboard.changeCount
             pasteCount = 0

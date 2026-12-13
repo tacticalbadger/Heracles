@@ -82,6 +82,12 @@ final class WhiteboardController: NSObject {
     @ObservationIgnored var pasteCount = 0
     @ObservationIgnored var pasteChange = -1
 
+    /// The note this board is, so that it is not linked to from itself.
+    @ObservationIgnored var noteID: String?
+    /// An editor that is never shown, for asking the app what editors ask
+    /// it: to keep a picture, to convert pasted text.
+    @ObservationIgnored lazy var askingEditor = BlockEditorController(setting: .card)
+
     @ObservationIgnored let newID: () -> String
     @ObservationIgnored private var views: [String: BoardItemView] = [:]
     /// The part of the board the canvas has room for.

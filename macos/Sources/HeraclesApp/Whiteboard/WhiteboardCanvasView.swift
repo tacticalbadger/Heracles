@@ -271,6 +271,29 @@ final class WhiteboardCanvasView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        // A note from the sidebar, and picture files from the Finder.
+        registerForDraggedTypes([.sidebarNote, .fileURL])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    // MARK: Drags from outside
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        controller?.dragOperation(for: sender.draggingPasteboard) ?? []
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        controller?.dragOperation(for: sender.draggingPasteboard) ?? []
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        controller?.takeDrop(from: sender.draggingPasteboard, at: convert(sender.draggingLocation, from: nil)) ?? false
+    }
+
     /// How far apart the dots are.
     static let grid: CGFloat = 24
 

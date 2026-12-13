@@ -126,6 +126,7 @@ final class WhiteboardCoordinator: NSObject, WhiteboardHost, Flushable {
         saveAfterUpdate()
         guard let document = model.document(for: noteID) else { return }
         board.isEditable = editable
+        board.noteID = noteID
         board.load(json: document.content)
         shown = (noteID, editable, document.revision)
         if let place = placeFor(noteID) { board.restore(origin: place.origin, zoom: place.zoom) }

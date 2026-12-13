@@ -22,6 +22,9 @@ final class WhiteboardCardView: BoardItemView, BlockEditorHost {
         editor.host = self
         editor.isEditable = false
         editor.page.setFrameOrigin(.zero)
+        // A card that is not being typed in leaves a drop to the canvas:
+        // its page would refuse a picture, and the drag would go nowhere.
+        editor.page.unregisterDraggedTypes()
         addSubview(editor.page)
         editor.onHeight = { [weak self] _ in
             guard let self else { return }

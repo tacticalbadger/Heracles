@@ -110,8 +110,15 @@ public struct RootView: View {
                         note.favorited ? "Remove from Favorites" : "Add to Favorites",
                         systemImage: note.favorited ? "star.fill" : "star"
                     ) { workspace.toggleFavoriteActive() }
-                    Button("Export as Markdown…", systemImage: "square.and.arrow.up") {
-                        workspace.chooseExportDestination()
+                    if note.kind == .pdf {
+                        // A PDF goes out as the file it is.
+                        Button("Export PDF…", systemImage: "square.and.arrow.up") {
+                            workspace.choosePDFExportDestination()
+                        }
+                    } else {
+                        Button("Export as Markdown…", systemImage: "square.and.arrow.up") {
+                            workspace.chooseExportDestination()
+                        }
                     }
                 }
             }

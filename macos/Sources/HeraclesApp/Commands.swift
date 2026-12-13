@@ -46,9 +46,18 @@ struct HeraclesCommands: Commands {
         CommandGroup(replacing: .importExport) {
             Button("Import…") { workspace?.chooseFilesToImport() }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
+            // Not for a PDF that forbids its text being copied.
             Button("Export as Markdown…") { workspace?.chooseExportDestination() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(workspace?.activeNote == nil)
+                .disabled(workspace?.canExportMarkdown != true)
+            // The file itself, as it came in.
+            Button("Export PDF…") { workspace?.choosePDFExportDestination() }
+                .disabled(workspace?.activeNote?.kind != .pdf)
+        }
+        CommandGroup(after: .textEditing) {
+            Button("Find in PDF…") { workspace?.findInPDF() }
+                .keyboardShortcut("f")
+                .disabled(workspace?.activeNote?.kind != .pdf)
         }
         CommandMenu("Note") {
             Group {
@@ -61,6 +70,9 @@ struct HeraclesCommands: Commands {
                     .disabled(workspace?.activeNote?.kind == .githubBoard)
                 Button("Copy Link") { workspace?.copyLinkToActive() }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
+                // An ordinary page, to edit, beside the PDF it is the text of.
+                Button("Make a Page of Its Text") { workspace?.makePageOfActivePDF() }
+                    .disabled(workspace?.canMakePageOfActivePDF != true)
                 Divider()
                 // No shortcut: ⌘⌫ is "delete to the start of the line" while typing.
                 Button("Move to Trash") { workspace?.trashActive() }

@@ -132,6 +132,84 @@ struct PDFImportTests {
         #expect(workspace.tree.activeNoteID == pdf.id)
     }
 
+    // MARK: Its commands
+
+    /// Import one PDF and leave it open.
+    private func open(_ name: String = "Ferry timetable.pdf", password: String? = nil, allowsCopying: Bool = true) async throws -> Note {
+        let file = try files.write(name, password: password, allowsCopying: allowsCopying)
+        let imported = await workspace.importPDFs([file], into: nil, before: nil)
+        return try #require(imported.first)
+    }
+
+    @Test func aPageIsMadeOfTheOpenPDFAndOpened() async throws {
+        let pdf = try await open()
+        _ = try #require(model.createNote(.page, in: notebook.id, title: "After"))
+        let made = try #require(workspace.makePageOfActivePDF())
+
+        #expect(made.title == "Ferry timetable (text)")
+        #expect(made.kind == .page)
+        #expect(workspace.tree.activeNoteID == made.id)
+        #expect(try children(of: notebook.id) == ["Ferry timetable", "Ferry timetable (text)", "After"])
+        let content = try #require(model.document(for: made.id)?.content)
+        #expect(content.contains("Midday 12:15"))
+        #expect(model.library.note(pdf.id)?.kind == .pdf, "the PDF is as it was")
+        #expect(model.lastError == nil)
+    }
+
+    @Test func theCommandIsOnlyThereForAPDFWithTextThatMayBeCopied() async throws {
+        #expect(!workspace.canMakePageOfActivePDF, "with nothing open")
+        let page = try #require(workspace.createNote(.page))
+        #expect(workspace.tree.activeNoteID == page.id)
+        #expect(!workspace.canMakePageOfActivePDF, "a page is no PDF")
+        #expect(workspace.makePageOfActivePDF() == nil)
+
+        let pdf = try await open()
+        #expect(workspace.canMakePageOfActivePDF)
+        _ = try await open("Locked.pdf", password: "harbour")
+        #expect(!workspace.canMakePageOfActivePDF, "a locked PDF has no text")
+        _ = try await open("Statement.pdf", allowsCopying: false)
+        #expect(!workspace.canMakePageOfActivePDF, "and one that forbids copying is not copied")
+
+        workspace.open(pdf.id)
+        #expect(workspace.canMakePageOfActivePDF)
+        model.trash(pdf.id)
+        #expect(workspace.activeNote?.trashed == true)
+        #expect(!workspace.canMakePageOfActivePDF, "nor is one in the trash")
+    }
+
+    @Test func aPDFThatForbidsCopyingIsNotExportedAsMarkdown() async throws {
+        #expect(!workspace.canExportMarkdown, "with nothing open")
+        _ = try #require(workspace.createNote(.page))
+        #expect(workspace.canExportMarkdown)
+        _ = try await open()
+        #expect(workspace.canExportMarkdown, "its text may be copied, so it may be written out")
+        _ = try await open("Statement.pdf", allowsCopying: false)
+        #expect(!workspace.canExportMarkdown)
+        #expect(!workspace.exportActiveNote(to: files.folder.appendingPathComponent("Statement.md")))
+        #expect(model.lastError == "this PDF does not allow its text to be copied")
+    }
+
+    @Test func thePDFIsExportedAsTheFileItWas() async throws {
+        let source = try files.write()
+        _ = await workspace.importPDFs([source], into: nil, before: nil)
+        let copy = files.folder.appendingPathComponent("copy.pdf")
+        #expect(workspace.exportActivePDF(to: copy))
+        #expect(try Data(contentsOf: copy) == Data(contentsOf: source))
+
+        _ = try #require(workspace.createNote(.page))
+        #expect(!workspace.exportActivePDF(to: files.folder.appendingPathComponent("page.pdf")), "a page is not a PDF to export")
+        #expect(!FileManager.default.fileExists(atPath: files.folder.appendingPathComponent("page.pdf").path))
+    }
+
+    @Test func findInPDFAsksThePaneWithTheKeyboard() async throws {
+        let before = workspace.pdfFindRequests
+        workspace.findInPDF()
+        #expect(workspace.pdfFindRequests == before, "nothing to find in with no PDF open")
+        _ = try await open()
+        workspace.findInPDF()
+        #expect(workspace.pdfFindRequests == before + 1)
+    }
+
     @Test func thePlaceInAPDFIsForgottenWhenItsNoteIsGone() async throws {
         let imported = await workspace.importPDFs([try files.write()], into: nil, before: nil)
         let pdf = try #require(imported.first)

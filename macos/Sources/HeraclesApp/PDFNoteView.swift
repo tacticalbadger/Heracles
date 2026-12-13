@@ -11,6 +11,9 @@ struct PDFNoteView: View {
     @State private var controller = PDFPaneController()
     /// What is in the page field: the page the reader is on, until they type.
     @State private var pageText = ""
+    /// Whether a page can be made of this PDF's text: asked of the library
+    /// when the PDF is put up, not each time the bar is drawn.
+    @State private var canMakePage = false
     @FocusState private var findFocused: Bool
 
     var body: some View {
@@ -29,6 +32,11 @@ struct PDFNoteView: View {
         .onChange(of: controller.pageIndex, initial: true) { showPageNumber() }
         .onChange(of: controller.pageCount) { showPageNumber() }
         .onChange(of: findFocused) { if findFocused { workspace.tree.focus(leafID) } }
+        .onChange(of: note.trashed) { canMakePage = workspace.canMakePage(of: note) }
+        // Find in PDF, from the menu: the pane with the keyboard answers.
+        .onChange(of: workspace.pdfFindRequests) {
+            if workspace.tree.focusedLeafID == leafID, !controller.isLocked, !controller.isMissing { findFocused = true }
+        }
     }
 
     private func show() {
@@ -41,6 +49,7 @@ struct PDFNoteView: View {
         controller.show(file?.path.map { URL(fileURLWithPath: $0) })
         if let place = workspace.pdfPlaces[noteID] { controller.restore(place) }
         controller.onPlace = { [workspace] place in workspace.pdfPlaces[noteID] = place }
+        canMakePage = workspace.canMakePage(of: note)
         showPageNumber()
     }
 
@@ -76,6 +85,14 @@ struct PDFNoteView: View {
             }
             .fixedSize()
             Spacer(minLength: 12)
+            // In this pane, whichever pane had the keyboard.
+            Button("Make a Page of Its Text") {
+                workspace.tree.focus(leafID)
+                workspace.makePage(of: note)
+            }
+            .labelStyle(.titleOnly)
+            .disabled(!canMakePage)
+            .help("Make an ordinary page of this PDF's text, to edit")
             find
         }
         .labelStyle(.iconOnly)

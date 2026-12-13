@@ -93,3 +93,67 @@ extension Workspace {
         }
     }
 }
+
+// PDFs in a window: what is done with the one that is open.
+extension Workspace {
+    private func file(of note: Note) -> NoteFile? {
+        guard note.kind == .pdf else { return nil }
+        return (try? model.store.noteFile(noteId: note.id)) ?? nil
+    }
+
+    /// Whether a page can be made of a note's text: it is a PDF out of the
+    /// trash, it has text, and it lets its text be copied.
+    public func canMakePage(of note: Note) -> Bool {
+        guard !note.trashed, let file = file(of: note) else { return false }
+        return file.copyable && file.hasText
+    }
+
+    public var canMakePageOfActivePDF: Bool {
+        activeNote.map(canMakePage(of:)) ?? false
+    }
+
+    /// Whether the open note can be written out as Markdown. A PDF that
+    /// forbids copying cannot: that would be its text, copied.
+    public var canExportMarkdown: Bool {
+        guard let note = activeNote else { return false }
+        return note.kind != .pdf || file(of: note)?.copyable == true
+    }
+
+    /// Make an ordinary page of a PDF's text, right after it, and show it
+    /// in the focused pane.
+    @discardableResult
+    public func makePage(of note: Note) -> Note? {
+        guard note.kind == .pdf, let page = model.attempt({ try model.store.pageFromPdf(noteId: note.id) }) else { return nil }
+        tree.open(page.id)
+        return page
+    }
+
+    @discardableResult
+    public func makePageOfActivePDF() -> Note? {
+        activeNote.flatMap(makePage(of:))
+    }
+
+    /// Copy the open PDF out of the library, as the file it was.
+    @discardableResult
+    public func exportActivePDF(to destination: URL) -> Bool {
+        guard let note = activeNote, note.kind == .pdf else { return false }
+        return model.attempt { try model.store.exportNoteFile(noteId: note.id, destination: destination.path) } != nil
+    }
+
+    public func choosePDFExportDestination() {
+        guard let note = activeNote, note.kind == .pdf else { return }
+        let panel = NSSavePanel()
+        panel.title = "Export PDF"
+        panel.nameFieldStringValue = "\(note.displayTitle).pdf"
+        panel.allowedContentTypes = [.pdf]
+        if panel.runModal() == .OK, let destination = panel.url {
+            exportActivePDF(to: destination)
+        }
+    }
+
+    /// Put the keyboard in the Find field of the PDF in the focused pane.
+    public func findInPDF() {
+        guard activeNote?.kind == .pdf else { return }
+        pdfFindRequests += 1
+    }
+}

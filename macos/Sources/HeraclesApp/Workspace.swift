@@ -28,6 +28,9 @@ public final class Workspace {
     /// For each note opened by a link to one of its blocks, the block to
     /// bring into view once the note is showing.
     private var reveals: [String: String] = [:]
+    /// Goes up each time Find in PDF is chosen. The pane with the keyboard
+    /// puts it in its Find field.
+    public internal(set) var pdfFindRequests = 0
     /// Where the reader was in each PDF this window has shown: the page and
     /// the zoom. Kept while the app runs, and not between runs.
     @ObservationIgnored var pdfPlaces: [String: PDFPlace] = [:]

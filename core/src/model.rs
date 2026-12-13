@@ -11,6 +11,10 @@ pub enum NoteKind {
     /// It is stored as the to-do list it is underneath, and told apart by
     /// its row in `github_board`.
     GithubBoard,
+    /// A PDF kept whole in the library and shown as it is. It is stored as
+    /// the page it is underneath, whose document is the PDF's text, and
+    /// told apart by its row in `note_files`.
+    Pdf,
 }
 
 impl NoteKind {
@@ -23,6 +27,8 @@ impl NoteKind {
             NoteKind::TodoList => "todolist",
             // What makes it the GitHub board is kept beside the note.
             NoteKind::GithubBoard => "todolist",
+            // What makes it a PDF is kept beside the note too.
+            NoteKind::Pdf => "page",
         }
     }
 
@@ -36,6 +42,8 @@ impl NoteKind {
             // Never stored: what a note is reported as when it is the
             // GitHub board. See `store/notes.rs`.
             "githubboard" => NoteKind::GithubBoard,
+            // Never stored either: a note that shows a kept file.
+            "pdf" => NoteKind::Pdf,
             _ => NoteKind::Page,
         }
     }
@@ -47,6 +55,7 @@ impl NoteKind {
             NoteKind::Page => "Untitled",
             NoteKind::TodoList => "New todo list",
             NoteKind::GithubBoard => "GitHub Issues",
+            NoteKind::Pdf => "PDF",
         }
     }
 }

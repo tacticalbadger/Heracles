@@ -10,6 +10,7 @@ extension Note {
         case .page: "doc.text"
         case .todoList: "checklist"
         case .githubBoard: "rectangle.split.3x1"
+        case .pdf: "doc.richtext"
         }
     }
 

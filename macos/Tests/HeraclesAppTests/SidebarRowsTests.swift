@@ -51,6 +51,11 @@ func flattened(_ rows: [SidebarRow]) -> [SidebarRow] {
 }
 
 struct SidebarRowsTests {
+    @Test func aPDFHoldsNoNotes() {
+        #expect(!NoteKind.pdf.holdsNotes)
+        #expect(sidebarNote("f", .pdf, in: "nb-1").symbol == "doc.richtext")
+    }
+
     @Test func theSectionsComeInOrderAndOnlyWhenTheyHoldSomething() {
         #expect(SidebarRow.rows(for: sidebarLibrary()).map(\.title) == ["Favorites", "nb-1", "nb-2", "Archive", "Trash"])
         #expect(SidebarRow.rows(for: sidebarLibrary(extras: false)).map(\.title) == ["nb-1", "nb-2"])

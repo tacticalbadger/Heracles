@@ -2,7 +2,7 @@
 
 <img src="macos/Icon/Heracles.png" width="128" alt="The Heracles app icon: a notebook page with a heading, a checklist and lines of text">
 
-A local-first, hierarchical notebook for macOS: pages in notebooks, a block editor, split panes and kanban boards. Everything is stored on your Mac in one SQLite database.
+A local-first, hierarchical notebook for macOS: pages in notebooks, a block editor with tables, split panes and kanban boards. Everything is stored on your Mac in one SQLite database.
 
 Heracles is a native Mac app, written in Swift over a Rust core.
 
@@ -22,7 +22,8 @@ What is built, what is missing and what has not been checked is recorded in [`do
 
 - **Notebooks, sections and pages** in a sidebar, nested as deep as you like, with favorites, archive and trash. Trashing, restoring and deleting apply to a page and everything under it.
 - **Panes and tabs.** Split a window right or down, drag the dividers, and drag tabs between panes. Drag a pane by the grip in its row of tabs, or a tab, to any side of any pane or group of panes: two side by side over one across the bottom, or any other arrangement. Each window remembers its layout, and any number of windows can be open on the same library (**File ▸ New Window**).
-- **Block editor.** Headings, lists, task lists, quotes, callouts, toggles, code blocks, images and column layouts. Each block's text is a system text view, so typing, selection, spelling and dictation work as they do across the Mac.
+- **Block editor.** Headings, lists, task lists, quotes, callouts, toggles, code blocks, images, tables and column layouts. Each block's text is a system text view, so typing, selection, spelling and dictation work as they do across the Mac.
+- **Tables.** Type `/table`, or choose **Format ▸ Table ▸ Insert Table**. Tab goes from cell to cell and adds a row after the last, Return is a new line in a cell, and the arrow keys go up and down a column. Rows and columns are added, moved and removed from **Format ▸ Table** or a right-click, a column's edge is dragged to size it, and a table has a header row, a header column and columns aligned left, centre or right. A cell holds text, with every mark and links. Not yet in a release.
 - **Markdown as you type**, a slash menu of blocks, and a Format menu with the usual shortcuts.
 - **Every emoji.** A note's icon, a callout's icon and the text itself take any emoji in Unicode's list, from one panel: find one by a word, choose a skin tone, and see what you chose lately first. In the text it is **Insert Emoji…** on a right-click, or **Format ▸ Emoji…**. Emoji your Mac has no picture for are left out.
 - **Blocks you can pick up.** Each block has a handle to drag it, make columns with it, duplicate it, turn it into another kind of block, or copy a link to it. Whole blocks can be selected, copied and moved together.
@@ -31,7 +32,7 @@ What is built, what is missing and what has not been checked is recorded in [`do
 - **Reminders** arrive as system notifications, whether or not the app is open.
 - **Search** across every note's title and text.
 - **Quick Open** (⌘K) to jump to a note by name.
-- **Import and export.** Import Markdown and HTML files as pages, with their pictures. Export a note as Markdown with its pictures beside it.
+- **Import and export.** Import Markdown, HTML, Word (`.docx`), Excel (`.xlsx`) and CSV files as pages, from **File ▸ Import…** or by dropping them on the sidebar. A sheet comes in as a table showing what Excel showed, and a Word file with its headings, lists, tables and pictures. Nothing is saved back as Word or Excel. Export a note as Markdown with its pictures beside it. Word, Excel and CSV are not yet in a release. See [Importing files](#importing-files).
 - **Links between notes.** `heracles://` links open a note, or scroll to one block of it.
 
 ## GitHub
@@ -64,12 +65,29 @@ What goes where:
 
 To sign out, use the menu under your name on the board. To withdraw Heracles' access altogether, revoke it in your GitHub settings, under Applications.
 
+## Importing files
+
+A file becomes a page that is edited like any other. The file itself is not kept.
+
+| File | Becomes |
+|---|---|
+| Markdown, HTML | A page, with tables as tables and the pictures beside the file brought in |
+| Word (`.docx`) | A page: headings, lists, bold, italic, underline and strikethrough, links, tables, the pictures inside the file, footnotes at the end |
+| Excel (`.xlsx`, `.xlsm`) | A page with a table for each sheet, under the sheet's name. A cell shows what Excel showed: a number through its format, a formula as its last result |
+| CSV, TSV | A page with one table |
+
+- **A page takes 10,000 cells of tables**, which is 1,000 rows of ten columns, and a table 50 columns. A note is saved whole as it is typed in, and that is what keeps it quick. A longer sheet is cut, and a line under the table says which rows were left out. A workbook whose sheets together are more than that becomes a page for each sheet.
+- **The first row of a sheet or a CSV file is made the header row.** That is a guess. **Format ▸ Table ▸ Header Row** turns it off.
+- **A table that only lays a page out** comes in as its text when it holds pictures or other tables. One of plain text comes in as a table, and **Convert to Text** turns it back.
+- **Left out:** in Word, comments, headers and footers, fonts, colours and alignment; in Excel, formulas themselves, charts, pictures, colours and column widths. The old `.doc` and `.xls`, and files with a password, are not read.
+- A Word or Excel file is read without opening anything outside it or reaching the network.
+
 ## How it is built
 
 | Layer | Choice |
 |---|---|
 | Interface | Swift 6, SwiftUI and AppKit |
-| Core | Rust (`heracles-core`): storage, documents, search, import and export |
+| Core | Rust (`heracles-core`): storage, documents, search, import and export, and the readers of Word, Excel and CSV files |
 | Bridge | UniFFI, which generates the Swift bindings to the core |
 | Storage | SQLite with full-text search, bundled into the core |
 | Editor | Native: a document model in Swift, shown as one system text view (TextKit 2) per block |
@@ -106,6 +124,7 @@ core/                      heracles-core: the app's data layer (Rust)
 ├── src/store/             SQLite schema, notes, boards, search, image store
 ├── src/github/            The GitHub board's rules, and GitHub's answers as they are read
 ├── src/emoji/             Unicode's list of emoji, and finding one in it
+├── src/formats/           Readers of Word, Excel and CSV files, and of the zip the first two come in
 ├── src/transfer.rs        Import and export of files
 ├── src/legacy.rs          One-time import of the original app's library
 ├── src/changes.rs         Change feed that keeps every window current

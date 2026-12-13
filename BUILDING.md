@@ -53,14 +53,15 @@ paste, and check what the document holds afterwards.
 
 `--self-test` does the same in the built app against a throwaway library: it
 opens a note, types into it, and checks that the edit reaches the core, is
-searchable, and survives a save from elsewhere. It prints one line per check
+searchable, and survives a save from elsewhere. Then it imports a CSV file
+and types in a cell of the table that makes. It prints one line per check
 and exits 0 if all pass.
 
 `Heracles --snapshot <folder>` draws the app's window and the editor, filled
 with a sample note that has one of every kind of block, into PNG files. It is
 a way to look at the interface from a script. It draws the GitHub board too,
-from invented issues answered by a stand-in for GitHub, and the panel emoji
-are chosen from.
+from invented issues answered by a stand-in for GitHub, the panel emoji
+are chosen from, and a note with a table in it (`table`, `table-dark`).
 
 `macos/window-check.sh` checks what only the running app has: its menu bar
 and its windows. It starts a copy of `build/Heracles.app` that has a bundle
@@ -75,10 +76,30 @@ sidebar, and a pane and a tab among the panes, by putting a drag to the
 views that take one, and it checks where each thing ended up. Last it puts
 a right-click to a note's text, chooses Insert Emoji… and an emoji from the
 panel that opens, and checks where it landed, and sets the note's icon
-from the same panel. The copy's
+from the same panel. Then it reads Format ▸ Table off the menu bar, imports
+a CSV file and types in a cell of the table that opens, and puts a file to
+the sidebar as a drop. The copy's
 windows show on the
 screen for a few seconds. It does not take the keyboard, and the app refuses
 `--window-check` anywhere but in such a copy.
+
+The readers of Word, Excel and CSV files are tested against files the tests
+make themselves (`core/tests/support/office.rs` writes a zip, and the
+smallest workbook and document that are still one). No file from Word or
+Excel is in the repository.
+
+One test measures instead of checking a rule: `EditorTableLimitTests` opens
+a page holding a table of 10,000 cells, which is the most an import puts on
+a page, and times a save and the keys typed in it. It prints the numbers.
+Built for testing it only guards against something going badly wrong. To see
+what the app does, run it built for release:
+
+```bash
+swift test -c release -Xswiftc -enable-testing --package-path macos --filter EditorTableLimitTests
+```
+
+The limit is `PAGE_CELLS` in `core/src/doc/table.rs`. The sentence a page
+shows when a sheet is cut is made from it.
 
 Two more checks belong to releases and are described under
 [Releasing](#releasing): `macos/test-release-scripts.sh`

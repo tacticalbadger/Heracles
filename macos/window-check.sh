@@ -18,7 +18,11 @@
 # drag puts them: the drag is put to the views that take one. Last, that
 # a right-click on a note's text offers Insert Emoji…, that an emoji
 # chosen from the panel it opens lands where the click was, and that the
-# same panel sets the note's icon.
+# same panel sets the note's icon. Then tables and files: that Format has
+# Table with every table command, that a CSV file is imported as a page
+# which opens showing a table, that a cell of it is typed in and a row
+# added, and that a file dropped on a section of the sidebar is imported
+# into it.
 #
 # Needs build/Heracles.app (macos/build-app.sh, or a release build). The
 # copy's windows show on the screen for a few seconds. It does not take the

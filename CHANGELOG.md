@@ -5,6 +5,57 @@ All notable changes to Heracles are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Tables, and Word, Excel and CSV files. On the branch `tables-and-files`,
+not yet in a release.
+
+### Added
+
+- **Tables.** A note can hold a table. Type `/table`, or choose
+  **Format ▸ Table ▸ Insert Table**: three columns and three rows, the
+  first a header row. A cell holds text, with every mark, links and line
+  breaks.
+- **Keys in a table.** Tab and Shift-Tab go to the next cell and the one
+  before, with its text selected, and Tab in the last cell adds a row.
+  Return is a new line in the cell. ↑ and ↓ go up and down a column, and
+  out of the table from its top and bottom rows.
+- **Format ▸ Table**, and the same in the menu a right-click brings up in
+  a cell: insert a row above or below and a column left or right, move a
+  row or a column, delete them, Header Row and Header Column, Align Column,
+  Reset Column Widths, Convert to Text, and Delete Table.
+- **A column's edge is dragged** to size it, and two buttons, shown while
+  the pointer is over a table or the caret is in it, add a row under it
+  and a column at its right. A table wider than the page scrolls sideways.
+- **Word, Excel and CSV files are imported**, beside Markdown and HTML:
+  `.docx`, `.xlsx`, `.xlsm`, `.csv`, `.tsv`. A sheet becomes a table whose
+  cells show what Excel showed: a number through its format (`7.5%`,
+  `$1,234.50`, a date), a formula as its last result. A Word file comes in
+  with its headings, lists, marks, links, tables, pictures and footnotes.
+- **A file dropped on the sidebar is imported where it is let go.**
+- **Tables in HTML and Markdown come in as tables**, from a file and from
+  a paste out of a web page or a spreadsheet, and Markdown export writes
+  them. A table copied alone is offered as tab-separated text, which a
+  spreadsheet pastes as cells.
+- `--snapshot` also draws a note with a table (`table`, `table-dark`), and
+  the self-test and the window check each import a CSV file and type in a
+  cell of it.
+
+### Changed
+
+- **An HTML table of text is no longer read as loose paragraphs.** One
+  that lays a page out, with pictures or other tables in it, still is.
+- **A page takes 10,000 cells of tables.** A longer sheet is cut and a
+  line under the table says which rows were left out. A workbook whose
+  sheets together are more becomes a page for each sheet.
+- The core has two more crates, `miniz_oxide` and `roxmltree`, and reads
+  the zip container of a Word or Excel file itself.
+
+### Not changed
+
+- The library. A version before this one opens it, and shows a table as a
+  block it does not know, which it keeps.
+
 ## [0.5.4] - 2026-12-11
 
 Every emoji, for an icon and in the text. Build 11.

@@ -182,11 +182,32 @@ final class WhiteboardCoordinator: NSObject, WhiteboardHost, Flushable {
     func whiteboardDidChange(_ board: WhiteboardController) {
         isDirty = true
         pendingSave?.cancel()
-        pendingSave = Task { [weak self] in
+        // Held strongly: a save that is waiting is made even when the pane
+        // has gone in the meantime, as when a window is closed a moment
+        // after a change. Saving, or cancelling, lets go again.
+        pendingSave = Task { [self] in
             try? await Task.sleep(for: Self.saveDelay)
             guard !Task.isCancelled else { return }
-            self?.save()
+            save()
         }
+    }
+
+    /// Before anything is done in this view of the board, every other
+    /// view of it hands over what it holds, and this one reads that. One
+    /// person works in one view at a time, so no view ever changes a board
+    /// that lacks what another has not yet saved: without this, two views
+    /// changed within a third of a second of each other would each save a
+    /// board without the other's change, and the later would win.
+    func whiteboardWillBeUsed(_ board: WhiteboardController) {
+        guard let shown else { return }
+        var handedOver = false
+        for other in model.editors(WhiteboardCoordinator.self) where other !== self && other.shown?.noteID == shown.noteID && other.isDirty {
+            other.save()
+            handedOver = true
+        }
+        guard handedOver, !isDirty, let document = model.document(for: shown.noteID), document.revision > shown.revision else { return }
+        self.board.refresh(json: document.content)
+        self.shown?.revision = document.revision
     }
 
     func whiteboardDidFocus(_ board: WhiteboardController) {

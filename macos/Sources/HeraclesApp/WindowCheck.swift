@@ -618,7 +618,7 @@ public enum WindowCheck {
             let boardMenu = NSApp.mainMenu?.items.first { $0.title == "Whiteboard" }?.submenu
             boardMenu?.delegate?.menuNeedsUpdate?(boardMenu ?? NSMenu())
             boardMenu?.update()
-            let wanted = HeraclesCommands.boardTools.map(\.title) + ["Duplicate", "Group", "Ungroup", "Bring to Front", "Send to Back", "Colour"]
+            let wanted = HeraclesCommands.boardTools.map(\.title) + ["Duplicate", "Group", "Ungroup", "Bring to Front", "Send to Back", "Colour", "Arrowheads"]
             check(
                 "there is a Whiteboard menu, with the tools and what is done to what is selected",
                 boardMenu.map { $0.items.filter { !$0.isSeparatorItem }.map(\.title) } == wanted)

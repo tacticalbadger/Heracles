@@ -224,6 +224,12 @@ public final class AppModel {
         editors.add(editor)
     }
 
+    /// The open editors of one kind: for one view of a note to reach the
+    /// others.
+    func editors<Editor>(_ kind: Editor.Type) -> [Editor] {
+        editors.allObjects.compactMap { $0 as? Editor }
+    }
+
     /// Have every open editor send any change it is still holding, and wait
     /// until each has. Called before the app quits, so the last thing typed
     /// is saved.

@@ -30,6 +30,7 @@ extension BoardCommand {
         case .bringToFront: "bringToFront"
         case .sendToBack: "sendToBack"
         case .color(let color): "color.\(color?.rawValue ?? "none")"
+        case .heads(let heads): "heads.\(heads.rawValue)"
         case .tool(let tool): "tool.\(tool.name)"
         case .undo: "undo"
         case .redo: "redo"
@@ -48,6 +49,7 @@ extension BoardCommand {
             .delete, .selectAll, .duplicate, .copy, .cut, .paste, .group, .ungroup, .bringToFront, .sendToBack, .undo, .redo,
             .zoomIn, .zoomOut, .actualSize, .zoomToFit, .exportPDF, .exportPNG,
         ] + BoardTool.all.map(BoardCommand.tool) + BoardColor.allCases.map { .color($0) } + [.color(nil)]
+        + [.heads(.end), .heads(.both), .heads(.none)]
 }
 
 extension BoardTool {

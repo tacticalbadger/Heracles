@@ -33,6 +33,8 @@ final class BoardHarness: WhiteboardHost {
         window.orderBack(nil)
         window.layoutIfNeeded()
         board.host = self
+        // Never the system's clipboard, whatever a test goes on to ask.
+        board.pasteboard = Self.clipboard()
         if let json { board.load(json: json) }
     }
 

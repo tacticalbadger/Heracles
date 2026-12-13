@@ -338,9 +338,24 @@ final class WhiteboardCanvasView: NSView {
         return true
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let window { NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window) }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil { controller?.canvasDidMoveToWindow() }
+        guard let window else { return }
+        controller?.canvasDidMoveToWindow()
+        // A click in a window that is not in front makes it so before it
+        // reaches the canvas, which may have had that window's keyboard
+        // all along and so hears of nothing else.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowBecameKey(_:)), name: NSWindow.didBecomeKeyNotification, object: window)
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        controller?.windowBecameKey()
     }
 
     // MARK: The mouse

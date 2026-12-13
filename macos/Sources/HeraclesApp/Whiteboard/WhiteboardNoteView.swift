@@ -138,7 +138,9 @@ struct WhiteboardBar: View {
             Label {
                 Text("Colour")
             } icon: {
-                Image(systemName: "circle.fill").foregroundStyle(Color(nsColor: board.color.nsColor))
+                // The colour the tool in hand makes next.
+                Image(systemName: "circle.fill")
+                    .foregroundStyle(Color(nsColor: (board.tool == .sticky ? board.stickyColor : board.color).nsColor))
             }
         }
         .menuStyle(.borderlessButton)

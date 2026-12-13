@@ -20,12 +20,21 @@ struct WhiteboardCommandTests {
         model = try AppModel(store: Store(dataDir: directory.appendingPathComponent("library").path))
         workspace = Workspace(model: model)
         coordinator = WhiteboardCoordinator(model: model)
+        // What the menu bar can choose includes Paste, which asks the
+        // board's clipboard what it holds: never the system's.
+        coordinator.board.pasteboard = BoardHarness.clipboard()
         _ = NSApplication.shared
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = coordinator.board.scrollView
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         window.orderBack(nil)
+    }
+
+    @Test func theseTestsNeverLookAtTheSystemsClipboard() {
+        // What can be chosen from the menu bar includes Paste, which asks
+        // the board's clipboard what it holds.
+        #expect(coordinator.board.pasteboard !== NSPasteboard.general)
     }
 
     /// Make a whiteboard, open it in the focused pane, and show it as its pane would.
@@ -114,7 +123,8 @@ struct WhiteboardCommandTests {
         let names = BoardCommand.all.map(\.name)
         #expect(Set(names).count == names.count)
         #expect(names.contains("tool.shape.diamond") && names.contains("color.none") && names.contains("exportPNG"))
-        #expect(BoardCommand.all.count == 18 + 8 + 10, "eighteen commands, eight tools, nine colours and none")
+        #expect(names.contains("heads.both"))
+        #expect(BoardCommand.all.count == 18 + 8 + 10 + 3, "eighteen commands, eight tools, nine colours and none, and three ways an arrow has heads")
     }
 
     @Test func theMenuNamesEveryToolAndColour() {

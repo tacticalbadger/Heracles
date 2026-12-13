@@ -58,8 +58,12 @@ extension WhiteboardController {
     func pasteFromElsewhere(_ pasteboard: NSPasteboard) {
         guard isEditable else { return }
         var blocks: [JSONValue] = []
+        // Blocks copied in a page, or in a card's text: the blocks they are.
+        if let own = pasteboard.string(forType: BlockEditorController.pasteboardType) {
+            blocks = BoardDocument.blocks(ofCardDocument: own)
+        }
         let hasText = pasteboard.availableType(from: [.string, .html, .rtf]) != nil
-        if !hasText || !BlockEditorController.imageFiles(on: pasteboard).isEmpty {
+        if blocks.isEmpty, !hasText || !BlockEditorController.imageFiles(on: pasteboard).isEmpty {
             // A picture, or picture files copied in the Finder.
             blocks = imageBlocks(BlockEditorController.images(on: pasteboard))
         }
@@ -97,6 +101,8 @@ extension WhiteboardController {
     }
 
     func takeDrop(from pasteboard: NSPasteboard, at point: CGPoint) -> Bool {
+        // A drop changes a board that may not have the keyboard.
+        host?.whiteboardWillBeUsed(self)
         if let dropped = pasteboard.string(forType: .sidebarNote) { return drop(noteID: dropped, at: point) }
         return drop(pictures: BlockEditorController.imageFiles(on: pasteboard), at: point)
     }

@@ -23,6 +23,7 @@ struct WhiteboardCoordinatorTests {
         let notebook = model.library.notebooks[0].note
         note = try #require(model.createNote(.whiteboard, in: notebook.id, title: "Trip board"))
         coordinator = WhiteboardCoordinator(model: model)
+        coordinator.board.pasteboard = BoardHarness.clipboard()
         _ = NSApplication.shared
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -246,5 +247,94 @@ struct WhiteboardCoordinatorTests {
         show()
         #expect(board.zoom == 2)
         #expect(abs(board.visibleBoard.minX - place.origin.x) < 1 && abs(board.visibleBoard.minY - place.origin.y) < 1)
+    }
+
+    // MARK: Found by a second reader
+
+    private func pane(_ other: WhiteboardCoordinator) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = other.board.scrollView
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderBack(nil)
+        window.layoutIfNeeded()
+        return window
+    }
+
+    private func text(of id: String, in document: BoardDocument) -> String {
+        guard case .card(_, _, let blocks) = document.item(id)?.kind else { return "" }
+        return BoardDocument.plainText(of: blocks)
+    }
+
+    @Test func twoViewsOfABoardChangedCloseTogetherKeepWhatBothDid() async throws {
+        try saveElsewhere([boardCard("c", 0, 0, text: "Book the ferry"), boardShape("s", CGRect(x: 400, y: 0, width: 100, height: 100))])
+        show()
+        // The same board in two panes of one window, as Split Right puts it.
+        let other = WhiteboardCoordinator(model: model)
+        let both = NSView(frame: NSRect(x: 0, y: 0, width: 1800, height: 700))
+        window.contentView = both
+        board.scrollView.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        other.board.scrollView.frame = NSRect(x: 900, y: 0, width: 900, height: 700)
+        both.addSubview(board.scrollView)
+        both.addSubview(other.board.scrollView)
+        window.layoutIfNeeded()
+        other.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+        // Typed in a card here, and not yet saved.
+        board.beginEditing("c")
+        let typing = try #require(window.firstResponder as? BlockTextView)
+        typing.insertText(" at nine", replacementRange: typing.selectedRange())
+        #expect(try text(of: "c", in: stored()) == "Book the ferry")
+        // At once the other pane is clicked in, which gives it the
+        // keyboard. Before anything is done there, this one hands over
+        // what it holds and the other reads it.
+        #expect(window.makeFirstResponder(other.board.canvas))
+        #expect(try text(of: "c", in: stored()) == "Book the ferry at nine", "saved the moment the other took the keyboard")
+        #expect(text(of: "c", in: other.board.document) == "Book the ferry at nine", "and read there before anything is done")
+        // Something is moved there, and saved.
+        other.board.change { $0.move(["s"], by: CGSize(width: 0, height: 300)) }
+        other.save()
+        show()
+        let kept = try stored()
+        #expect(text(of: "c", in: kept) == "Book the ferry at nine", "what was typed is still there")
+        #expect(kept.frame(of: "s", BoardLayout())?.minY == 300, "with what was moved")
+        #expect(text(of: "c", in: board.document) == "Book the ferry at nine")
+        #expect(board.document.frame(of: "s", board.layout)?.minY == 300)
+    }
+
+    @Test func aBoardWhoseWindowComesToTheFrontReadsWhatAnotherWindowHolds() async throws {
+        try saveElsewhere([boardCard("c", 0, 0, text: "Book the ferry"), boardShape("s", CGRect(x: 400, y: 0, width: 100, height: 100))])
+        show()
+        let other = WhiteboardCoordinator(model: model)
+        let otherWindow = pane(other)
+        other.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+        board.beginEditing("c")
+        let typing = try #require(window.firstResponder as? BlockTextView)
+        typing.insertText(" at nine", replacementRange: typing.selectedRange())
+        // The other window is clicked in. Its canvas may have had that
+        // window's keyboard all along: what it hears is that the window is
+        // now the one in front, which a test says for it.
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: otherWindow)
+        #expect(try text(of: "c", in: stored()) == "Book the ferry at nine")
+        #expect(text(of: "c", in: other.board.document) == "Book the ferry at nine")
+        // A window that is nothing to do with it says nothing to it.
+        typing.insertText("!", replacementRange: typing.selectedRange())
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: NSWindow())
+        #expect(try text(of: "c", in: stored()) == "Book the ferry at nine")
+    }
+
+    @Test func aSaveThatIsWaitingIsMadeThoughItsViewHasGone() async throws {
+        try saveElsewhere([boardShape("t", CGRect(x: 0, y: 0, width: 100, height: 100))])
+        do {
+            let lone = WhiteboardCoordinator(model: model)
+            let itsWindow = pane(lone)
+            lone.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+            lone.board.change { $0.move(["t"], by: CGSize(width: 0, height: 777)) }
+            // Its window is closed at once, and nothing holds the view any longer.
+            itsWindow.contentView = NSView()
+            itsWindow.close()
+        }
+        // A long wait: every test of a view shares the one main thread.
+        let saved = await wait(120) { (try? self.stored().frame(of: "t", BoardLayout())?.minY) == 777 }
+        #expect(saved, "the change made a moment before the window closed is in the library")
     }
 }

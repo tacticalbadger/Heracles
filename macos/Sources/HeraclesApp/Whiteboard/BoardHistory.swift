@@ -38,6 +38,12 @@ struct BoardHistory: Sendable {
         return after
     }
 
+    /// Something was done that is no step of its own. What had been
+    /// undone can no longer be redone.
+    mutating func forgetRedo() {
+        future.removeAll()
+    }
+
     mutating func clear() {
         past.removeAll()
         future.removeAll()

@@ -195,8 +195,15 @@ extension HeraclesCommands {
             }
             Divider()
             Button("None") { workspace?.send(.color(nil)) }
+                .disabled(!can(.color(nil)))
         }
         .disabled(!can(.color(.gray)))
+        Menu("Arrowheads") {
+            Button("At the End") { workspace?.send(.heads(.end)) }
+            Button("At Both Ends") { workspace?.send(.heads(.both)) }
+            Button("None") { workspace?.send(.heads(BoardHeads.none)) }
+        }
+        .disabled(!can(.heads(.end)))
     }
 
     /// The table menu, as the editor lists it. Its items act on the table

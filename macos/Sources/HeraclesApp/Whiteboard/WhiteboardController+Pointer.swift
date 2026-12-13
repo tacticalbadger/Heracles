@@ -84,6 +84,15 @@ extension WhiteboardController {
     func pointerDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags, clicks: Int) {
         isNudging = false
         drag = .none
+        // A click in the card being typed in, where it has no text, goes
+        // on typing: a sticky note is mostly empty, and a click there is
+        // how a person goes back to it.
+        if let typing = editingCard, tool == .select, !isSpaceDown, handle(at: point) == nil,
+            document.item(at: point, layout, reach: reach) == typing, let card = view(of: typing) as? WhiteboardCardView
+        {
+            placeCaret(in: card.editor, at: point)
+            return
+        }
         endEditingIfNeeded()
         if isSpaceDown {
             drag = .pan(last: point)
@@ -260,8 +269,12 @@ extension WhiteboardController {
             let height = (right - left) * frame.height / frame.width
             if movesTop { top = bottom - height } else { bottom = top + height }
         }
+        var height = bottom - top
+        // A card's side sets its width and nothing else. The least it may
+        // be tall is as it was kept, not as tall as its text made it.
+        if !movesTop, !movesBottom, case .card(let kept, _, _) = original.item(id)?.kind { height = kept.height }
         var changed = original
-        changed.resize(id, to: CGRect(x: left, y: top, width: right - left, height: bottom - top))
+        changed.resize(id, to: CGRect(x: left, y: top, width: right - left, height: height))
         setWithinStep(changed)
     }
 

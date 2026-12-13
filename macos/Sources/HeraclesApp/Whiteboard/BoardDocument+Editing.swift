@@ -81,6 +81,14 @@ extension BoardDocument {
 
     /// Colour things. A card can also have none. A shape, an arrow and a
     /// stroke always have one, so `nil` leaves theirs as it is.
+    /// Which ends of these arrows have a head. Nothing else has any.
+    mutating func setHeads(_ heads: BoardHeads, of ids: Set<String>) {
+        for index in items.indices where ids.contains(items[index].id) {
+            guard case .arrow(let from, let to, _, let color) = items[index].kind else { continue }
+            items[index].kind = .arrow(from: from, to: to, heads: heads, color: color)
+        }
+    }
+
     mutating func setColor(_ color: BoardColor?, of ids: Set<String>) {
         for index in items.indices where ids.contains(items[index].id) {
             switch items[index].kind {

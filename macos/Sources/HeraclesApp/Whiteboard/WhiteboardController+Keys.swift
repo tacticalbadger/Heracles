@@ -8,6 +8,8 @@ enum BoardCommand: Equatable, Sendable {
     /// A colour for what is selected and for what is made next. `nil` takes
     /// a card's colour away.
     case color(BoardColor?)
+    /// Which ends of the arrows selected have a head.
+    case heads(BoardHeads)
     case tool(BoardTool)
     case undo, redo
     case zoomIn, zoomOut, actualSize, zoomToFit
@@ -109,8 +111,14 @@ extension WhiteboardController {
         // Everything else changes the board.
         guard isEditable else { return false }
         switch command {
-        case .delete, .duplicate, .cut, .bringToFront, .sendToBack, .color:
+        case .delete, .duplicate, .cut, .bringToFront, .sendToBack:
             return hasSelection
+        case .color(let chosen):
+            // A colour is also for what is made next, so one is chosen
+            // with nothing selected. No colour is for a card that is there.
+            return chosen != nil || hasSelection
+        case .heads:
+            return document.items.contains { selection.contains($0.id) && $0.kind.isArrow }
         case .group:
             let groups = Set(document.items.filter { selection.contains($0.id) }.map(\.group))
             // More than one thing, and not one group already.
@@ -164,6 +172,14 @@ extension WhiteboardController {
             change { $0.sendToBack(moved) }
         case .color(let chosen):
             let coloured = selection
+            guard !coloured.isEmpty else {
+                // Nothing is selected: the colour is for what the tool in
+                // hand makes next, and nothing on the board is changed.
+                if let chosen {
+                    if tool == .sticky { stickyColor = chosen } else { color = chosen }
+                }
+                return
+            }
             let kinds = document.items.filter { coloured.contains($0.id) }.map(\.kind)
             // What is made next takes the colour too: stickies one, and
             // everything else another.
@@ -172,6 +188,9 @@ extension WhiteboardController {
                 if kinds.contains(where: { !$0.isCard }) { color = chosen }
             }
             change { $0.setColor(chosen, of: coloured) }
+        case .heads(let chosen):
+            let arrows = selection
+            change { $0.setHeads(chosen, of: arrows) }
         case .tool(let chosen):
             tool = chosen
         case .undo:
@@ -206,6 +225,12 @@ extension WhiteboardController {
             return text.isEmpty ? nil : text
         }
         if !words.isEmpty { pasteboard.setString(words.joined(separator: "\n\n"), forType: .string) }
+        // And to a page, or to another card's text, the blocks they hold.
+        let blocks = copy.items.flatMap { item -> [JSONValue] in
+            guard case .card(_, _, let blocks) = item.kind else { return [] }
+            return blocks
+        }
+        if !blocks.isEmpty { pasteboard.setString(BoardDocument.cardDocument(blocks), forType: BlockEditorController.pasteboardType) }
         // The first paste of this copy is the first.
         pasteCount = 0
         pasteChange = pasteboard.changeCount
@@ -215,7 +240,7 @@ extension WhiteboardController {
     /// from a board, or text or a picture from anywhere, which becomes a
     /// card.
     func canPaste(from pasteboard: NSPasteboard) -> Bool {
-        pasteboard.availableType(from: [Self.pasteboardType, .string, .html, .rtf, .png, .tiff]) != nil
+        pasteboard.availableType(from: [Self.pasteboardType, BlockEditorController.pasteboardType, .string, .html, .rtf, .png, .tiff]) != nil
             || !BlockEditorController.imageFiles(on: pasteboard).isEmpty
     }
 

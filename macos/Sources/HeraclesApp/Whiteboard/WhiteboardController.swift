@@ -17,11 +17,19 @@ protocol WhiteboardHost: AnyObject {
     /// The board changed. Time to save it.
     func whiteboardDidChange(_ board: WhiteboardController)
     func whiteboardDidFocus(_ board: WhiteboardController)
+    /// The board is about to be worked on: it took the keyboard, its
+    /// window did, or something is being dropped on it. The time to make
+    /// sure it is the newest there is.
+    func whiteboardWillBeUsed(_ board: WhiteboardController)
     /// What to show for a link to a note. `nil` for a note that is gone.
     func whiteboard(_ board: WhiteboardController, titleAndIconOf noteID: String) -> (title: String, icon: String?, symbol: String)?
     func whiteboard(_ board: WhiteboardController, open noteID: String, beside: Bool)
     /// What each card's editor is given: pictures, links, pasted HTML.
     var editorHost: BlockEditorHost? { get }
+}
+
+extension WhiteboardHost {
+    func whiteboardWillBeUsed(_ board: WhiteboardController) {}
 }
 
 /// A whiteboard in a pane: the board, what is selected on it, the tool in
@@ -292,6 +300,9 @@ final class WhiteboardController: NSObject {
             case .card(let frame, let color, let old) = document.items[index].kind, old != blocks
         else { return }
         document.items[index].kind = .card(frame: frame, color: color, blocks: blocks)
+        // Typing is a change: redoing an older step now would put a board
+        // from before it in place of what was just typed.
+        history.forgetRedo()
         host?.whiteboardDidChange(self)
     }
 
@@ -302,11 +313,20 @@ final class WhiteboardController: NSObject {
     }
 
     func cardDidFocus(_ id: String) {
+        host?.whiteboardWillBeUsed(self)
         host?.whiteboardDidFocus(self)
     }
 
     func canvasDidFocus() {
+        host?.whiteboardWillBeUsed(self)
         host?.whiteboardDidFocus(self)
+    }
+
+    /// The board's window became the one the keyboard goes to. The board
+    /// may have had the keyboard in it all along, so nothing else says
+    /// that it is about to be worked on.
+    func windowBecameKey() {
+        host?.whiteboardWillBeUsed(self)
     }
 
     // MARK: Views

@@ -43,6 +43,12 @@ extension WhiteboardController {
         // A picture dropped on the card being typed in goes into it.
         editor.page.registerForDraggedTypes([.fileURL])
 
+        placeCaret(in: editor, at: point)
+    }
+
+    /// Put the caret at the end of the block nearest a point of the board,
+    /// or with no point at the end of the card.
+    func placeCaret(in editor: BlockEditorController, at point: CGPoint?) {
         let page = editor.page!
         if let point, let block = page.blockView(at: page.convert(point, from: canvas), nearest: true)?.block, block.hasText {
             editor.select(.caret(block.id, block.text.length))

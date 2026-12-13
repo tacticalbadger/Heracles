@@ -149,6 +149,11 @@ extension Workspace {
     /// Pass a command on to the board with the keyboard. With none, nothing
     /// happens.
     func send(_ command: BoardCommand) {
-        focusedBoard?.perform(command)
+        switch command {
+        // Where to is the window's to ask.
+        case .exportPDF: chooseWhiteboardExportDestination(.pdf)
+        case .exportPNG: chooseWhiteboardExportDestination(.png)
+        default: focusedBoard?.perform(command)
+        }
     }
 }

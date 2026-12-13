@@ -296,6 +296,9 @@ final class WhiteboardCanvasView: NSView {
 
     /// How far apart the dots are.
     static let grid: CGFloat = 24
+    /// True while the board is drawn to be written out: the dots are the
+    /// screen's, and are left out.
+    var isExporting = false
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
@@ -309,7 +312,7 @@ final class WhiteboardCanvasView: NSView {
         dirtyRect.fill()
         // A faint grid of dots, to show which way the canvas is moving.
         // Too small to be worth drawing when the board is far away.
-        guard (controller?.zoom ?? 1) >= 0.4 else { return }
+        guard !isExporting, (controller?.zoom ?? 1) >= 0.4 else { return }
         NSColor.tertiaryLabelColor.withAlphaComponent(0.35).setFill()
         let step = Self.grid
         var y = (dirtyRect.minY / step).rounded(.down) * step

@@ -7,13 +7,14 @@
 //! in this file. Nothing is copied through from the input, so scripts, event
 //! handlers, and `javascript:` URLs cannot survive a conversion.
 
+use super::table::{Align, CellBlocks, MAX_COLUMNS, TableBudget, table_or_contents};
 use super::{BLOCK_ID_ATTR, Document, Mark, Node};
 use ego_tree::NodeRef;
 use ego_tree::iter::Edge;
 use scraper::node::Element;
 use scraper::{Html, Node as HtmlNode};
 use serde_json::Value;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 /// Choices that differ between migrating stored notes and importing a file.
 #[derive(Debug, Clone, Copy, Default)]
@@ -27,7 +28,7 @@ pub struct HtmlOptions {
 /// yields a document with one empty paragraph.
 pub fn html_to_doc(html: &str, options: HtmlOptions) -> Document {
     let dom = Html::parse_document(html);
-    let converter = Converter { options, depth: Cell::new(0) };
+    let converter = Converter { options, depth: Cell::new(0), budget: RefCell::new(TableBudget::page()) };
     let mut blocks = converter.container_blocks(dom.tree.root(), &[]);
     if blocks.is_empty() {
         blocks.push(Node::new("paragraph"));
@@ -86,6 +87,8 @@ struct Converter {
     options: HtmlOptions,
     /// How many elements deep the conversion currently is.
     depth: Cell<usize>,
+    /// How many more cells of tables the document being built may take.
+    budget: RefCell<TableBudget>,
 }
 
 impl Converter {
@@ -175,6 +178,7 @@ impl Converter {
                 out.push(Item::Block(toggle.with_content(self.required_blocks(node, marks))));
             }
             "div" if element.attr("data-type") == Some("columns") => self.columns(node, marks, out),
+            "table" => self.table(node, element, marks, out),
             _ if CONTAINERS.contains(&name) => {
                 out.push(Item::Break);
                 out.extend(self.container_blocks(node, marks).into_iter().map(Item::Block));
@@ -298,6 +302,80 @@ impl Converter {
         };
         let content = with_leading_paragraph(self.container_blocks(node, marks));
         with_block_id(item, element).with_content(content)
+    }
+
+    /// A table of text becomes a table. Any other, a page laid out with
+    /// tables or a table with pictures in it, is read as what is in it, cell
+    /// after cell, as every table was before notes could hold one.
+    fn table(&self, node: Dom, element: &Element, marks: &[Mark], out: &mut Vec<Item>) {
+        let is_named = |node: Dom, names: &[&str]| {
+            matches!(node.value(), HtmlNode::Element(inner) if names.contains(&inner.name()))
+        };
+        let says_layout = element
+            .attr("role")
+            .is_some_and(|role| matches!(role.trim().to_ascii_lowercase().as_str(), "presentation" | "none"));
+        let holds_a_table = node.descendants().skip(1).any(|inner| is_named(inner, &["table"]));
+
+        let mut caption = Vec::new();
+        let mut rows: Vec<Dom> = Vec::new();
+        for child in node.children() {
+            if is_named(child, &["caption"]) {
+                caption.extend(self.container_blocks(child, marks));
+            } else if is_named(child, &["tr"]) {
+                rows.push(child);
+            } else if is_named(child, &["thead", "tbody", "tfoot"]) {
+                rows.extend(child.children().filter(|row| is_named(*row, &["tr"])));
+            }
+        }
+
+        // Each cell goes in the first place of its row that no cell above
+        // or before it has taken. A cell that spans several places has its
+        // content in the first and leaves the others empty.
+        let mut grid: Vec<Vec<Option<CellBlocks>>> = vec![Vec::new(); rows.len()];
+        for (row, tr) in rows.iter().enumerate() {
+            let mut column = 0;
+            for td in tr.children() {
+                let HtmlNode::Element(cell) = td.value() else { continue };
+                if !matches!(cell.name(), "td" | "th") {
+                    continue;
+                }
+                while grid[row].get(column).is_some_and(Option::is_some) {
+                    column += 1;
+                }
+                // A span is clipped to what a table can be, whatever it says.
+                let span = |name: &str| cell.attr(name).and_then(|value| value.trim().parse::<usize>().ok()).unwrap_or(1);
+                let across = span("colspan").clamp(1, MAX_COLUMNS);
+                let down = span("rowspan").clamp(1, rows.len() - row);
+                let align = cell
+                    .attr("align")
+                    .and_then(Align::from_name)
+                    .or_else(|| style_value(cell, "text-align").as_deref().and_then(Align::from_name));
+                let cell_marks = marks_for_element(cell, marks);
+                let mut found = Some(CellBlocks {
+                    blocks: self.container_blocks(td, &cell_marks),
+                    header: cell.name() == "th",
+                    align,
+                });
+                for covered_row in &mut grid[row..row + down] {
+                    if covered_row.len() < column + across {
+                        covered_row.resize(column + across, None);
+                    }
+                    for place in &mut covered_row[column..column + across] {
+                        if place.is_none() {
+                            *place = Some(found.take().unwrap_or_default());
+                        }
+                    }
+                }
+                column += across;
+            }
+        }
+        let rows = grid.into_iter().map(|row| row.into_iter().map(Option::unwrap_or_default).collect()).collect();
+
+        out.push(Item::Break);
+        out.extend(caption.into_iter().map(Item::Block));
+        let blocks = table_or_contents(rows, says_layout || holds_a_table, &mut self.budget.borrow_mut(), "table");
+        out.extend(blocks.into_iter().map(Item::Block));
+        out.push(Item::Break);
     }
 
     /// A row of columns. Empty columns are dropped, and a row left with one

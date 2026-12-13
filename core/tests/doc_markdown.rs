@@ -130,11 +130,19 @@ fn quotes_rules_and_hard_breaks() {
 }
 
 #[test]
-fn tables_keep_their_text() {
-    let value = blocks("| a | b |\n|---|---|\n| c | d |\n");
-    let texts: Vec<&str> =
-        value.as_array().unwrap().iter().map(|block| block["content"][0]["text"].as_str().unwrap()).collect();
-    assert_eq!(texts, vec!["a", "b", "c", "d"]);
+fn a_markdown_table_comes_in_as_a_table_with_its_alignment() {
+    let value = blocks("| a | b |\n|:--|--:|\n| c | d |\n");
+    let table = &value[0];
+    assert_eq!(table["type"], json!("table"));
+    let cell = |row: usize, column: usize| table["content"][row]["content"][column].clone();
+    assert_eq!(cell(0, 0)["type"], json!("tableHeader"));
+    assert_eq!(cell(0, 1)["type"], json!("tableHeader"));
+    assert_eq!(cell(1, 0)["type"], json!("tableCell"));
+    assert_eq!(cell(0, 0)["attrs"], json!({"align": "left"}));
+    assert_eq!(cell(0, 1)["attrs"], json!({"align": "right"}));
+    assert_eq!(cell(1, 0)["attrs"], json!({"align": "left"}));
+    assert_eq!(cell(1, 1)["attrs"], json!({"align": "right"}));
+    assert_eq!(cell(1, 1)["content"][0]["content"][0]["text"], json!("d"));
 }
 
 #[test]

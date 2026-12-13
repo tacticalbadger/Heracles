@@ -56,6 +56,11 @@ enum EditorTheme {
     static let topPadding: CGFloat = 8
     /// Empty space below the last block, to click in and to scroll into.
     static let bottomPadding: CGFloat = 140
+    /// Room between a table cell's edges and its text.
+    static let cellPadding = NSSize(width: 9, height: 6)
+    /// Room kept under a table and at its right for the buttons that add a
+    /// row and a column.
+    static let tableControl: CGFloat = 18
 
     // MARK: Fonts
 
@@ -81,6 +86,8 @@ enum EditorTheme {
             }
         case .code:
             return .monospacedSystemFont(ofSize: codeSize, weight: .regular)
+        case .tableCell where block.isHeader:
+            return .systemFont(ofSize: bodySize, weight: .semibold)
         default:
             return .systemFont(ofSize: bodySize)
         }
@@ -100,6 +107,13 @@ enum EditorTheme {
     static func paragraphStyle(for block: Block) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = block.kind == .code ? 3 : block.kind == .heading ? 2 : 4
+        if block.kind == .tableCell {
+            switch block.align {
+            case .center: style.alignment = .center
+            case .right: style.alignment = .right
+            case .left, nil: break
+            }
+        }
         return style
     }
 
@@ -196,4 +210,6 @@ enum EditorTheme {
     static var selectionColor: NSColor { NSColor.controlAccentColor.withAlphaComponent(0.18) }
     static var panelColor: NSColor { NSColor.labelColor.withAlphaComponent(0.05) }
     static var ruleColor: NSColor { NSColor.separatorColor }
+    /// The tint behind a table's header cells.
+    static var headerColor: NSColor { panelColor }
 }

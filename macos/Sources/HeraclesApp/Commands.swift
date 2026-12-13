@@ -23,6 +23,7 @@ struct HeraclesCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Button("New To-Do List") { workspace?.createNote(.todoList) }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("New Whiteboard") { workspace?.createNote(.whiteboard) }
             Button("New Notebook") { workspace?.createNote(.notebook) }
             Divider()
             // The library's one GitHub board: opened, and made the first time.

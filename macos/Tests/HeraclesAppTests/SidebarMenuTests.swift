@@ -23,21 +23,23 @@ struct SidebarMenuTests {
 
     @Test func aNotebooksMenu() {
         let menu = entries(notebooks[0])
-        #expect(titles(menu) == ["New Page", "New Section", "New To-Do List", "—", "Rename…", "Delete Notebook"])
+        #expect(titles(menu) == ["New Page", "New Section", "New To-Do List", "New Whiteboard", "—", "Rename…", "Delete Notebook"])
         #expect(menu.map(\.action) == [
-            .create(.page, in: "nb-1"), .create(.section, in: "nb-1"), .create(.todoList, in: "nb-1"), nil, .rename("nb-1"), .delete("nb-1"),
+            .create(.page, in: "nb-1"), .create(.section, in: "nb-1"), .create(.todoList, in: "nb-1"),
+            .create(.whiteboard, in: "nb-1"), nil, .rename("nb-1"), .delete("nb-1"),
         ])
     }
 
     @Test func aPagesMenuAndASections() {
         let expected = [
-            "New Page Inside", "New To-Do List Inside", "—", "Rename…", "Duplicate", "Add to Favorites", "Copy Link",
+            "New Page Inside", "New To-Do List Inside", "New Whiteboard Inside", "—", "Rename…", "Duplicate", "Add to Favorites", "Copy Link",
             "Move to Notebook", "—", "Archive", "Move to Trash",
         ]
         #expect(titles(entries(sidebarNote("p", in: "nb-1"))) == expected)
         #expect(titles(entries(sidebarNote("s", .section, in: "nb-1"))) == expected)
         #expect(entries(sidebarNote("p", in: "nb-1")).compactMap(\.action) == [
-            .create(.page, in: "p"), .create(.todoList, in: "p"), .rename("p"), .duplicate("p"), .setFavorited("p", true),
+            .create(.page, in: "p"), .create(.todoList, in: "p"), .create(.whiteboard, in: "p"), .rename("p"), .duplicate("p"),
+            .setFavorited("p", true),
             .copyLink("p"), .setArchived("p", true), .trash("p"),
         ])
     }
@@ -48,6 +50,12 @@ struct SidebarMenuTests {
         ])
         #expect(titles(entries(sidebarNote("g", .githubBoard, in: "nb-1"))) == [
             "Rename…", "Add to Favorites", "Copy Link", "Move to Notebook", "—", "Archive", "Move to Trash",
+        ])
+    }
+
+    @Test func aWhiteboardsMenuOffersNothingInside() {
+        #expect(titles(entries(sidebarNote("w", .whiteboard, in: "nb-1"))) == [
+            "Rename…", "Duplicate", "Add to Favorites", "Copy Link", "Move to Notebook", "—", "Archive", "Move to Trash",
         ])
     }
 

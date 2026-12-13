@@ -35,6 +35,15 @@ struct WorkspaceTests {
         #expect(beside.parentId == list.parentId, "a todo list cannot hold notes, so the new one goes beside it")
     }
 
+    @Test func aNewWhiteboardOpensAndANoteMadeNextGoesBesideIt() throws {
+        let board = try #require(workspace.createNote(.whiteboard))
+        #expect(board.kind == .whiteboard)
+        #expect(board.title == "New whiteboard")
+        #expect(workspace.tree.activeNoteID == board.id)
+        let beside = try #require(workspace.createNote(.page))
+        #expect(beside.parentId == board.parentId, "a whiteboard holds no notes")
+    }
+
     @Test func aNotesIconIsChosenInOnePaneAtATime() throws {
         let a = try #require(workspace.createNote(.page))
         let first = workspace.tree.focusedLeafID

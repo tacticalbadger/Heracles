@@ -15,6 +15,10 @@ pub enum NoteKind {
     /// the page it is underneath, whose document is the PDF's text, and
     /// told apart by its row in `note_files`.
     Pdf,
+    /// A canvas of cards, shapes, arrows and strokes. It is stored as the
+    /// page it is underneath, whose document holds the things on the board,
+    /// and told apart by its row in `whiteboards`.
+    Whiteboard,
 }
 
 impl NoteKind {
@@ -29,6 +33,7 @@ impl NoteKind {
             NoteKind::GithubBoard => "todolist",
             // What makes it a PDF is kept beside the note too.
             NoteKind::Pdf => "page",
+            NoteKind::Whiteboard => "page",
         }
     }
 
@@ -44,6 +49,7 @@ impl NoteKind {
             "githubboard" => NoteKind::GithubBoard,
             // Never stored either: a note that shows a kept file.
             "pdf" => NoteKind::Pdf,
+            "whiteboard" => NoteKind::Whiteboard,
             _ => NoteKind::Page,
         }
     }
@@ -56,6 +62,7 @@ impl NoteKind {
             NoteKind::TodoList => "New todo list",
             NoteKind::GithubBoard => "GitHub Issues",
             NoteKind::Pdf => "PDF",
+            NoteKind::Whiteboard => "New whiteboard",
         }
     }
 }

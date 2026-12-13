@@ -152,11 +152,12 @@ enum SidebarDrop {
 
 extension NoteKind {
     /// True for the kinds that show the notes inside them. A to-do list and
-    /// the GitHub board show a board, and a PDF shows its pages.
+    /// the GitHub board show a board, a PDF shows its pages, and a
+    /// whiteboard its canvas.
     var holdsNotes: Bool {
         switch self {
         case .notebook, .section, .page: true
-        case .todoList, .githubBoard, .pdf: false
+        case .todoList, .githubBoard, .pdf, .whiteboard: false
         }
     }
 }

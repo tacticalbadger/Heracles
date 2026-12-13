@@ -11,6 +11,7 @@ extension Note {
         case .todoList: "checklist"
         case .githubBoard: "rectangle.split.3x1"
         case .pdf: "doc.richtext"
+        case .whiteboard: "rectangle.3.group"
         }
     }
 

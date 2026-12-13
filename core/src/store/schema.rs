@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 /// Each entry moves the schema one version forward. `PRAGMA user_version`
 /// records how many have run. Never edit an entry that has shipped: add one.
-const MIGRATIONS: &[&str] = &[V1, V2, V3];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
 
 const V1: &str = r#"
 CREATE TABLE notes (
@@ -232,6 +232,18 @@ CREATE TABLE note_files (
 CREATE INDEX note_files_by_hash ON note_files(hash);
 "#;
 
+/// Whiteboards. It adds a table and alters none.
+///
+/// A whiteboard is a `page` underneath. Its document holds the things on
+/// the board, as nodes the core keeps without knowing them, so it is saved,
+/// searched and copied as a page's is. What makes it a whiteboard is its
+/// row here.
+const V4: &str = r#"
+CREATE TABLE whiteboards (
+    note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+"#;
+
 /// Configure a fresh connection and bring the schema up to date.
 pub(crate) fn prepare(connection: &mut Connection) -> Result<()> {
     // WAL lets a crash lose at most the write in flight, never the file.
@@ -267,6 +279,8 @@ mod tests {
         &["notes", "documents", "task_columns", "tasks", "task_comments", "images", "document_images", "settings"];
     /// What the second added to it.
     const SECOND: &[&str] = &["github_board", "github_columns", "github_repos", "github_issues", "github_comments"];
+    /// What the third added.
+    const THIRD: &[&str] = &["files", "note_files"];
 
     /// Everything in `tables`, as text: how each of them, and each index
     /// and trigger on them, is defined, and every row in every one.
@@ -353,7 +367,7 @@ mod tests {
         assert_eq!(everything(&connection, FIRST), before);
         // What the GitHub board needs is there beside it, and empty, and so
         // is what a kept file needs.
-        for table in SECOND.iter().chain(&["files", "note_files"]) {
+        for table in SECOND.iter().chain(THIRD).chain(&["whiteboards"]) {
             assert_eq!(count(&connection, table), 0, "{table}");
         }
         // Opened again, nothing is run a second time.
@@ -400,11 +414,48 @@ mod tests {
 
         assert_eq!(everything(&connection, &both), before);
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 3);
-        // What a kept file needs is there beside it, and empty.
-        for table in ["files", "note_files"] {
+        assert_eq!(version as usize, MIGRATIONS.len());
+        // What a kept file and a whiteboard need is there beside it, and empty.
+        for table in THIRD.iter().chain(&["whiteboards"]) {
             assert_eq!(count(&connection, table), 0, "{table}");
         }
+    }
+
+    #[test]
+    fn a_library_from_the_third_schema_comes_forward_with_everything_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("heracles.db");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.pragma_update(None, "foreign_keys", true).unwrap();
+            for migration in [V1, V2, V3] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection.pragma_update(None, "user_version", 3).unwrap();
+            connection
+                .execute_batch(
+                    "INSERT INTO notes (id, kind, parent_id, title, position, created_at, updated_at) VALUES
+                         ('nb', 'notebook', NULL, 'Notebook', 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+                         ('pg', 'page', 'nb', 'Garden plan', 0, '2026-01-02T00:00:00.000Z', '2026-01-03T00:00:00.000Z'),
+                         ('pdf', 'page', 'nb', 'Ferry timetable', 1, '2026-01-02T00:00:00.000Z', '2026-01-03T00:00:00.000Z');
+                     INSERT INTO documents (note_id, content, revision) VALUES ('pdf', '{\"type\":\"doc\",\"content\":[]}', 1);
+                     UPDATE notes_fts SET body = 'Morning 07:40' WHERE rowid = (SELECT key FROM notes WHERE id = 'pdf');
+                     INSERT INTO files (hash, mime, byte_count, created_at) VALUES ('abc123', 'application/pdf', 12, '2026-01-02T00:00:00.000Z');
+                     INSERT INTO note_files (note_id, hash, copyable) VALUES ('pdf', 'abc123', 0);",
+                )
+                .unwrap();
+        }
+        let all: Vec<&str> = FIRST.iter().chain(SECOND).chain(THIRD).copied().collect();
+        let before = everything(&Connection::open(&path).unwrap(), &all);
+        assert!(before.iter().any(|line| line.contains("abc123") && line.contains("application/pdf")));
+
+        let mut connection = Connection::open(&path).unwrap();
+        prepare(&mut connection).unwrap();
+
+        assert_eq!(everything(&connection, &all), before);
+        let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, 4);
+        assert_eq!(count(&connection, "whiteboards"), 0);
     }
 
     #[test]

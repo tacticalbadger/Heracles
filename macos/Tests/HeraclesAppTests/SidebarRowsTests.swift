@@ -51,6 +51,11 @@ func flattened(_ rows: [SidebarRow]) -> [SidebarRow] {
 }
 
 struct SidebarRowsTests {
+    @Test func aWhiteboardHoldsNoNotes() {
+        #expect(!NoteKind.whiteboard.holdsNotes)
+        #expect(sidebarNote("w", .whiteboard, in: "nb-1").symbol == "rectangle.3.group")
+    }
+
     @Test func aPDFHoldsNoNotes() {
         #expect(!NoteKind.pdf.holdsNotes)
         #expect(sidebarNote("f", .pdf, in: "nb-1").symbol == "doc.richtext")

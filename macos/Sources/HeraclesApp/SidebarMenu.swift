@@ -50,6 +50,7 @@ struct SidebarMenuEntry: Equatable, Sendable {
                 SidebarMenuEntry(title: "New Page", action: .create(.page, in: id)),
                 SidebarMenuEntry(title: "New Section", action: .create(.section, in: id)),
                 SidebarMenuEntry(title: "New To-Do List", action: .create(.todoList, in: id)),
+                SidebarMenuEntry(title: "New Whiteboard", action: .create(.whiteboard, in: id)),
                 .separator,
                 SidebarMenuEntry(title: "Rename…", action: .rename(id)),
                 SidebarMenuEntry(title: "Delete Notebook", action: .delete(id), isDestructive: true),
@@ -61,6 +62,7 @@ struct SidebarMenuEntry: Equatable, Sendable {
             entries += [
                 SidebarMenuEntry(title: "New Page Inside", action: .create(.page, in: id)),
                 SidebarMenuEntry(title: "New To-Do List Inside", action: .create(.todoList, in: id)),
+                SidebarMenuEntry(title: "New Whiteboard Inside", action: .create(.whiteboard, in: id)),
                 .separator,
             ]
         }

@@ -33,6 +33,7 @@ public struct RootView: View {
                             Button("Page") { workspace.createNote(.page) }
                             Button("Section") { workspace.createNote(.section) }
                             Button("To-Do List") { workspace.createNote(.todoList) }
+                            Button("Whiteboard") { workspace.createNote(.whiteboard) }
                             Divider()
                             Button("Notebook") { workspace.createNote(.notebook) }
                             Divider()

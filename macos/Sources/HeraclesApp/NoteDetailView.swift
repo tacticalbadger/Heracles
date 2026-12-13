@@ -67,6 +67,9 @@ struct NoteDetailView: View {
                 GitHubBoardView(board: note)
             } else if note.kind == .pdf {
                 PDFNoteView(note: note, workspace: workspace, leafID: leafID)
+            } else if note.kind == .whiteboard {
+                // Never the page editor: a board's document is not a page's.
+                ContentUnavailableView("Whiteboard", systemImage: note.symbol)
             } else {
                 NoteEditor(
                     noteID: note.id, editable: !note.trashed,

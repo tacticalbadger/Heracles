@@ -3,18 +3,20 @@
 use super::images::referenced_images;
 use super::tasks::{copy_board, seed_default_columns};
 use super::{Changes, Store, new_id, now, query_ids, query_optional};
-use crate::doc::Document;
+use crate::doc::{Document, Node};
 use crate::error::{CoreError, Result};
 use crate::model::{NewNote, Note, NoteKind, StoredDocument};
 use rusqlite::{Connection, Row, params};
 
 /// A note's kind as the app is told it. The GitHub board is stored as the
 /// to-do list it is underneath, and told apart by its row in `github_board`.
-/// A PDF is stored as a page, and told apart by its row in `note_files`.
+/// A PDF is stored as a page, and told apart by its row in `note_files`,
+/// and a whiteboard by its row in `whiteboards`.
 /// Read from the table `notes` under its own name.
 pub(super) const NOTE_KIND: &str = "CASE \
      WHEN EXISTS (SELECT 1 FROM github_board WHERE github_board.note_id = notes.id) THEN 'githubboard' \
      WHEN EXISTS (SELECT 1 FROM note_files WHERE note_files.note_id = notes.id) THEN 'pdf' \
+     WHEN EXISTS (SELECT 1 FROM whiteboards WHERE whiteboards.note_id = notes.id) THEN 'whiteboard' \
      ELSE notes.kind END";
 
 /// What `note_from_row` reads, in its order.
@@ -213,6 +215,8 @@ impl Store {
             let document = match (&new.content, kind) {
                 (Some(content), _) => Some(Document::from_json(content)?),
                 (None, NoteKind::Page) => Some(Document::empty()),
+                // A board with nothing on it yet.
+                (None, NoteKind::Whiteboard) => Some(Document { root: Node::new("doc") }),
                 (None, _) => None,
             };
 
@@ -229,6 +233,9 @@ impl Store {
                     now: &now(),
                 },
             )?;
+            if kind == NoteKind::Whiteboard {
+                tx.execute("INSERT INTO whiteboards (note_id) VALUES (?1)", [&id])?;
+            }
             if let Some(document) = document {
                 self.write_document(tx, &id, document)?;
             }
@@ -415,6 +422,11 @@ impl Store {
             tx.execute(
                 "INSERT INTO note_files (note_id, hash, copyable)
                  SELECT ?2, hash, copyable FROM note_files WHERE note_id = ?1",
+                params![id, copy_id],
+            )?;
+            // A copy of a whiteboard is one too.
+            tx.execute(
+                "INSERT INTO whiteboards (note_id) SELECT ?2 FROM whiteboards WHERE note_id = ?1",
                 params![id, copy_id],
             )?;
             if note.kind == NoteKind::TodoList {

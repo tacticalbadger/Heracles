@@ -936,7 +936,7 @@ as it was written.
   half has 54 tests: the file store, the text as a document, the pages
   made of it, deleting, and a library of each earlier schema coming
   forward. It reads no PDF, so its files are a PDF's first bytes. The
-  app's half has 53, which read and show PDFs the app draws itself with
+  app's half has 50, which read and show PDFs the app draws itself with
   Core Graphics: three pages of plain text, one with a password, one
   that forbids copying. The pane's tests drive the real `PDFView` in a
   window nobody sees: a page typed in, zoom, find forwards, backwards and

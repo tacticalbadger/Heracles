@@ -196,22 +196,28 @@ final class BlockTextView: NSTextView {
         switch item.action {
         case #selector(undo(_:)): return editor?.canUndo ?? false
         case #selector(redo(_:)): return editor?.canRedo ?? false
+        // The editor says what can be pasted, not the text view: a picture
+        // becomes a block of the note, which the text view knows nothing of.
+        case #selector(paste(_:)): return editor.map { $0.canPaste(from: $0.pasteboard) } ?? false
+        case #selector(pasteAsPlainText(_:)): return editor.map { $0.canPaste(from: $0.pasteboard, plainOnly: true) } ?? false
         default: return super.validateUserInterfaceItem(item)
         }
     }
 
     override func paste(_ sender: Any?) {
-        guard let editor, editor.paste(from: .general) else { return }
+        guard let editor, editor.paste(from: editor.pasteboard) else { return }
     }
 
     override func pasteAsPlainText(_ sender: Any?) {
-        guard let editor, editor.paste(from: .general, plainOnly: true) else { return }
+        guard let editor, editor.paste(from: editor.pasteboard, plainOnly: true) else { return }
     }
 
     override func copy(_ sender: Any?) {
         // The text view offers its selection to other apps as it always
         // does. The editor adds the same text in its own form.
         super.copy(sender)
+        // Always to the system's clipboard: that is where the text view
+        // has just put the text.
         editor?.addCopiedText(to: .general)
     }
 

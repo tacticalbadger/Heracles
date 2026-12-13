@@ -91,7 +91,7 @@ across a library that it left behind.
   [Tables and files](#tables-and-files) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 761 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 764 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -444,7 +444,9 @@ It set these aside as small, and they are as they were:
   holds the window still while it is read.
 - A click on a column's edge with no drag is a step to undo that undoes
   nothing, and takes the steps to redo with it.
-- A picture pasted into a cell does nothing, and says nothing.
+- A picture pasted into a cell does nothing, and says nothing. (Since
+  put right with the screenshot fix below: Paste is greyed in a cell
+  when the clipboard holds only a picture.)
 - Day 0 of Excel's calendar shows as 31 December 1899 where Excel shows
   0 January 1900, and `[ss].00` ends in a dot.
 - A Word table with two header rows has one after it is first saved.
@@ -472,6 +474,29 @@ Where it stops short of the design, or went another way:
   forms, are not written out, and a date in one shows as its number.
 - **A picture in a Word file that the Mac's pictures do not cover** (EMF,
   WMF) is left out.
+
+## Pasting a screenshot
+
+On 2026-12-12 the owner wrote: "I cannot paste a screenshot from my
+clipboard into a note." The editor has turned a picture on the clipboard
+into an image block since it was written, and a test said so. The test
+called the editor directly. Command-V does not: it is the Edit menu's
+Paste, which first asks the text view with the keyboard whether it can
+be chosen, and a text view knows the kinds of text it reads and no
+pictures. With a screenshot on the clipboard, which is a picture and
+nothing else, the answer was no, the item was greyed, and the key did
+nothing. A picture file copied in the Finder did paste, because the text
+view counts file names as something it reads.
+
+The editor answers that question now (`canPaste` in
+`BlockEditorController.swift`): text, the editor's own blocks, a
+picture, or picture files. In a code block only text counts, and in a
+table's cell text and no picture. Tested through the text view's own
+answer to the menu, with a clipboard of the tests' own, and in the built
+app by `--self-test`, which pastes a picture that way and sees it shown
+from the image store. The system's clipboard is never touched by a test,
+so Command-V on a real screenshot in the running app has not been
+pressed by anyone but the owner.
 
 ## PDFs
 
@@ -836,7 +861,7 @@ as it was written.
   round, a locked PDF and its unlocking, a file that is gone, which links
   are opened. `--self-test` in the built app imports a PDF, finds it by a
   word, shows it, finds a word in it, makes a page of its text, exports
-  it and deletes it (37 checks in all). `macos/window-check.sh` (106
+  it and deletes it (40 checks in all, with the screenshot). `macos/window-check.sh` (106
   checks) imports one through the window's own workspace, sees it open
   in a pane with its three pages, finds a word, makes a page, and puts a
   PDF to the sidebar as a drop. `--snapshot` drew a PDF note in light and

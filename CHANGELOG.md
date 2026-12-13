@@ -59,6 +59,15 @@ in a release yet.
 - `--snapshot` also draws a PDF note (`pdf`, `pdf-dark`), and the
   self-test and the window check each import a PDF drawn for the purpose.
 
+### Fixed
+
+- **A screenshot on the clipboard can be pasted into a note.** With only
+  a picture on the clipboard, Edit ▸ Paste was greyed out and Command-V
+  did nothing: the text view was asked whether there was anything to
+  paste, and it knows text and no pictures. The editor answers now. A
+  picture is still not pasted into a table's cell or a code block, which
+  hold text only, and Paste is greyed there to say so.
+
 ### Changed
 
 - **An HTML table of text is no longer read as loose paragraphs.** One

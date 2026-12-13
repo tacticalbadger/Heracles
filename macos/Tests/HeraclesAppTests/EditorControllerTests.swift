@@ -732,6 +732,90 @@ struct EditorPasteboardTests {
         #expect(harness.host.stored.count == 1)
     }
 
+    /// What the Edit menu's Paste item would be asked of the text view
+    /// with the keyboard: whether it can be chosen. Command-V goes the
+    /// same way, and does nothing while the answer is no.
+    private func pasteIsOffered(in harness: EditorHarness, plain: Bool = false) throws -> Bool {
+        let action = plain ? #selector(NSTextView.pasteAsPlainText(_:)) : #selector(NSText.paste(_:))
+        let item = NSMenuItem(title: "Paste", action: action, keyEquivalent: "v")
+        return try #require(harness.focused).validateUserInterfaceItem(item)
+    }
+
+    @Test func aScreenshotOnTheClipboardCanBePastedFromTheMenu() throws {
+        let harness = EditorHarness(p("a", "A"))
+        let board = board()
+        defer { board.releaseGlobally() }
+        harness.editor.pasteboard = board
+        harness.caret("a", 1)
+
+        board.clearContents()
+        #expect(try !pasteIsOffered(in: harness), "with nothing on the clipboard there is nothing to paste")
+        // A screenshot taken to the clipboard is a picture and nothing else.
+        board.setData(Data([0x89, 0x50, 0x4E, 0x47]), forType: .png)
+        #expect(try pasteIsOffered(in: harness), "a picture alone is something to paste")
+        #expect(try !pasteIsOffered(in: harness, plain: true), "but not as plain text")
+
+        // And choosing it, which is what Command-V does, pastes it.
+        try #require(harness.focused).paste(nil)
+        #expect(harness.outline == "p#a A\nimage#n1")
+        #expect(harness.host.stored.count == 1)
+    }
+
+    @Test func pasteIsOfferedForWhatTheEditorTakesAndNothingElse() throws {
+        let harness = EditorHarness(p("a", "A"), code("c", "let a"))
+        let board = board()
+        defer { board.releaseGlobally() }
+        harness.editor.pasteboard = board
+        harness.caret("a", 1)
+
+        // A picture as some apps copy one: TIFF, and no PNG.
+        let tiff = try #require(NSImage(size: NSSize(width: 2, height: 2), flipped: false) { rect in
+            NSColor.systemBlue.setFill()
+            rect.fill()
+            return true
+        }.tiffRepresentation)
+        for fill: (NSPasteboard) -> Void in [
+            { $0.setString("words", forType: .string) },
+            { $0.setString("<p>words</p>", forType: .html) },
+            { $0.setData(tiff, forType: .tiff) },
+            { $0.setString(#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"x"}]}]}"#, forType: BlockEditorController.pasteboardType) },
+        ] {
+            board.clearContents()
+            fill(board)
+            #expect(try pasteIsOffered(in: harness), "\(board.types ?? [])")
+        }
+        // Something the editor makes nothing of.
+        board.clearContents()
+        board.setData(Data([1, 2, 3]), forType: NSPasteboard.PasteboardType("com.example.unknown"))
+        #expect(try !pasteIsOffered(in: harness))
+
+        // Code takes text and nothing else, so a picture is not offered there.
+        harness.caret("c", 0)
+        board.clearContents()
+        board.setData(Data([0x89, 0x50, 0x4E, 0x47]), forType: .png)
+        #expect(try !pasteIsOffered(in: harness))
+        board.setString("b", forType: .string)
+        #expect(try pasteIsOffered(in: harness))
+
+        // And a note that cannot be changed takes nothing.
+        harness.caret("a", 1)
+        harness.editor.isEditable = false
+        #expect(try !pasteIsOffered(in: harness))
+    }
+
+    @Test func aPictureIsNotOfferedToATableCellWhichHoldsOnlyText() throws {
+        let harness = EditorHarness(table("t", header: true, [["A", "B"], ["C", "D"]]))
+        let board = board()
+        defer { board.releaseGlobally() }
+        harness.editor.pasteboard = board
+        harness.caret("tr1c0", 1)
+        board.clearContents()
+        board.setData(Data([0x89, 0x50, 0x4E, 0x47]), forType: .png)
+        #expect(try !pasteIsOffered(in: harness), "a cell holds text and nothing else")
+        board.setString("words", forType: .string)
+        #expect(try pasteIsOffered(in: harness))
+    }
+
     @Test func intoCodeTextGoesExactlyAsItIs() {
         let harness = EditorHarness(code("c", "a"))
         let board = board()

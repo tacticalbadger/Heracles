@@ -76,6 +76,9 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     /// Where the emoji chosen lately and the skin tone are kept: the app's
     /// preferences, unless a test says otherwise.
     var emojiMemory = EmojiMemory.standard
+    /// The clipboard that Copy, Cut and Paste use: the system's, unless a
+    /// test says otherwise.
+    var pasteboard = NSPasteboard.general
 
     static let pasteboardType = NSPasteboard.PasteboardType("com.heracles.notes.blocks")
 
@@ -1316,6 +1319,29 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         guard isEditable, copySelection(to: pasteboard) else { return false }
         deleteSelectedBlocks()
         return true
+    }
+
+    /// Whether the clipboard holds anything that pasting at the selection
+    /// would use. This is what the Edit menu's Paste is asked, and so
+    /// whether Command-V does anything.
+    ///
+    /// The text view cannot be left to answer it. It knows the kinds of
+    /// text it reads and no pictures, so with a screenshot on the
+    /// clipboard it said there was nothing to paste.
+    func canPaste(from pasteboard: NSPasteboard, plainOnly: Bool = false) -> Bool {
+        guard isEditable else { return false }
+        let hasString = pasteboard.availableType(from: [.string]) != nil
+        var takesPictures = !plainOnly
+        if case .text(let id, _) = selection, let kind = document.block(id)?.kind {
+            // Code takes text exactly as it is, and nothing else.
+            if kind == .code { return hasString }
+            // A cell holds text and nothing else.
+            if kind == .tableCell { takesPictures = false }
+        }
+        if plainOnly { return hasString }
+        if pasteboard.availableType(from: [Self.pasteboardType, .string, .html, .rtf]) != nil { return true }
+        guard takesPictures else { return false }
+        return pasteboard.availableType(from: [.png, .tiff]) != nil || !Self.imageFiles(on: pasteboard).isEmpty
     }
 
     /// Paste at the selection. False when the clipboard holds nothing the

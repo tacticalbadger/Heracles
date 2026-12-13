@@ -135,6 +135,26 @@ public enum SelfTest {
             editor.undo()
             check("undo takes the edits back", sameJSON(editor.json, replacement))
 
+            // A screenshot on the clipboard is a picture and nothing else.
+            // The Edit menu's Paste is asked of the text view with the
+            // keyboard whether it can be chosen, and Command-V goes the
+            // same way.
+            board.clearContents()
+            board.setData(samplePicture(), forType: .png)
+            editor.pasteboard = board
+            editor.select(.caret("r1", 0))
+            let typedIn = window.firstResponder as? BlockTextView
+            let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+            check("with a screenshot on the clipboard, Paste can be chosen", typedIn?.validateUserInterfaceItem(pasteItem) == true)
+            typedIn?.paste(nil)
+            let pastedPicture = editor.document.blocks.first { $0.kind == .image }
+            check("and it is pasted as an image block", pastedPicture != nil)
+            let pastedShown = await waitUntil {
+                pastedPicture.map { (editor.page.blockView(for: $0.id) as? ImageBlockView)?.hasPicture == true } ?? false
+            }
+            check("which shows the picture, kept in the image store", pastedShown)
+            editor.pasteboard = .general
+
             // A file from elsewhere. A CSV becomes a page with a table,
             // and a cell of it is typed in like any other text.
             await coordinator.flush()

@@ -402,9 +402,9 @@ final class BlockEditorView: NSView {
         editor?.apply(request.format)
     }
 
-    @objc func copy(_ sender: Any?) { _ = editor?.copySelection(to: .general) }
-    @objc func cut(_ sender: Any?) { _ = editor?.cutSelection(to: .general) }
-    @objc func paste(_ sender: Any?) { _ = editor?.paste(from: .general) }
+    @objc func copy(_ sender: Any?) { _ = editor.map { $0.copySelection(to: $0.pasteboard) } }
+    @objc func cut(_ sender: Any?) { _ = editor.map { $0.cutSelection(to: $0.pasteboard) } }
+    @objc func paste(_ sender: Any?) { _ = editor.map { $0.paste(from: $0.pasteboard) } }
     @objc func delete(_ sender: Any?) { editor?.deleteSelectedBlocks() }
     @objc func undo(_ sender: Any?) { editor?.undo() }
     @objc func redo(_ sender: Any?) { editor?.redo() }

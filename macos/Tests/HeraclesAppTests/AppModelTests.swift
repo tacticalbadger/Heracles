@@ -7,11 +7,12 @@ import Testing
 /// The model against a real core in a throwaway folder.
 @MainActor
 struct AppModelTests {
+    let directory: URL
     let store: Store
     let model: AppModel
 
     init() throws {
-        let directory = FileManager.default.temporaryDirectory
+        directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("heracles-model-tests-\(UUID().uuidString)")
         store = try Store(dataDir: directory.path)
         model = try AppModel(store: store)
@@ -47,6 +48,27 @@ struct AppModelTests {
 
         _ = try store.deleteNote(id: page.id)
         #expect(model.library.note(page.id) == nil)
+    }
+
+    @Test func quittingLeavesTheLastThingTypedInTheDatabaseFileItself() async throws {
+        let page = try #require(model.createNote(.page, in: notebook.id))
+        // An editor between a keystroke and its save.
+        let content = document("typed a moment before quitting")
+        let editor = HeldWork { [model] in model.saveDocument(page.id, content: content, origin: nil) }
+        model.register(editor)
+
+        await model.prepareToQuit()
+
+        // What someone has who copies `heracles.db` and nothing else: not
+        // the log SQLite keeps beside it.
+        let elsewhere = FileManager.default.temporaryDirectory
+            .appendingPathComponent("heracles-model-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: directory.appendingPathComponent("heracles.db"), to: elsewhere.appendingPathComponent("heracles.db"))
+        let copy = try Store(dataDir: elsewhere.path)
+        let kept = try? copy.getDocument(noteId: page.id)
+        #expect(kept?.content.contains("typed a moment before quitting") == true)
     }
 
     @Test func aWriteFromAnotherThreadArrivesOnTheMainActor() async throws {
@@ -105,5 +127,20 @@ struct AppModelTests {
         let child = try #require(model.createNote(.page, in: page.id))
         #expect(Set(model.delete(page.id)) == [page.id, child.id])
         #expect(model.library.note(child.id) == nil)
+    }
+}
+
+/// Something holding work the library does not have yet, as an editor is
+/// between a keystroke and its save. It hands the work over when asked.
+@MainActor
+private final class HeldWork: Flushable {
+    private let handOver: () -> Void
+
+    init(_ handOver: @escaping () -> Void) {
+        self.handOver = handOver
+    }
+
+    func flush() async {
+        handOver()
     }
 }

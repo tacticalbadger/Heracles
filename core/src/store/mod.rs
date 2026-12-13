@@ -49,6 +49,9 @@ impl Store {
         // What a crash left half copied, long enough ago that nothing is
         // still copying it.
         store.clear_incoming(files::INCOMING_KEPT);
+        // What the last run left in the log, if it ended without asking.
+        // A library that cannot be folded in just now still opens.
+        let _ = store.checkpoint();
         Ok(store)
     }
 
@@ -65,6 +68,27 @@ impl Store {
 
     pub fn unsubscribe(&self, subscription: u64) {
         lock(&self.feed.observers).retain(|(id, _)| *id != subscription);
+    }
+
+    /// Put everything the library holds into the database file itself.
+    ///
+    /// SQLite writes each change to a log beside the database,
+    /// `heracles.db-wal`, and copies the log into the database only when
+    /// the log has grown long or the database is closed. An app that exits
+    /// never closes it, so a small library can sit in its log for weeks,
+    /// where a copy of `heracles.db` alone would miss all of it. This
+    /// copies the log in and empties it. The app asks for it as it quits.
+    ///
+    /// If something else is reading the library just then, what it still
+    /// needs stays in the log, and that is not an error: nothing is lost
+    /// by a log that stays.
+    pub fn checkpoint(&self) -> Result<()> {
+        self.read(|connection| {
+            // One row: whether it was held up, and how much of the log
+            // there was and was copied. None of it changes what is done.
+            connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+            Ok(())
+        })
     }
 }
 

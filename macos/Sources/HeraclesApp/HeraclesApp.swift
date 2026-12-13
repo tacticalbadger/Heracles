@@ -82,17 +82,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // leaves it. Quitting takes the keyboard away first, so what is
         // still being typed there is kept too.
         for window in sender.windows { window.makeFirstResponder(nil) }
-        // Quitting waits for every editor to hand over what it is holding.
+        // Quitting waits for what the library is owed first: see
+        // `AppModel.prepareToQuit`.
         Task {
             // A moment for the fields to notice that the keyboard has gone.
             try? await Task.sleep(for: .milliseconds(50))
-            await model.flushEditors()
-            // What has been sent to GitHub is given a few seconds to be
-            // answered. What is not answered by then is seen at the next
-            // look: nothing of it was recorded on the asking.
-            for _ in 0..<50 where model.github.busy > 0 {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
+            await model.prepareToQuit()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

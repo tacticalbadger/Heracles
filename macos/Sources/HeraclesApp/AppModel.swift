@@ -238,6 +238,25 @@ public final class AppModel {
             await (editor as? any Flushable)?.flush()
         }
     }
+
+    /// What the library is owed before the app quits, in this order.
+    public func prepareToQuit() async {
+        // Every editor hands over what it is holding.
+        await flushEditors()
+        // What has been sent to GitHub is given a few seconds to be
+        // answered. What is not answered by then is seen at the next
+        // look: nothing of it was recorded on the asking.
+        for _ in 0..<50 where github.busy > 0 {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        // Last, all of it is put into the database file itself. SQLite
+        // keeps each change in a log beside the database until the
+        // database is closed, and an app that exits never closes it. So
+        // that the library is whole in `heracles.db` while the app is not
+        // running, it is asked for here. A failure loses nothing: the log
+        // stays, and is folded in when the library is next opened.
+        try? store.checkpoint()
+    }
 }
 
 /// Carries the core's change feed onto the main actor. The core calls

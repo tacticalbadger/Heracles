@@ -442,6 +442,81 @@ public enum WindowCheck {
             check("emoji could be checked (\(error))", false)
         }
 
+        // Tables, and the files that become them. The menu is read as the
+        // menu bar has it, a file is imported the way the open panel's
+        // answer is, and a file is dropped on the sidebar by the calls
+        // AppKit makes during a drag.
+        do {
+            let menu = menuItem("Table", in: "Format")?.1.submenu
+            menu?.update()
+            let wanted = BlockEditorController.tableMenu.filter { !$0.isSeparator }.map(\.title)
+            check(
+                "Format has Table, with every table command",
+                menu.map { $0.items.filter { !$0.isSeparatorItem }.map(\.title) } == wanted)
+
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("heracles-window-check-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let kit = folder.appendingPathComponent("Kit list.csv")
+            try "Item,Qty\nLantern,2\nStove,1\n".write(to: kit, atomically: true, encoding: .utf8)
+            let workspace = try require(anchors().first?.workspace, "no window says whose panes it has")
+            let imported = workspace.importFiles([kit])
+            check("a CSV file is imported as a page", imported.map(\.title) == ["Kit list"])
+
+            var found: BlockEditorView?
+            let shown = await waitUntil {
+                found = pages().first { $0.editor?.document.blocks.first?.kind == .table }
+                return found != nil
+            }
+            check("which opens showing a table", shown)
+            let page = try require(found, "no window shows the table")
+            let editor = try require(page.editor, "the page has no editor")
+            let table = try require(editor.document.blocks.first, "the page has no table")
+            check("the table is one view with three rows of two", page.blockView(for: table.id) is TableBlockView && editor.document.tableSize(table.id).map { [$0.rows, $0.columns] } == [3, 2])
+
+            let cell = try require(editor.document.cell(in: table.id, row: 1, column: 0), "the table has no second row")
+            editor.select(.caret(cell.id, cell.text.length))
+            check("the caret goes into a cell", (page.window?.firstResponder as? BlockTextView)?.blockID == cell.id)
+            let told = await waitUntil { workspace.tableContext?.headerRow == true }
+            check("and the window knows it is in a table whose first row is a header row", told)
+            editor.insertText("s")
+            editor.perform(.rowBelow)
+            let saved = await waitUntil {
+                let content = (try? model.store.getDocument(noteId: imported[0].id))??.content ?? ""
+                return content.contains("Lanterns") && editor.document.tableSize(table.id)?.rows == 4
+            }
+            check("what is typed in a cell, and a row added from the menu's command, are saved", saved)
+
+            // A file let go on a section of the sidebar.
+            let notebook = model.library.notebooks[0].note
+            let section = try model.store.createNote(new: NewNote(kind: .section, parentId: notebook.id, title: "Imports"))
+            var sidebar: NSOutlineView?
+            let listed = await waitUntil {
+                sidebar = sidebars().first { titles(in: $0).contains("Imports") }
+                return sidebar != nil
+            }
+            check("the sidebar lists the section to drop on", listed)
+            let outline = try require(sidebar, "there is no sidebar to check")
+            let source = try require(outline.dataSource, "the sidebar has nothing to answer it")
+            let onto = try require(row(titled: "Imports", in: outline), "the sidebar has no row called Imports")
+            let dropped = folder.appendingPathComponent("Dropped.csv")
+            try "a,b\n1,2\n".write(to: dropped, atomically: true, encoding: .utf8)
+            let pasteboard = NSPasteboard(name: NSPasteboard.Name("heracles-window-check-\(UUID().uuidString)"))
+            pasteboard.clearContents()
+            pasteboard.writeObjects([dropped as NSURL])
+            let drag = DragStandIn(pasteboard)
+            let offered = source.outlineView?(outline, validateDrop: drag, proposedItem: onto, proposedChildIndex: NSOutlineViewDropOnItemIndex)
+            check("a file held over a section of the sidebar may be copied there", offered == .copy)
+            let taken = source.outlineView?(outline, acceptDrop: drag, item: onto, childIndex: NSOutlineViewDropOnItemIndex) ?? false
+            let landed = await waitUntil {
+                model.library.notebooks.flatMap(\.children).first { $0.id == section.id }?.children.map(\.note.title) == ["Dropped"]
+            }
+            check("let go there, it is imported into the section", taken && landed)
+            check("nothing went wrong with tables and files", model.lastError == nil)
+        } catch {
+            check("tables and files could be checked (\(error))", false)
+        }
+
         print(failures == 0 ? "\nWINDOW CHECK PASSED" : "\nWINDOW CHECK FAILED (\(failures))")
         return failures == 0
     }

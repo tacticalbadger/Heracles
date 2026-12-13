@@ -50,6 +50,7 @@ public enum Snapshot {
             try await draw(SwitcherView(workspace: workspace).padding(40), to: file("switcher"))
             try await drawArranging(model: model, page: page, list: list, to: file)
             try await drawEditor(model: model, page: page, to: file)
+            try await drawTables(model: model, to: file)
             try await drawEmoji(to: file)
             try await drawGitHub(model: model, to: file)
             return true
@@ -106,7 +107,7 @@ public enum Snapshot {
         let page = try store.createNote(
             new: NewNote(parentId: section.id, title: "Trip plan", icon: "🧭", content: sampleDocument(picture: picture.url)))
         _ = try store.createNote(new: NewNote(parentId: page.id, title: "Packing list"))
-        _ = try store.createNote(new: NewNote(parentId: section.id, title: "Ferry times"))
+        _ = try store.createNote(new: NewNote(parentId: section.id, title: "Ferry times", content: tableDocument()))
         _ = try store.setNoteFavorited(id: page.id, favorited: true)
         let archived = try store.createNote(new: NewNote(parentId: notebook.id, title: "Last year"))
         _ = try store.setNoteArchived(id: archived.id, archived: true)
@@ -157,6 +158,63 @@ public enum Snapshot {
                 }
             }
         }
+    }
+
+    /// A note with a table in it: with the caret in a cell, which is where
+    /// the table's one text view and its two buttons show, and in the dark
+    /// with the table selected whole.
+    private static func drawTables(model: AppModel, to file: (String) -> URL) async throws {
+        guard let times = try model.store.listNotes().first(where: { $0.title == "Ferry times" }) else { return }
+        for (name, dark) in [("table", false), ("table-dark", true)] {
+            let coordinator = EditorCoordinator(model: model)
+            let editor = coordinator.editor
+            let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            try await draw(EditorHolder(scrollView: editor.scrollView).frame(width: 820, height: 520), to: file(name), appearance: appearance) {
+                coordinator.show(noteID: times.id, editable: true, change: nil)
+                guard let table = editor.document.blocks.first(where: { $0.kind == .table }) else { return }
+                if dark {
+                    editor.select(.blocks([table.id]))
+                } else if let cell = editor.document.cell(in: table.id, row: 2, column: 0) {
+                    editor.select(.caret(cell.id, cell.text.length))
+                }
+            }
+        }
+    }
+
+    /// A page with a table: a header row, a column aligned right, a cell of
+    /// two lines, and a mark and a link in cells.
+    private static func tableDocument() -> String {
+        func text(_ string: String, _ marks: String...) -> String {
+            let list = marks.map { $0.hasPrefix("http") ? #"{"type":"link","attrs":{"href":"\#($0)"}}"# : #"{"type":"\#($0)"}"# }
+            return #"{"type":"text","text":"\#(string)""# + (list.isEmpty ? "" : #","marks":[\#(list.joined(separator: ","))]"#) + "}"
+        }
+        func cell(_ type: String, align: String? = nil, _ parts: String...) -> String {
+            let attrs = align.map { #","attrs":{"align":"\#($0)"}"# } ?? ""
+            return #"{"type":"\#(type)"\#(attrs),"content":[{"type":"paragraph","content":[\#(parts.joined(separator: ","))]}]}"#
+        }
+        func row(_ cells: String...) -> String { #"{"type":"tableRow","content":[\#(cells.joined(separator: ","))]}"# }
+        let lineBreak = #"{"type":"hardBreak"}"#
+        let rows = [
+            row(
+                cell("tableHeader", text("Sailing")), cell("tableHeader", text("Leaves")), cell("tableHeader", text("Arrives")),
+                cell("tableHeader", align: "right", text("Fare"))),
+            row(
+                cell("tableCell", text("Morning")), cell("tableCell", text("07:40")), cell("tableCell", text("09:10")),
+                cell("tableCell", align: "right", text("£18.50"))),
+            row(
+                cell("tableCell", text("Midday"), lineBreak, text("Not on Sundays", "italic")), cell("tableCell", text("12:15")),
+                cell("tableCell", text("13:45")), cell("tableCell", align: "right", text("£18.50"))),
+            row(
+                cell("tableCell", text("Last one back", "bold")), cell("tableCell", text("17:40")), cell("tableCell", text("19:10")),
+                cell("tableCell", align: "right", text("£21.00"))),
+        ]
+        let blocks = [
+            #"{"type":"heading","attrs":{"level":2},"content":[\#(text("Winter timetable"))]}"#,
+            #"{"type":"paragraph","content":[\#(text("From the ")),\#(text("harbour site", "https://example.com/ferries")),\#(text(", checked in November."))]}"#,
+            #"{"type":"table","content":[\#(rows.joined(separator: ","))]}"#,
+            #"{"type":"paragraph","content":[\#(text("Book the car a week ahead."))]}"#,
+        ]
+        return #"{"type":"doc","content":[\#(blocks.joined(separator: ","))]}"#
     }
 
     /// The panel emoji are chosen from, as it opens for a note's icon, and

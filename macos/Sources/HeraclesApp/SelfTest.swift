@@ -134,6 +134,37 @@ public enum SelfTest {
             editor.undo()
             editor.undo()
             check("undo takes the edits back", sameJSON(editor.json, replacement))
+
+            // A file from elsewhere. A CSV becomes a page with a table,
+            // and a cell of it is typed in like any other text.
+            await coordinator.flush()
+            let files = directory.appendingPathComponent("files-to-import")
+            try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+            let file = files.appendingPathComponent("Kit list.csv")
+            try "Item,Qty\nLantern,2\n".write(to: file, atomically: true, encoding: .utf8)
+            let sheet = try store.importFile(path: file.path, parentId: nil)
+            coordinator.show(noteID: sheet.id, editable: true, change: nil)
+            window.layoutIfNeeded()
+            let table = editor.document.blocks.first
+            check(
+                "an imported CSV file is a page with a table, its first row a header row",
+                sheet.title == "Kit list" && table?.kind == .table && table?.children.count == 2 && table?.table?.headerRow == true)
+            check("the table is one view, which draws its cells", table.map { editor.page.blockView(for: $0.id) is TableBlockView } == true)
+            if let cell = table?.children.last?.children.first {
+                check("a cell has a place on the page and no view of its own", (editor.page.frame(of: cell.id)?.height ?? 0) > 0 && editor.page.blockView(for: cell.id) == nil)
+                editor.select(.caret(cell.id, cell.text.length))
+                check("the caret is in a text view put over the cell", (window.firstResponder as? BlockTextView)?.blockID == cell.id)
+                editor.insertText(" zzcelltyped")
+                await coordinator.flush()
+                let saved = try store.getDocument(noteId: sheet.id)?.content ?? ""
+                check("what is typed in a cell is saved to the core", saved.contains("Lantern zzcelltyped") && saved.contains("tableHeader"))
+                check("and is searchable", try store.searchNotes(query: "zzcelltyped", limit: 5).map(\.note.id) == [sheet.id])
+                check("the editor shows the table as the core stored it", sameJSON(editor.json, saved))
+                (window.firstResponder as? NSTextView)?.doCommand(by: #selector(NSResponder.insertTab(_:)))
+                check("Tab goes to the next cell", (window.firstResponder as? BlockTextView)?.blockID == table?.children.last?.children.last?.id)
+            } else {
+                check("the table has cells", false)
+            }
             check("nothing went wrong along the way", model.lastError == nil)
         } catch {
             check("self-test ran to completion (\(error))", false)

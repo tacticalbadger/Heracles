@@ -2,8 +2,8 @@ import HeraclesCore
 import SwiftUI
 
 /// One note in a pane: its icon and title, then its content. A todo list
-/// shows its board, the GitHub board shows its own, and every other kind
-/// shows the editor.
+/// shows its board, the GitHub board shows its own, a PDF shows its pages,
+/// and every other kind shows the editor.
 struct NoteDetailView: View {
     @Environment(AppModel.self) private var model
     let note: Note
@@ -55,8 +55,8 @@ struct NoteDetailView: View {
             }
             // A page's title sits over the editor's text column, which is
             // centered once the pane is wider than a comfortable line.
-            .frame(maxWidth: isBoard ? .infinity : EditorTheme.contentWidth, alignment: .leading)
-            .padding(.horizontal, isBoard ? 32 : EditorTheme.gutter)
+            .frame(maxWidth: isWide ? .infinity : EditorTheme.contentWidth, alignment: .leading)
+            .padding(.horizontal, isWide ? 32 : EditorTheme.gutter)
             .frame(maxWidth: .infinity)
             .padding(.top, 20)
             .padding(.bottom, 4)
@@ -65,6 +65,8 @@ struct NoteDetailView: View {
                 BoardView(todoList: note)
             } else if note.kind == .githubBoard {
                 GitHubBoardView(board: note)
+            } else if note.kind == .pdf {
+                PDFNoteView(note: note, workspace: workspace, leafID: leafID)
             } else {
                 NoteEditor(
                     noteID: note.id, editable: !note.trashed,
@@ -114,6 +116,7 @@ struct NoteDetailView: View {
         }
     }
 
-    /// A board is as wide as its pane. A page keeps to a line's width.
-    private var isBoard: Bool { note.kind == .todoList || note.kind == .githubBoard }
+    /// A board is as wide as its pane, and so is a PDF. A page keeps to a
+    /// line's width.
+    private var isWide: Bool { note.kind == .todoList || note.kind == .githubBoard || note.kind == .pdf }
 }

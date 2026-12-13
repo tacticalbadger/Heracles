@@ -132,6 +132,19 @@ struct PDFImportTests {
         #expect(workspace.tree.activeNoteID == pdf.id)
     }
 
+    @Test func thePlaceInAPDFIsForgottenWhenItsNoteIsGone() async throws {
+        let imported = await workspace.importPDFs([try files.write()], into: nil, before: nil)
+        let pdf = try #require(imported.first)
+        workspace.pdfPlaces[pdf.id] = PDFPlace(pageIndex: 2, scale: 1.5)
+        workspace.libraryChanged()
+        #expect(workspace.pdfPlaces[pdf.id] == PDFPlace(pageIndex: 2, scale: 1.5), "kept while the note is there")
+        model.delete(pdf.id)
+        model.reloadLibrary()
+        workspace.libraryChanged()
+        #expect(workspace.pdfPlaces.isEmpty)
+        #expect(workspace.tree.activeNoteID == nil, "and the pane lets go of it")
+    }
+
     @Test func aPDFImportedIntoAParentThatIsGoneIsNamedAndNothingIsKept() async throws {
         let imported = await workspace.importPDFs([try files.write()], into: "no such note", before: nil)
         #expect(imported.isEmpty)

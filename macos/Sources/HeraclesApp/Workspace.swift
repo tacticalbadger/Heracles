@@ -28,6 +28,9 @@ public final class Workspace {
     /// For each note opened by a link to one of its blocks, the block to
     /// bring into view once the note is showing.
     private var reveals: [String: String] = [:]
+    /// Where the reader was in each PDF this window has shown: the page and
+    /// the zoom. Kept while the app runs, and not between runs.
+    @ObservationIgnored var pdfPlaces: [String: PDFPlace] = [:]
     /// The imports of PDFs that were started here and may still be running.
     @ObservationIgnored var imports: [Task<Void, Never>] = []
 
@@ -81,6 +84,7 @@ public final class Workspace {
             tree.remove(notes: gone)
         }
         reveals = reveals.filter { model.library.note($0.key) != nil }
+        pdfPlaces = pdfPlaces.filter { model.library.note($0.key) != nil }
     }
 
     public func follow(_ link: AppLink) {

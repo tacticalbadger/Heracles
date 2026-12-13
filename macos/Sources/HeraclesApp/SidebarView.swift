@@ -64,6 +64,17 @@ struct SidebarView: View {
                         .listStyle(.sidebar)
                 }
             }
+            // A PDF is read off to the side, and a long one takes a while.
+            if let importing = AppModel.importingLabel(model.importing) {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(importing).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .accessibilityElement(children: .combine)
+            }
         }
         .alert("Rename", isPresented: isRenaming, presenting: renaming) { note in
             TextField("Title", text: $newTitle)

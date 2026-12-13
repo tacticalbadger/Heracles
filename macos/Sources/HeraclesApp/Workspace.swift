@@ -28,6 +28,8 @@ public final class Workspace {
     /// For each note opened by a link to one of its blocks, the block to
     /// bring into view once the note is showing.
     private var reveals: [String: String] = [:]
+    /// The imports of PDFs that were started here and may still be running.
+    @ObservationIgnored var imports: [Task<Void, Never>] = []
 
     public init(model: AppModel) {
         self.model = model
@@ -182,9 +184,9 @@ public final class Workspace {
 
     /// Where a new note goes: inside the open note if that can hold notes,
     /// beside it if not, and in the first notebook when nothing is open.
-    private var parentForNewNotes: String? {
+    var parentForNewNotes: String? {
         guard let active = activeNote, !active.trashed else { return nil }
-        return active.kind == .todoList || active.kind == .githubBoard ? active.parentId : active.id
+        return active.kind.holdsNotes ? active.id : active.parentId
     }
 
     @discardableResult
@@ -213,12 +215,16 @@ public final class Workspace {
     /// Import files as pages, and show the last one. They go inside
     /// `parentID`, before `siblingID` when one is given and otherwise at
     /// the end. With no parent given they go where a new note would.
+    ///
+    /// A PDF is not in what this returns. It comes in off to the side, and
+    /// lands after the other files: see `Workspace+PDF.swift`.
     @discardableResult
     public func importFiles(_ files: [URL], into parentID: String? = nil, before siblingID: String? = nil) -> [Note] {
         let parent = parentID ?? parentForNewNotes
         var imported: [Note] = []
         var refused: [String] = []
-        for file in files {
+        let pdfs = files.filter(Self.isPDF)
+        for file in files where !Self.isPDF(file) {
             // One that cannot be read does not stop the others.
             do {
                 let note = try model.store.importFile(path: file.path, parentId: parent)
@@ -232,9 +238,15 @@ public final class Workspace {
         if let last = imported.last {
             tree.open(last.id)
         }
-        // Said once, at the end, naming each file that did not come in.
-        if !files.isEmpty {
-            model.lastError = refused.isEmpty ? nil : "Could not import " + refused.joined(separator: "; ")
+        // Said once, at the end, naming each file that did not come in. With
+        // PDFs still to come, the end is theirs.
+        if pdfs.isEmpty {
+            if !files.isEmpty {
+                model.lastError = refused.isEmpty ? nil : "Could not import " + refused.joined(separator: "; ")
+            }
+        } else {
+            if refused.isEmpty { model.lastError = nil }
+            startImporting(pdfs, into: parent, before: siblingID, alreadyRefused: refused)
         }
         return imported
     }

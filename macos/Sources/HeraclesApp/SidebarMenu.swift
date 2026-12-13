@@ -56,7 +56,8 @@ struct SidebarMenuEntry: Equatable, Sendable {
             ]
         }
         var entries: [SidebarMenuEntry] = []
-        if note.kind != .todoList, note.kind != .githubBoard {
+        // A to-do list, the GitHub board and a PDF hold no notes.
+        if note.kind.holdsNotes {
             entries += [
                 SidebarMenuEntry(title: "New Page Inside", action: .create(.page, in: id)),
                 SidebarMenuEntry(title: "New To-Do List Inside", action: .create(.todoList, in: id)),

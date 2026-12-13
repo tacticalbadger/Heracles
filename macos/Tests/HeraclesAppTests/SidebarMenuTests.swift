@@ -51,6 +51,12 @@ struct SidebarMenuTests {
         ])
     }
 
+    @Test func aPDFsMenuOffersNothingInside() {
+        #expect(titles(entries(sidebarNote("f", .pdf, in: "nb-1"))) == [
+            "Rename…", "Duplicate", "Add to Favorites", "Copy Link", "Move to Notebook", "—", "Archive", "Move to Trash",
+        ])
+    }
+
     @Test func aFavoriteAndAnArchivedNoteAreOfferedTheWayBack() {
         let favorite = sidebarNote("p", in: "nb-1", favorited: true)
         #expect(entry("Remove from Favorites", of: favorite)?.action == .setFavorited("p", false))

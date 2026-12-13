@@ -23,6 +23,9 @@ public final class AppModel {
     public private(set) var library: Library
     /// Why the last action failed, in words for the user. `nil` after a success.
     public var lastError: String?
+    /// The names of the PDFs that are being imported, for the sidebar to
+    /// say so: a long one takes a while to read.
+    public private(set) var importing: [String] = []
     /// A link the app was asked to open. The frontmost window takes it.
     public var pendingLink: AppLink?
     /// A task someone asked to see. Whichever window sees it first opens
@@ -177,6 +180,34 @@ public final class AppModel {
 
     public func search(_ query: String) -> [SearchHit] {
         (try? store.searchNotes(query: query, limit: 50)) ?? []
+    }
+
+    // MARK: Imports in flight
+
+    func beginImporting(_ name: String) {
+        importing.append(name)
+    }
+
+    func endImporting(_ name: String) {
+        if let index = importing.firstIndex(of: name) { importing.remove(at: index) }
+    }
+
+    /// What the foot of the sidebar says while PDFs come in, or `nil` when
+    /// none is.
+    nonisolated static func importingLabel(_ names: [String]) -> String? {
+        switch names.count {
+        case 0: nil
+        case 1: "Importing \(names[0])…"
+        default: "Importing \(names.count) PDFs…"
+        }
+    }
+
+    /// Read the note list again now. For after a write made on another
+    /// thread, whose word of itself arrives a moment later.
+    func reloadLibrary() {
+        if let notes = try? store.listNotes() {
+            library = Library(notes: notes)
+        }
     }
 
     // MARK: Editors

@@ -206,6 +206,8 @@ The app keeps everything in `~/Library/Application Support/Heracles/`:
 | `files/` | PDFs, kept whole, one file each, named by their content |
 | `backups/` | The copy made of the original app's library before it was imported |
 
+Two more files sit beside `heracles.db`: `heracles.db-wal`, the log SQLite writes each change to first, and `heracles.db-shm`. They are part of the database. To copy a library or back it up, quit the app and copy the whole folder. Through 0.6.0 the log is folded into `heracles.db` only once it has grown to about 4 MB, so a small library can sit in the log for weeks, and a copy of `heracles.db` alone would be empty. A later version folds the log in and empties it when it quits and when it opens a library.
+
 A version of Heracles with PDFs and whiteboards brings the library's format forward the first time it opens it. Nothing in it is altered, and a version from before will no longer open it: it says the library was written by a newer version.
 
 The original Heracles app (version 0.1) kept its library in the same folder, in `heracles.sqlite`. The first time the app starts and finds that file, it backs it up, reads the backup, and copies the library into `heracles.db`. The old file is never changed.

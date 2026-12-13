@@ -5,6 +5,23 @@ All notable changes to Heracles are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Not in a release yet.
+
+### Changed
+
+- **The library is whole in `heracles.db` when the app is not running.**
+  SQLite writes each change to a log beside the database,
+  `heracles.db-wal`, and copies the log into the database when the log
+  has grown to about 4 MB or the database is closed. The app never
+  closed it: it exits. So through 0.6.0 a small library sat in its log
+  for weeks, beside a database file with nothing in it. Nothing was lost
+  by that, since SQLite reads the two together, but a copy of
+  `heracles.db` alone was an empty library. Now the log is folded in and
+  emptied as the app quits, after every editor has saved, and again when
+  a library is opened, for a run that ended some other way.
+
 ## [0.6.0] - 2026-12-13
 
 Whiteboards, tables, PDFs kept whole, and Word, Excel and CSV files

@@ -3,6 +3,12 @@
 Updated 2026-12-13. What is built, the choices behind it, what is missing
 and what has not been checked.
 
+**Not published yet:** the library's log is folded into its database
+file when the app quits and when a library is opened, built on
+2026-12-13 after 0.6.0 went out. See
+[The database file](#the-database-file). Everything else here is as
+published.
+
 Version 0.6.0, build 12, is the version this describes. It was published
 on 2026-12-13 from commit `1ddbeed`. The version before it, 0.5.4 (build
 11), was published on 2026-12-11 from commit `a90d3b8`. 0.5.3 (build
@@ -62,7 +68,7 @@ across a library that it left behind.
 
 ## Built
 
-**The core** (`core/`, Rust, 567 tests via `cargo test`):
+**The core** (`core/`, Rust, 570 tests via `cargo test`):
 
 - SQLite schema with foreign keys, `ON DELETE CASCADE`, WAL, and one write
   transaction per user action. `CHECK` constraints hold the invariants:
@@ -101,7 +107,7 @@ across a library that it left behind.
   [The whiteboard](#the-whiteboard) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 950 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 951 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -204,6 +210,7 @@ design keeps it from happening.
 | An arrow is left pointing at nothing, or at the wrong thing | An end names the thing it is joined to, and where it meets that thing's edge is worked out each time it is drawn. Deleting a thing makes the ends joined to it points where they were. A copy of two joined things and their arrow is joined to the copies, and a copy of the arrow alone has points. Tested. |
 | A whiteboard an older version opens and harms | It cannot open the library: the schema has a fourth version, and 0.5.4 and earlier refuse it. Nothing that was in the library is altered, tested against a library made by each earlier schema. |
 | Something on a board this version does not know | It is kept as it is, drawn as nothing, and written back where it was in the order. Tested. |
+| The library sits in a file that looks like one to throw away | SQLite's log, `heracles.db-wal`, is folded into `heracles.db` and emptied as the app quits and when a library is opened, so with the app closed the database file is the whole library. Tested, by opening a copy of that file alone. Not in a release yet, and through 0.6.0 it is not so: see [The database file](#the-database-file). |
 
 ## The native editor
 
@@ -954,6 +961,65 @@ Where it stops short of the design:
   wheel makes, and a pinch not at all: neither event can be made for a
   window that is off the screen.
 
+## The database file
+
+Found on 2026-12-13, in the library's folder on the Mac that makes
+releases: a database file of one page, three weeks old, beside a log of
+1.5 MB written the night before. That was read from the files' sizes and
+dates, and the database was not opened. The owner was told, and answered
+that it could be corrected if it needed to be. That it did was the
+builder's call, there to be corrected. It is not in a release yet.
+
+- **Why it was so.** The core opens the database in SQLite's write-ahead
+  mode (`core/src/store/schema.rs`). Each change goes to a log beside
+  the database, `heracles.db-wal`, and SQLite copies the log into the
+  database when the log reaches a thousand pages, about 4 MB, or when
+  the database is closed. The app never closes it: it exits. So a
+  library that is typed in lightly stays in its log, from one start of
+  the app to the next, until the log has 4 MB in it.
+- **What it cost.** No work: SQLite reads the database and its log
+  together, and the log outlasts a crash. But a copy of `heracles.db`
+  alone was an empty library, and the README called that file the
+  library. The log is also the kind of file a tidying tool takes for
+  rubbish.
+- **What is done.** `Store::checkpoint` (`core/src/store/mod.rs`) folds
+  the log in and empties it, with `PRAGMA wal_checkpoint(TRUNCATE)`. A
+  library is folded in when it is opened. The app asks again as it
+  quits, last, after every editor has saved and GitHub has had its few
+  seconds (`AppModel.prepareToQuit`: the quit's work, moved out of the
+  app delegate as it was so that a test can call it).
+- **Held up, it is not an error.** If something else is reading the
+  library at that moment, the store waits the five seconds it waits for
+  anything, what the reader still needs stays in the log, and nothing is
+  lost. A library that cannot be folded in still opens.
+- **The schema did not change**, and the binding gains one function,
+  `checkpoint`.
+
+Tested. In the core (`core/tests/database_file.rs`, 3 tests), by copying
+`heracles.db` alone to another folder and opening that as a library:
+after a checkpoint, after a library is opened that a run left without
+closing, and with a reader that began before a write, which holds the
+checkpoint up for its five seconds. In the app (`AppModelTests`, 1
+test): something holding work the library has not got, as an editor does
+between a keystroke and its save, then the quit's work, then the same
+copy. Three of the four failed before the change was written. The one
+with the reader passed the first time it ran, and was seen to fail with
+the checkpoint changed to call being held up an error.
+
+Tried once outside the tests, with two runs of a program made for it and
+thrown away: the first wrote a page and exited without closing, and a
+copy of its `heracles.db` alone had no page. The second opened the
+library and exited, and then the log was empty and the copy had the
+page.
+
+Not verified: the quit itself. `applicationShouldTerminate` calls
+`prepareToQuit`, and nothing here quits the app the way a person does.
+A run that ends any other way is folded in the next time the library is
+opened. The copy in Applications is 0.6.0 and is as it was, so the
+owner's own library stays in its log until a version with this in it
+opens it. And `--self-test` and `macos/window-check.sh` were not run
+again for this change: no app was built with it.
+
 ## Choices
 
 Each is easy to change now and harder later.
@@ -1121,6 +1187,12 @@ Left as they are, on purpose:
   are plain Rust. The binding gains one function, `import_extensions`.
   Until that app's editor knows tables it keeps one as a block it does
   not know, and an import there would make pages it cannot yet show.
+- **The Windows app's core does not fold the log in yet.** Since
+  2026-12-13 this one does: `checkpoint` in `core/src/store/mod.rs`,
+  with its tests in `core/tests/database_file.rs`. Nothing in it depends
+  on this app, and the binding gains that one function, for an app to
+  call as it closes. Whether that app's library sits in its log the same
+  way has not been looked at.
 - **The Windows app's core has no underline yet.** Since 2026-12-01 this
   core reads and writes the mark, in `core/src/doc/html.rs` and
   `core/src/doc/markdown.rs`. Nothing in the change depends on this app,

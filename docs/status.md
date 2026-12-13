@@ -58,7 +58,7 @@ across a library that it left behind.
 
 ## Built
 
-**The core** (`core/`, Rust, 551 tests via `cargo test`):
+**The core** (`core/`, Rust, 567 tests via `cargo test`):
 
 - SQLite schema with foreign keys, `ON DELETE CASCADE`, WAL, and one write
   transaction per user action. `CHECK` constraints hold the invariants:
@@ -177,10 +177,11 @@ design keeps it from happening.
 | An HTML table made to do harm | A cell is not placed past a table's last column, whatever its spans say. Tested with a table whose every cell claims fifty columns and every row below, which was once as big as the square of its rows. |
 | A PDF made to do harm | The core never reads a PDF: it copies the file and keeps the text it is handed. The PDF is read and drawn by PDFKit, the system's reader, which runs no script a PDF carries and fetches nothing. A link is followed only to a web or a mail address, by the rule a note's links have, and a link to another file or one that prints does nothing. Tested for the links. What PDFKit does with a damaged PDF is Apple's, and is not tested here. |
 | A kept file is deleted while a note still shows it | A file is deleted in one place: the write that deletes a note for good, or empties the trash, and only when no note is left that shows it. The database refuses to forget a file a note still points at. Tested, with the same PDF imported twice and with a duplicate. |
-| Half a file is left under a name that promises all of it | A PDF is copied into a folder of its own under a name nothing knows, put on the disk, and only then moved to its place. An import that fails leaves nothing. Tested. |
+| Half a file is left under a name that promises all of it | A PDF is copied into a folder of its own under a name nothing knows, put on the disk, and only then moved to its place. An import that fails before that leaves nothing. Tested, with a file that is no PDF, a parent that is gone, a file past the limit, and one that grows past it while it is copied. If the write itself fails after the file has its place, the file stays with no record of it: not tested, and not cleaned up. |
 | A large PDF cannot be imported, or holds the window still | It is copied a piece at a time and never held in memory, and it is read and copied off the thread that draws. Tested that the import returns before the PDF is in. Not measured on a PDF of hundreds of megabytes. |
 | What is behind a PDF's password ends up in the library unlocked | A locked PDF's text is not read, at import or after it is unlocked in the view. Tested. |
-| A page made of a PDF's text is too big to type in | It holds 200 of the PDF's pages and 1 MB of text, and a PDF with more makes pages inside one. One page of a PDF keeps 256 KB of text and the whole 16 MB. Measured: see [PDFs](#pdfs). |
+| A page made of a PDF's text is too big to type in | It holds 200 of the PDF's pages, 400 blocks, and 1 MB of text counted as what it costs to keep (its letters, and a charge for every line and paragraph), and a PDF with more makes pages inside one. One page of a PDF keeps 256 KB counted that way and 100 paragraphs, and the whole 16 MB. Measured in seven shapes of text: see [PDFs](#pdfs). The first build counted letters only, and a file of 98 KB got past it: see what a second reader found there. |
+| Looking for a word in a long PDF holds the window still | The word is looked for off the thread that draws, and the first place found is shown as it is found. Tested on 600 pages: asking returns in under 150 ms. |
 
 ## The native editor
 
@@ -561,21 +562,102 @@ theirs to overturn:
    be copied either. The other way would have been to leave such PDFs
    unfindable.
 3. **How big the page made of the text may be.** 200 of the PDF's pages
-   and 1 MB of text, measured below. A PDF with more makes an empty page
+   and 1 MB of text, measured below, and since the second reading of the
+   whole, 400 blocks, with the megabyte counted as what it costs to
+   keep. A PDF with more makes an empty page
    with pages inside it, "Pages 1 to 200" and so on, as a workbook too
    big for a page makes a page for each sheet.
 4. **Whether a long PDF may hold the window still.** No: it is imported
    off to the side.
 
-**The limit, measured.** A page made of 200 pages of a PDF with 1 MB of
-text between them (1.6 MB as stored), on this Mac on 2026-12-12, built
-for release as the app is: 519 ms to open, 40 ms to save (18 for the
-editor to write the note, 22 for the core to keep it), 7 ms for a letter
-typed. 200 pages of one line each: 208 ms to open, under 2 ms to save.
-The aim is a save under 50 ms, as for tables, so the limits stand.
+**The limit, measured.** A page made of a PDF at its limits, on this Mac
+on 2026-12-12, built for release as the app is. Each is 200 of the PDF's
+pages and about 1 MB as stored, in 399 blocks:
+
+| Lines of | Lines in the page | To open | To save | A letter typed |
+|---|---|---|---|---|
+| 90 letters, as a book has | 7,301 | 452 ms | 26.5 ms | 5.0 ms |
+| 40 letters | 11,400 | 534 ms | 28.0 ms | 7.4 ms |
+| 25 letters, as an index has | 13,890 | 582 ms | 28.8 ms | 9.0 ms |
+| 12 letters | 16,818 | 625 ms | 29.4 ms | 11.2 ms |
+| 6 letters | 18,800 | 625 ms | 26.5 ms | 12.9 ms |
+
+A page of 200 pages of one line each opens in 226 ms and saves in under
+2, and so does one of 100 pages of three paragraphs each. The aim is a
+save under 50 ms and a key under 16, as for tables, so the limits stand.
 `PDFTextLimitTests` prints these. Reading the text of a thousand plain
 pages took PDFKit 1.2 seconds, in a program made to try it and thrown
 away.
+
+The first build measured the first row only, with the limit counted in
+letters: 1 MB of letters was 1.6 MB as stored and saved in 40 ms. Lines
+of 6 letters made the same megabyte 7.9 MB as stored, which saved in
+214 ms and took a tenth of a second to answer a key. That is what the
+second reader measured, below.
+
+**What a second reader found.** When the ten tasks were done, the whole
+change was read by a reviewer that had not seen it built. It found no
+way for a kept file to be lost, and none for the text of a PDF that
+forbids copying, or of a locked one, to get out. It ran 3,000 rounds of
+importing a PDF on one thread against deleting every PDF on another,
+and no note was left without its file. It found three things worth
+fixing, and each was fixed with a test that failed first:
+
+- **A PDF of 98 KB made a note of 655 MB.** It said one glyph was a
+  letter and two line ends, 85,977 times to a page. The limits on a
+  PDF's text counted letters, and a line costs about 48 bytes to keep
+  beyond its letters and a paragraph about 112. The import took 13
+  seconds, held the window still for 11 of them, and added 1.3 GB to the
+  library's folder, and the page made of it had a million blocks, which
+  the editor could not open. Now every line and paragraph is charged
+  against the limits, a page of a PDF keeps a hundred paragraphs (past
+  that an empty line is a line break, so no word is lost), a made page
+  holds 400 blocks, and the app cuts a page's text before it crosses to
+  the core. The same text is now kept in under 24 MB and made into
+  pages of 400 blocks, in under four seconds where it took forty-one.
+- **The first search for a word in a long PDF held the window still**:
+  1.2 seconds in a thousand pages, 3.3 in three thousand. A word is now
+  looked for off to the side, the first place found from where the
+  reader is shows as soon as it is found, and Return steps through what
+  has been found. Looking for a word now starts at the page being read
+  and not at the last thing selected.
+- **A page number of -9223372036854775808 crashed the app.** One was
+  taken from it before it was held to the pages there are.
+
+It also found three things untested, which now are: the bar's own
+fields, pressed in the real pane in a window nobody sees
+(`PDFBarTests`); a file that grows past the limit while it is copied,
+with a named pipe; and the made page in more than one shape of text.
+
+It set these aside as small, and they are as they were:
+
+- Importing holds the library's lock while it writes: 60 ms for a book
+  of a thousand pages, most of a second for 16 MB of text.
+- Making a page of a PDF's text runs on the thread that draws: 92 ms for
+  the book, two seconds at the most text there can be.
+- If the write fails after a PDF's file has its place, the file stays in
+  `files/` with no record. Nothing cleans it up.
+- A kept file that is damaged on the disk is not put right by importing
+  the same PDF again.
+- The core does not itself refuse a note put inside a PDF. The app
+  never does it, as with a to-do list.
+- A PDF imported into a section that is trashed while it comes in
+  arrives there untrashed, and goes with the trash when it is emptied.
+- The store of kept files forgets every file no note shows. That is
+  right while notes are all that use it, and wrong the day attachments
+  do.
+- The list of imports under way is never cleared of the ones that
+  ended.
+- Export as Markdown… is offered for a scan, and writes an empty file.
+- A file PDFKit cannot open is said to be "missing from the library".
+- Search is slower with large PDFs in the library: 30 to 40 ms for a
+  hit in 16 MB of text.
+
+And one thing about the editor that is older than this work: a page of
+many short paragraphs opens slowly, and worse than in proportion. 1,000
+paragraphs of one letter took 1.8 seconds, 2,000 took 8, and 4,000 took
+45. A page made from a PDF is held to 400 blocks, so it cannot be one of
+those. A long Markdown or Word file can be.
 
 Other calls made on the way:
 
@@ -851,10 +933,10 @@ as it was written.
 
 - **PDFs were checked by tests, by pictures and in the running app, and
   not by hand, and no PDF but ones drawn here has been read.** The core's
-  half has 47 tests: the file store, the text as a document, the pages
+  half has 54 tests: the file store, the text as a document, the pages
   made of it, deleting, and a library of each earlier schema coming
   forward. It reads no PDF, so its files are a PDF's first bytes. The
-  app's half has 40, which read and show PDFs the app draws itself with
+  app's half has 53, which read and show PDFs the app draws itself with
   Core Graphics: three pages of plain text, one with a password, one
   that forbids copying. The pane's tests drive the real `PDFView` in a
   window nobody sees: a page typed in, zoom, find forwards, backwards and

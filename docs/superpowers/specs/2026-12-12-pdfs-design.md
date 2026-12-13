@@ -307,6 +307,19 @@ asked four things. Each was settled here and not put to the owner.
    thousand pages of plain text take PDFKit 1.2 seconds to read. A PDF
    is imported off to the side.
 
+## What a reading of the whole found, after it was built
+
+The limits above were first counted in letters. A reviewer who read the
+finished work found that they did not bound what they were set to
+bound: a line costs about 48 bytes to keep beyond its letters, and a
+paragraph about 112, so a PDF of 98 KB made of line ends became a note
+of 655 MB. The limits are now counted as what the text costs to keep:
+its letters, and those two charges for every line and paragraph. A page
+of a PDF keeps no more than a hundred paragraphs, and a made page no
+more than 400 blocks. It also found that looking for a word must not
+hold the window still any more than importing may: a word is looked for
+off to the side. `docs/status.md` has the measures.
+
 ## What was tried before this was built
 
 A program made for the purpose, and thrown away, tried PDFKit on PDFs

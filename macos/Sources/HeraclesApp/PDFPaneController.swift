@@ -54,6 +54,8 @@ final class PDFPaneController: NSObject {
     private(set) var isMissing = false
     /// The word last looked for is nowhere in the PDF.
     private(set) var notFound = false
+    /// A word is being looked for.
+    private(set) var isFinding = false
     private var fitsWidth = true
 
     var thumbnailsShown = false {
@@ -64,6 +66,18 @@ final class PDFPaneController: NSObject {
     var findText = "" {
         didSet { if findText != oldValue { notFound = false } }
     }
+
+    /// The places the word last looked for was found, in the PDF's order,
+    /// as far as the search has got, and which of them is showing.
+    @ObservationIgnored private var matches: [PDFSelection] = []
+    @ObservationIgnored private var shownMatch: Int?
+    /// The word those are for, and the PDF they are in.
+    @ObservationIgnored private var searched: String?
+    @ObservationIgnored private weak var searchedDocument: PDFDocument?
+    /// Where the reader was when the search began, and which way it was
+    /// asked for: the first place to show is the next one from there.
+    @ObservationIgnored private var searchedFrom = 0
+    @ObservationIgnored private var searchedBackwards = false
 
     /// Opens a link the reader clicked. Replaced in tests.
     @ObservationIgnored var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
@@ -92,6 +106,8 @@ final class PDFPaneController: NSObject {
         center.addObserver(self, selector: #selector(placeChanged), name: .PDFViewPageChanged, object: pdfView)
         center.addObserver(self, selector: #selector(placeChanged), name: .PDFViewScaleChanged, object: pdfView)
         center.addObserver(self, selector: #selector(unlocked(_:)), name: .PDFDocumentDidUnlock, object: nil)
+        center.addObserver(self, selector: #selector(foundMatch(_:)), name: .PDFDocumentDidFindMatch, object: nil)
+        center.addObserver(self, selector: #selector(endedFind(_:)), name: .PDFDocumentDidEndFind, object: nil)
         center.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: view)
     }
 
@@ -99,6 +115,7 @@ final class PDFPaneController: NSObject {
 
     /// Show the PDF in `file`, from its first page and fitted to the width.
     func show(_ file: URL?) {
+        forgetSearch()
         let document = file.flatMap { PDFDocument(url: $0) }
         pdfView.document = document
         isMissing = document == nil
@@ -218,18 +235,55 @@ final class PDFPaneController: NSObject {
     /// Go to the next place the word is, or the one before, and round from
     /// one end of the PDF to the other. Capitals are not told from small
     /// letters. A word that is nowhere is said, and the reader stays put.
+    ///
+    /// A word is looked for off to the side: reading a thousand pages for
+    /// it takes a second or more, which the window must not wait for. The
+    /// first place found, from where the reader is, is shown as soon as it
+    /// is found, and asking again steps through what has been found.
     func find(backwards: Bool = false) {
         let word = findText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canBeRead, !word.isEmpty, let document = pdfView.document else { return }
-        var options: NSString.CompareOptions = [.caseInsensitive]
-        if backwards { options.insert(.backwards) }
-        let found =
-            document.findString(word, fromSelection: pdfView.currentSelection, withOptions: options)
-            ?? document.findString(word, fromSelection: nil, withOptions: options)
-        guard let found else {
-            notFound = true
+        if word == searched, document === searchedDocument {
+            step(backwards: backwards)
             return
         }
+        forgetSearch()
+        searched = word
+        searchedDocument = document
+        searchedFrom = pageIndex
+        searchedBackwards = backwards
+        isFinding = true
+        document.beginFindString(word, withOptions: [.caseInsensitive])
+    }
+
+    /// To the next of the places already found, or the one before.
+    private func step(backwards: Bool) {
+        guard !matches.isEmpty else {
+            // Still looking, or looked and found nothing.
+            if !isFinding { notFound = true }
+            return
+        }
+        guard let shown = shownMatch else {
+            // Found, and none shown yet: the search is still going, and
+            // will show the right one when it ends.
+            return
+        }
+        let next = shown + (backwards ? -1 : 1)
+        // Past the last one found so far, while more may be coming, there
+        // is nowhere to go yet.
+        if isFinding, next >= matches.count { return }
+        show(match: (next + matches.count) % matches.count)
+    }
+
+    private func page(ofMatch index: Int) -> Int {
+        guard let document = pdfView.document, let page = matches[index].pages.first else { return 0 }
+        return document.index(for: page)
+    }
+
+    private func show(match index: Int) {
+        guard matches.indices.contains(index), let document = pdfView.document else { return }
+        let found = matches[index]
+        shownMatch = index
         notFound = false
         // To its page first when that is another one, so that the page the
         // bar names is the page the word is on.
@@ -240,6 +294,48 @@ final class PDFPaneController: NSObject {
         pdfView.setCurrentSelection(found, animate: true)
         pdfView.go(to: found)
         onPlace(place)
+    }
+
+    @objc private func foundMatch(_ notification: Notification) {
+        guard isFinding, let document = pdfView.document, notification.object as? PDFDocument === document,
+            let found = notification.userInfo?["PDFDocumentFoundSelection"] as? PDFSelection
+        else { return }
+        matches.append(found)
+        // Going forwards, the first place at or after where the reader was
+        // is the one to show, and it is shown as soon as it is found.
+        if shownMatch == nil, !searchedBackwards, page(ofMatch: matches.count - 1) >= searchedFrom {
+            show(match: matches.count - 1)
+        }
+    }
+
+    @objc private func endedFind(_ notification: Notification) {
+        guard isFinding, let document = pdfView.document, notification.object as? PDFDocument === document else { return }
+        isFinding = false
+        guard !matches.isEmpty else {
+            notFound = true
+            return
+        }
+        guard shownMatch == nil else { return }
+        if searchedBackwards {
+            // The last place at or before where the reader was, or round
+            // to the last of all.
+            let before = matches.indices.last { page(ofMatch: $0) <= searchedFrom }
+            show(match: before ?? matches.count - 1)
+        } else {
+            // Nothing from where the reader was to the end: round to the first.
+            show(match: 0)
+        }
+    }
+
+    /// Let go of what was found, and stop looking.
+    private func forgetSearch() {
+        if isFinding { pdfView.document?.cancelFindString() }
+        isFinding = false
+        matches = []
+        shownMatch = nil
+        searched = nil
+        searchedDocument = nil
+        notFound = false
     }
 
     // MARK: Links

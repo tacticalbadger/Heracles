@@ -280,6 +280,40 @@ mod tests {
         assert!(!copy.exists());
     }
 
+    /// A file that is longer when it is read than when it was measured: a
+    /// named pipe, which measures as nothing and gives whatever is written
+    /// to it.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_grows_past_the_limit_while_it_is_copied_is_refused() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("library")).unwrap();
+        let pipe = dir.path().join("growing.pdf");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status().unwrap();
+        assert!(made.success());
+
+        let writer = std::thread::spawn({
+            let pipe = pipe.clone();
+            move || {
+                // Opening waits for the reader. Writing fails once the
+                // reader has had enough and gone, which is the point.
+                let Ok(mut out) = std::fs::OpenOptions::new().write(true).open(pipe) else { return };
+                let _ = out.write_all(b"%PDF-1.4\n");
+                for _ in 0..64 {
+                    if out.write_all(&[b'x'; 1024]).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        let refused = store.copy_in(&pipe, 4_096).err().map(|error| error.to_string());
+        writer.join().unwrap();
+        assert_eq!(refused.as_deref(), Some("too large to import"));
+        let left: Vec<_> = std::fs::read_dir(store.incoming_dir()).map(|entries| entries.collect()).unwrap_or_default();
+        assert!(left.is_empty(), "nothing of it is left: {left:?}");
+    }
+
     #[test]
     fn what_a_crash_left_in_incoming_is_cleared_once_it_is_old() {
         let dir = tempfile::tempdir().unwrap();

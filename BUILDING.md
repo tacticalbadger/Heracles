@@ -110,7 +110,8 @@ swift test -c release -Xswiftc -enable-testing --package-path macos --filter Edi
 ```
 
 `PDFTextLimitTests` does the same for the largest page a PDF's text can
-make, 200 of its pages and 1 MB of text, and is run the same way with its
+make, 200 of its pages and 1 MB as stored, in seven shapes of text from a
+book's long lines to an index's short ones, and is run the same way with its
 name in place of the other.
 
 The limit is `PAGE_CELLS` in `core/src/doc/table.rs`. The sentence a page

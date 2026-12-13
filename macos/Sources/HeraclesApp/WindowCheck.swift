@@ -558,7 +558,9 @@ public enum WindowCheck {
 
             pane.findText = "midday"
             pane.find()
-            check("a word is found, on the second page", pane.pageIndex == 1 && !pane.notFound)
+            // A word is looked for off to the side.
+            let looked = await waitUntil { !pane.isFinding }
+            check("a word is found, on the second page", looked && pane.pageIndex == 1 && !pane.notFound)
             let kept = await waitUntil { workspace.pdfPlaces[pdf.id]?.pageIndex == 1 }
             check("and the window keeps the place", kept)
 

@@ -36,6 +36,18 @@ struct PDFPaneTests {
         harness = PDFPaneHarness()
     }
 
+    /// Wait for a search that is under way to end. A word is looked for
+    /// off to the side, so that a long PDF does not hold the window still.
+    private func found(_ controller: PDFPaneController? = nil) async {
+        let controller = controller ?? harness.controller
+        // Long, because every test that drives views takes its turn on
+        // the one main thread, and the search reports back on it.
+        let deadline = ContinuousClock.now + .seconds(120)
+        while controller.isFinding, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     @Test func itShowsThePDFsPages() throws {
         controller.show(try files.write())
         #expect(controller.pageCount == 3)
@@ -111,11 +123,13 @@ struct PDFPaneTests {
         #expect(controller.pdfView.scaleFactor >= 0.1)
     }
 
-    @Test func findGoesToTheNextAndRoundAgain() throws {
+    @Test func findGoesToTheNextAndRoundAgain() async throws {
         controller.show(try files.write())
         controller.findText = "morning"
-        var visited: [Int] = []
-        for _ in 0..<4 {
+        controller.find()
+        await found()
+        var visited = [controller.pageIndex]
+        for _ in 0..<3 {
             controller.find()
             visited.append(controller.pageIndex)
         }
@@ -128,13 +142,51 @@ struct PDFPaneTests {
         #expect(controller.pageIndex == 1)
     }
 
-    @Test func aWordThatIsNowhereTurnsTheFieldRed() throws {
+    @Test func findStartsFromWhereTheReaderIs() async throws {
+        controller.show(try files.write())
+        controller.goToPage("2")
+        controller.findText = "Morning"
+        controller.find()
+        await found()
+        #expect(controller.pageIndex == 1, "the first place it is at or after the page being read")
+        controller.find()
+        #expect(controller.pageIndex == 2)
+        controller.find()
+        #expect(controller.pageIndex == 0)
+
+        // A word that is only before the reader is still found, round from the end.
+        controller.goToPage("3")
+        controller.findText = "weekdays"
+        controller.find()
+        await found()
+        #expect(controller.pageIndex == 1)
+        #expect(!controller.notFound)
+    }
+
+    @Test func theFirstSearchBackwardsGoesToTheOneBefore() async throws {
+        controller.show(try files.write())
+        controller.goToPage("2")
+        controller.findText = "morning"
+        controller.find(backwards: true)
+        await found()
+        #expect(controller.pageIndex == 1, "the last place it is at or before the page being read")
+        controller.find(backwards: true)
+        #expect(controller.pageIndex == 0)
+        controller.find(backwards: true)
+        #expect(controller.pageIndex == 2)
+    }
+
+    @Test func aWordThatIsNowhereTurnsTheFieldRed() async throws {
         controller.show(try files.write())
         controller.goToPage("2")
         controller.findText = "zebra"
         controller.find()
+        await found()
         #expect(controller.notFound)
         #expect(controller.pageIndex == 1, "and the reader stays where they were")
+        // Asked again, it is still nowhere, and nothing is looked for again.
+        controller.find()
+        #expect(controller.notFound && !controller.isFinding)
         controller.findText = "zebr"
         #expect(!controller.notFound, "typing again clears it")
     }
@@ -146,8 +198,48 @@ struct PDFPaneTests {
             controller.findText = nothing
             controller.find()
             #expect(!controller.notFound)
+            #expect(!controller.isFinding)
             #expect(controller.pageIndex == 1)
         }
+    }
+
+    @Test func aNewWordIsLookedForInPlaceOfTheOld() async throws {
+        controller.show(try files.write())
+        controller.findText = "morning"
+        controller.find()
+        // Before the first is done, another is typed.
+        controller.findText = "sundays"
+        controller.find()
+        await found()
+        #expect(controller.pdfView.currentSelection?.string?.lowercased() == "sundays")
+        #expect(controller.pageIndex == 2)
+        // And what was found is forgotten with the PDF it was found in.
+        controller.show(try files.write("Other.pdf", pages: [["Tide tables"], ["High water 06:12"]]))
+        controller.find()
+        await found()
+        #expect(controller.notFound)
+    }
+
+    @Test func aWordLookedForInALongPDFDoesNotHoldTheWindowStill() async throws {
+        // Six hundred pages of forty-five lines.
+        let lines = (1...45).map { "Line \($0): the ferry sails at nine from the harbour and is back by dark." }
+        controller.show(try files.write("Long.pdf", pages: Array(repeating: lines, count: 600)))
+        #expect(controller.pageCount == 600)
+        controller.findText = "zebra"
+        let clock = ContinuousClock()
+        let asking = clock.measure { controller.find() }
+        #expect(asking < .milliseconds(150), "asking took \(asking), and the window waits for that long")
+        await found()
+        #expect(controller.notFound)
+
+        // A word on the last page is gone to when it is found.
+        controller.show(try files.write("Long 2.pdf", pages: Array(repeating: lines, count: 300) + [["The harbour master"]]))
+        controller.findText = "master"
+        let again = clock.measure { controller.find() }
+        #expect(again < .milliseconds(150), "\(again)")
+        await found()
+        #expect(controller.pageIndex == 300)
+        #expect(!controller.notFound)
     }
 
     @Test func aLockedPDFIsShownLockedAndTheBarWaits() throws {

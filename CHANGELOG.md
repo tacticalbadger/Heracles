@@ -52,7 +52,7 @@ in a release yet.
   for the one before. **Edit ▸ Find in PDF…** (⌘F) goes to the field.
 - **Search finds a PDF by the words in it.**
 - **Note ▸ Make a Page of Its Text** makes an ordinary page of a PDF's
-  text, right after it. A PDF with more than 200 pages or 1 MB of text
+  text, right after it. A PDF with more than 200 pages or about 1 MB of text
   makes a page with pages inside it.
 - **A long PDF is imported without holding the window still.** The foot
   of the sidebar says what is coming in.

@@ -210,7 +210,9 @@ public enum SelfTest {
                 check("the system's PDF view shows its three pages", pane.pageCount == 3 && pane.pdfView.document?.pageCount == 3 && !pane.isLocked)
                 pane.findText = "midday"
                 pane.find()
-                check("a word is found on the page it is on", pane.pageIndex == 1 && !pane.notFound)
+                // A word is looked for off to the side.
+                let looked = await waitUntil { !pane.isFinding }
+                check("a word is found on the page it is on", looked && pane.pageIndex == 1 && !pane.notFound)
                 pdfWindow.close()
 
                 let made = workspace.makePageOfActivePDF()

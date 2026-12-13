@@ -89,7 +89,7 @@ About PDFs:
 - **A PDF up to 256 MB is taken.** A long one takes a moment to read, and the foot of the sidebar says so while it comes in. The window stays in use meanwhile.
 - **A scanned PDF is kept and shown, and not found by its words:** it has pictures of pages and no text. The same goes for a PDF with a password, which asks for it when it is opened. Its text is never written into the library.
 - **A PDF that forbids copying is found by its words, and its text is not copied out:** no page is made of it and it is not exported as Markdown. Preview treats such a PDF the same way.
-- **A page made of a PDF's text holds 200 of the PDF's pages and 1 MB of text.** A longer PDF makes a page with pages inside it, named for the pages each holds.
+- **A page made of a PDF's text holds 200 of the PDF's pages and about 1 MB.** A longer PDF makes a page with pages inside it, named for the pages each holds. What is kept of a PDF's text for the search has a limit too: 16 MB, which is thousands of pages.
 - **A link in a PDF is followed only to a web or a mail address.** A PDF is shown by the system's own reader, which runs nothing a PDF carries.
 - **The file leaves the library when its note is deleted for good,** and no other note shows the same file.
 - **Left out:** writing on a PDF (highlights, notes, filling a form, signing), printing, and opening a PDF at the word a search found.

@@ -2,7 +2,8 @@ import AppKit
 
 /// The page of an open note: the views of its blocks, stacked, and what
 /// floats over them (the block handle, the selection, the drop line and the
-/// slash menu). It is the document view of a scroll view.
+/// slash menu). In a pane it is the document view of a scroll view. On a
+/// whiteboard it is put straight into a card: see `EditorSetting`.
 @MainActor
 final class BlockEditorView: NSView {
     /// Weak: the editor owns this view, through its scroll view.
@@ -148,9 +149,18 @@ final class BlockEditorView: NSView {
         layoutBlocks()
     }
 
+    /// True for the page of a card's editor.
+    private var isInCard: Bool { editor?.setting == .card }
+
+    /// Room between a card's edge and its text, all round.
+    static let cardMargin: CGFloat = 12
+
     /// The text column: as wide as the page allows, up to a comfortable
-    /// reading width, and centered.
+    /// reading width, and centered. In a card, all of it but the margins.
     private var column: (x: CGFloat, width: CGFloat) {
+        if isInCard {
+            return (Self.cardMargin, max(bounds.width - Self.cardMargin * 2, 40).rounded())
+        }
         let width = max(min(EditorTheme.contentWidth, bounds.width - EditorTheme.gutter * 2), 120)
         return (max((bounds.width - width) / 2, EditorTheme.gutter).rounded(), width.rounded())
     }
@@ -160,7 +170,7 @@ final class BlockEditorView: NSView {
         // lay out for.
         guard bounds.width > 1 else { return }
         let column = column
-        var y = EditorTheme.topPadding
+        var y = isInCard ? Self.cardMargin : EditorTheme.topPadding
         for (index, view) in rootViews.enumerated() {
             y += index == 0 ? 0 : EditorTheme.blockSpacing + view.topMargin
             let height = view.layout(width: column.width)
@@ -168,11 +178,13 @@ final class BlockEditorView: NSView {
             y += height
         }
         // Never shorter than the window, so a click anywhere below the
-        // text lands on the page.
-        let visible = enclosingScrollView?.contentSize.height ?? 0
-        let height = max(y + EditorTheme.bottomPadding, visible)
+        // text lands on the page. A card's page is as tall as its text:
+        // the scroll view it would find is the whiteboard's, not its own.
+        let visible = isInCard ? 0 : enclosingScrollView?.contentSize.height ?? 0
+        let height = max(y + (isInCard ? Self.cardMargin : EditorTheme.bottomPadding), visible)
         if abs(frame.height - height) > 0.5 {
             super.setFrameSize(NSSize(width: frame.width, height: height))
+            editor?.onHeight?(height)
         }
         overlay.frame = bounds
         refreshOverlay()
@@ -304,7 +316,8 @@ final class BlockEditorView: NSView {
     }
 
     func showHandle(at point: NSPoint) {
-        guard let view = blockView(at: point) else {
+        // A card has no room beside its text for one.
+        guard !isInCard, let view = blockView(at: point) else {
             hideHandle()
             return
         }
@@ -422,7 +435,11 @@ final class BlockEditorView: NSView {
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
         NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
-        guard let superview else { return }
+        guard let superview else {
+            // Gone from its card: nothing of it is left over the board.
+            if slashMenu.superview !== self { slashMenu.removeFromSuperview() }
+            return
+        }
         superview.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(
             self, selector: #selector(fitWidth), name: NSView.frameDidChangeNotification, object: superview)
@@ -479,8 +496,31 @@ final class BlockEditorView: NSView {
         if let line = lines.last(where: { $0.range.location <= offset }) ?? lines.first {
             anchor = NSRect(x: textView.caretX, y: line.frame.minY, width: 0, height: line.frame.height)
         }
-        anchor = textView.convert(anchor, to: self)
         let size = slashMenu.fittingSize
+        if let host = editor?.floatingHost?() {
+            // Somewhere else has been named to show it: over a whiteboard,
+            // at its own size whatever the zoom.
+            if slashMenu.superview !== host { host.addSubview(slashMenu) }
+            anchor = textView.convert(anchor, to: host)
+            let room = host.bounds
+            var origin = NSPoint(x: min(max(anchor.minX, room.minX + 8), max(room.maxX - size.width - 8, room.minX)), y: 0)
+            // The host may count from its top or from its bottom.
+            if host.isFlipped {
+                origin.y = anchor.maxY + 6
+                if origin.y + size.height > room.maxY, anchor.minY - size.height - 6 >= room.minY {
+                    origin.y = anchor.minY - size.height - 6
+                }
+                origin.y = min(max(origin.y, room.minY), max(room.maxY - size.height, room.minY))
+            } else {
+                origin.y = anchor.minY - 6 - size.height
+                if origin.y < room.minY, anchor.maxY + 6 + size.height <= room.maxY { origin.y = anchor.maxY + 6 }
+                origin.y = min(max(origin.y, room.minY), max(room.maxY - size.height, room.minY))
+            }
+            slashMenu.frame = NSRect(origin: origin, size: size)
+            return
+        }
+        if slashMenu.superview !== self { addSubview(slashMenu) }
+        anchor = textView.convert(anchor, to: self)
         var origin = NSPoint(x: min(anchor.minX, max(bounds.width - size.width - 8, 0)), y: anchor.maxY + 6)
         if origin.y + size.height > visibleRect.maxY, anchor.minY - size.height - 6 >= visibleRect.minY {
             origin.y = anchor.minY - size.height - 6

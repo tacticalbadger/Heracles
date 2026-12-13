@@ -194,8 +194,8 @@ final class BlockTextView: NSTextView {
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {
-        case #selector(undo(_:)): return editor?.canUndo ?? false
-        case #selector(redo(_:)): return editor?.canRedo ?? false
+        case #selector(undo(_:)): return editor?.canUndoAnywhere ?? false
+        case #selector(redo(_:)): return editor?.canRedoAnywhere ?? false
         // The editor says what can be pasted, not the text view: a picture
         // becomes a block of the note, which the text view knows nothing of.
         case #selector(paste(_:)): return editor.map { $0.canPaste(from: $0.pasteboard) } ?? false

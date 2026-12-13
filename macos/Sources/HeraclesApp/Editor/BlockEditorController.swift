@@ -17,6 +17,31 @@ public protocol BlockEditorHost: AnyObject {
     func editor(_ editor: BlockEditorController, tableContextChanged context: TableContext?)
 }
 
+/// Where an editor is put. A page's fills a pane, with room beside its
+/// text for the handle of a block and under it to click in. A card's, on a
+/// whiteboard, is as tall as its text and no taller, with narrow margins
+/// and no handle, and what floats over its text is shown by the board.
+public enum EditorSetting: Sendable {
+    case page
+    case card
+}
+
+/// Undo and Redo outside an editor, for when it has nothing of its own
+/// left to undo or redo: a card's editor hands on to its board.
+public struct OuterUndo {
+    public var canUndo: () -> Bool
+    public var undo: () -> Void
+    public var canRedo: () -> Bool
+    public var redo: () -> Void
+
+    public init(canUndo: @escaping () -> Bool, undo: @escaping () -> Void, canRedo: @escaping () -> Bool, redo: @escaping () -> Void) {
+        self.canUndo = canUndo
+        self.undo = undo
+        self.canRedo = canRedo
+        self.redo = redo
+    }
+}
+
 /// One open note's editor: the document, the selection, and the views that
 /// show them.
 ///
@@ -29,7 +54,9 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     public private(set) var document = EditorDocument(blocks: [])
     public private(set) var selection: EditorSelection = .none
     public weak var host: BlockEditorHost?
-    /// The view to put in a window.
+    public let setting: EditorSetting
+    /// The view to put in a window, for a page. A card's editor does not
+    /// use it: its page goes straight into the card.
     public let scrollView = NSScrollView()
     private(set) var page: BlockEditorView!
     var ids: BlockIDs
@@ -80,16 +107,33 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     /// test says otherwise.
     var pasteboard = NSPasteboard.general
 
+    // What a card needs of its editor. A page's editor has none of these.
+
+    /// Told the page's height each time it changes.
+    var onHeight: ((CGFloat) -> Void)?
+    /// Asked at Escape, after the slash menu has had it and before the
+    /// editor does what it does in a page. True means it was taken.
+    var onEscape: (() -> Bool)?
+    /// Where Undo and Redo go when the editor has none of its own left.
+    var outerUndo: OuterUndo?
+    /// The view the slash menu is put in, in place of the page. In a card
+    /// the page is no bigger than its text, and the menu would hang out of
+    /// it, be covered by what is in front, and change size with the zoom.
+    var floatingHost: (() -> NSView?)?
+
     static let pasteboardType = NSPasteboard.PasteboardType("com.heracles.notes.blocks")
 
-    public init(ids: BlockIDs = .random) {
+    public init(ids: BlockIDs = .random, setting: EditorSetting = .page) {
         self.ids = ids
+        self.setting = setting
         super.init()
         page = BlockEditorView(editor: self)
-        scrollView.hasVerticalScroller = true
-        scrollView.drawsBackground = false
-        scrollView.documentView = page
-        page.setFrameSize(NSSize(width: scrollView.contentSize.width, height: page.frame.height))
+        if setting == .page {
+            scrollView.hasVerticalScroller = true
+            scrollView.drawsBackground = false
+            scrollView.documentView = page
+            page.setFrameSize(NSSize(width: scrollView.contentSize.width, height: page.frame.height))
+        }
         showPanel = { [weak self] controller, anchor, view in
             let popover = NSPopover()
             popover.behavior = .transient
@@ -205,15 +249,27 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
 
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
+    /// Whether Undo would do anything: here, or outside when there is
+    /// nothing left here.
+    var canUndoAnywhere: Bool { canUndo || (outerUndo?.canUndo() ?? false) }
+    var canRedoAnywhere: Bool { canRedo || (outerUndo?.canRedo() ?? false) }
 
     public func undo() {
-        guard isEditable, let snapshot = undoStack.popLast() else { return }
+        guard isEditable else { return }
+        guard let snapshot = undoStack.popLast() else {
+            outerUndo?.undo()
+            return
+        }
         redoStack.append(Snapshot(document: document, selection: selection))
         restore(snapshot)
     }
 
     public func redo() {
-        guard isEditable, let snapshot = redoStack.popLast() else { return }
+        guard isEditable else { return }
+        guard let snapshot = redoStack.popLast() else {
+            outerUndo?.redo()
+            return
+        }
         undoStack.append(Snapshot(document: document, selection: selection))
         restore(snapshot)
     }
@@ -595,6 +651,8 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
             selectAllBlocks()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
+            // A card's board ends the typing. A page selects the block.
+            if onEscape?() == true { return true }
             selectBlocks([id], extending: false)
             return true
         default:
@@ -731,6 +789,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
                 select(.caret(last, block.text.length))
             }
         case 53:  // Escape
+            if onEscape?() == true { return true }
             select(.none)
         case 48:  // Tab
             edit { document, _ in

@@ -34,6 +34,9 @@ public final class Workspace {
     /// Where the reader was in each PDF this window has shown: the page and
     /// the zoom. Kept while the app runs, and not between runs.
     @ObservationIgnored var pdfPlaces: [String: PDFPlace] = [:]
+    /// Where the reader was on each whiteboard this window has shown: the
+    /// scroll and the zoom. Kept while the app runs.
+    @ObservationIgnored var boardPlaces: [String: BoardPlace] = [:]
     /// The imports of PDFs that were started here and may still be running.
     @ObservationIgnored var imports: [Task<Void, Never>] = []
 
@@ -88,6 +91,7 @@ public final class Workspace {
         }
         reveals = reveals.filter { model.library.note($0.key) != nil }
         pdfPlaces = pdfPlaces.filter { model.library.note($0.key) != nil }
+        boardPlaces = boardPlaces.filter { model.library.note($0.key) != nil }
     }
 
     public func follow(_ link: AppLink) {

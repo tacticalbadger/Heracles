@@ -68,8 +68,7 @@ struct NoteDetailView: View {
             } else if note.kind == .pdf {
                 PDFNoteView(note: note, workspace: workspace, leafID: leafID)
             } else if note.kind == .whiteboard {
-                // Never the page editor: a board's document is not a page's.
-                ContentUnavailableView("Whiteboard", systemImage: note.symbol)
+                WhiteboardNoteView(note: note, workspace: workspace, leafID: leafID)
             } else {
                 NoteEditor(
                     noteID: note.id, editable: !note.trashed,
@@ -119,7 +118,7 @@ struct NoteDetailView: View {
         }
     }
 
-    /// A board is as wide as its pane, and so is a PDF. A page keeps to a
-    /// line's width.
-    private var isWide: Bool { note.kind == .todoList || note.kind == .githubBoard || note.kind == .pdf }
+    /// A board is as wide as its pane, and so are a PDF and a whiteboard.
+    /// A page keeps to a line's width.
+    private var isWide: Bool { note.kind != .page && note.kind != .section && note.kind != .notebook }
 }

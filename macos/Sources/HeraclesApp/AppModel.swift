@@ -2,6 +2,14 @@ import Foundation
 import HeraclesCore
 import Observation
 
+/// Something that holds work the library does not have yet: the editor of
+/// a page, or a whiteboard. The app waits for each before it quits.
+@MainActor
+protocol Flushable: AnyObject {
+    /// Save, and wait for any save still on its way.
+    func flush() async
+}
+
 /// The latest save of a note's content, as the change feed reported it.
 public struct DocumentChange: Equatable, Sendable {
     public var revision: Int64
@@ -41,7 +49,7 @@ public final class AppModel {
     /// without being shown: rescheduling reminders.
     @ObservationIgnored var afterChange: (() -> Void)?
     @ObservationIgnored private var feed: FeedObserver?
-    @ObservationIgnored private let editors = NSHashTable<EditorCoordinator>.weakObjects()
+    @ObservationIgnored private let editors = NSHashTable<AnyObject>.weakObjects()
 
     public init(store: Store) throws {
         self.store = store
@@ -212,7 +220,7 @@ public final class AppModel {
 
     // MARK: Editors
 
-    func register(_ editor: EditorCoordinator) {
+    func register(_ editor: any Flushable) {
         editors.add(editor)
     }
 
@@ -221,7 +229,7 @@ public final class AppModel {
     /// is saved.
     public func flushEditors() async {
         for editor in editors.allObjects {
-            await editor.flush()
+            await (editor as? any Flushable)?.flush()
         }
     }
 }

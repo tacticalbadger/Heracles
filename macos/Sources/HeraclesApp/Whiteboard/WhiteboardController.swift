@@ -137,6 +137,26 @@ final class WhiteboardController: NSObject {
         return true
     }
 
+    /// Show the same board as it now is, after someone else changed it:
+    /// another window, or another pane of this one. The reader stays where
+    /// they are, and a card that is being typed in keeps its caret if it
+    /// is still there. The steps to undo are forgotten: a step kept from
+    /// before would write over the other's work.
+    @discardableResult
+    func refresh(json: String) -> Bool {
+        guard let loaded = BoardDocument(json: json, newID: newID) else { return false }
+        guard loaded != document else { return true }
+        document = loaded
+        history.clear()
+        isNudging = false
+        drag = .none
+        selection = selection.filter { loaded.item($0) != nil }
+        if let editingCard, loaded.item(editingCard) == nil { finishEditing() }
+        syncViews()
+        typingWasInterrupted()
+        return true
+    }
+
     /// The document to store, with whatever is being typed in a card.
     var json: String { document.json }
 

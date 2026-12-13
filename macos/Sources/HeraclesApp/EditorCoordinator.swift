@@ -11,7 +11,7 @@ import SwiftUI
 /// note is open, and the copy is replaced whenever someone else saves that
 /// note: another window, or another pane of this one.
 @MainActor
-final class EditorCoordinator: NSObject, BlockEditorHost {
+final class EditorCoordinator: NSObject, BlockEditorHost, Flushable {
     let editor = BlockEditorController()
     /// Passed with every save, and compared against the change feed, so this
     /// editor never reloads because of its own typing.
@@ -23,6 +23,7 @@ final class EditorCoordinator: NSObject, BlockEditorHost {
     var onTableContext: ((TableContext?) -> Void)?
 
     private let model: AppModel
+    private let services: EditorServices
     private var shown: (noteID: String, editable: Bool, revision: Int64)?
     private var revealed: String?
     /// The last request for the caret that was seen. `nil` until the view
@@ -31,12 +32,12 @@ final class EditorCoordinator: NSObject, BlockEditorHost {
     private var isDirty = false
     private var pendingSave: Task<Void, Never>?
     private var lastWrite: Task<Void, Never>?
-    private static let images = NSCache<NSString, NSImage>()
     /// How long typing must pause before the note is saved.
     private static let saveDelay: Duration = .milliseconds(300)
 
     init(model: AppModel) {
         self.model = model
+        services = EditorServices(model: model)
         super.init()
         editor.host = self
         model.register(self)
@@ -153,6 +154,41 @@ final class EditorCoordinator: NSObject, BlockEditorHost {
     }
 
     func editor(_ editor: BlockEditorController, openLink href: String) {
+        services.openLink(href)
+    }
+
+    func editor(_ editor: BlockEditorController, storeImage data: Data, mime: String) -> String? {
+        services.storeImage(data, mime: mime)
+    }
+
+    func editor(_ editor: BlockEditorController, documentFromHTML html: String) -> String? {
+        services.document(fromHTML: html)
+    }
+
+    func editor(_ editor: BlockEditorController, copyLinkToBlock id: String) {
+        guard let noteID = shown?.noteID else { return }
+        services.copyLink(toBlock: id, of: noteID)
+    }
+
+    func editor(_ editor: BlockEditorController, loadImage source: String, completion: @escaping @MainActor (NSImage?) -> Void) {
+        services.loadImage(source, completion: completion)
+    }
+}
+
+/// What an editor asks of the app that does not depend on which note it
+/// shows: keeping and finding pictures, converting pasted text, following
+/// links. A page's editor and the editor of each card on a whiteboard are
+/// answered by the same thing.
+@MainActor
+final class EditorServices {
+    private let model: AppModel
+    private static let images = NSCache<NSString, NSImage>()
+
+    init(model: AppModel) {
+        self.model = model
+    }
+
+    func openLink(_ href: String) {
         guard let url = URL(string: href) else { return }
         switch NavigationPolicy.decide(url) {
         case .openExternally: NSWorkspace.shared.open(url)
@@ -161,23 +197,22 @@ final class EditorCoordinator: NSObject, BlockEditorHost {
         }
     }
 
-    func editor(_ editor: BlockEditorController, storeImage data: Data, mime: String) -> String? {
+    func storeImage(_ data: Data, mime: String) -> String? {
         model.attempt { try model.store.storeImage(bytes: data, mime: mime) }?.url
     }
 
-    func editor(_ editor: BlockEditorController, documentFromHTML html: String) -> String? {
+    func document(fromHTML html: String) -> String? {
         // The core converts by the rules it uses for imports, so nothing but
         // the editor's own blocks and safe links can come in by the clipboard.
         htmlToDocument(html: html)
     }
 
-    func editor(_ editor: BlockEditorController, copyLinkToBlock id: String) {
-        guard let noteID = shown?.noteID else { return }
+    func copyLink(toBlock id: String, of noteID: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(AppLink(noteID: noteID, blockID: id).url.absoluteString, forType: .string)
     }
 
-    func editor(_ editor: BlockEditorController, loadImage source: String, completion: @escaping @MainActor (NSImage?) -> Void) {
+    func loadImage(_ source: String, completion: @escaping @MainActor (NSImage?) -> Void) {
         if let cached = Self.images.object(forKey: source as NSString) {
             completion(cached)
             return

@@ -51,7 +51,7 @@ macos/Sources/HeraclesApp/Whiteboard/                       (new folder)
   WhiteboardController+Keys.swift      What the keyboard does
   WhiteboardController+Cards.swift     Typing in a card
   WhiteboardCanvasView.swift   The canvas, its scroll view, and the views of the things
-  BoardCardView.swift          A card's view, holding an editor's page
+  WhiteboardCardView.swift          A card's view, holding an editor's page
   WhiteboardExport.swift       PDF and PNG
   WhiteboardCoordinator.swift  Loading, saving, another window's save
   WhiteboardNoteView.swift     The bar and the pane
@@ -295,7 +295,7 @@ struct BoardHistory {
 ### Task 5: The canvas
 
 **Files:**
-- Create: `Whiteboard/WhiteboardController.swift`, `WhiteboardCanvasView.swift`, `BoardCardView.swift`, `WhiteboardCanvasTests.swift`
+- Create: `Whiteboard/WhiteboardController.swift`, `WhiteboardCanvasView.swift`, `WhiteboardCardView.swift`, `WhiteboardCanvasTests.swift`
 
 **Interfaces:**
 - Consumes: Tasks 2 to 4.
@@ -336,7 +336,7 @@ enum BoardTool: Equatable { case select, card, sticky, shape(BoardShape), arrow,
 }
 ```
   - `WhiteboardCanvasView`: flipped; `hitTest` gives itself for every point but those in the card being typed in; draws the dots. Its subviews are the things' views in document order, then one view on top for the selection's outline and handles, the box, the guides and the outline of what an arrow would join.
-  - `BoardCardView`: owns a `BlockEditorController(setting: .card)`, loaded from the card's blocks; tells the controller its page's height.
+  - `WhiteboardCardView`: owns a `BlockEditorController(setting: .card)`, loaded from the card's blocks; tells the controller its page's height.
 
 - [ ] **Step 1: Write the failing tests** (the controller's scroll view in a window off the screen, 900 by 700; ids `"n1"`, `"n2"`, … from the test):
 
@@ -456,7 +456,7 @@ enum BoardTool: Equatable { case select, card, sticky, shape(BoardShape), arrow,
 
 **Files:**
 - Create: `Whiteboard/WhiteboardController+Cards.swift`, `WhiteboardCardTests.swift`
-- Modify: `BoardCardView.swift`, `WhiteboardCanvasView.swift`, `WhiteboardController+Pointer.swift`, `WhiteboardController+Keys.swift`
+- Modify: `WhiteboardCardView.swift`, `WhiteboardCanvasView.swift`, `WhiteboardController+Pointer.swift`, `WhiteboardController+Keys.swift`
 
 **Interfaces:**
 - Consumes: Task 4's card setting, Task 5's card view.

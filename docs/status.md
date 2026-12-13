@@ -103,7 +103,7 @@ across a library that it left behind.
   [The whiteboard](#the-whiteboard) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 939 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 950 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -202,7 +202,7 @@ design keeps it from happening.
 | A page made of a PDF's text is too big to type in | It holds 200 of the PDF's pages, 400 blocks, and 1 MB of text counted as what it costs to keep (its letters, and a charge for every line and paragraph), and a PDF with more makes pages inside one. One page of a PDF keeps 256 KB counted that way and 100 paragraphs, and the whole 16 MB. Measured in seven shapes of text: see [PDFs](#pdfs). The first build counted letters only, and a file of 98 KB got past it: see what a second reader found there. |
 | Looking for a word in a long PDF holds the window still | The word is looked for off the thread that draws, and the first place found is shown as it is found. Tested on 600 pages: asking returns in under 150 ms. |
 | A card on a whiteboard that is not the real editor | A card holds the page of blocks a note's editor lays out, put straight into the card. There is no second editor to fall behind the first. Tested: a card's blocks go to an editor and come back the same, and a card is typed in at half size, true size and twice. No test types a table or a checklist into a card: that they work there rests on the editor being the one a page has. |
-| What is typed in a card is lost | The board's document takes a card's text at every change in it, the board is saved a third of a second after the last change, when its pane closes and when the app quits, and a board another window has saved is read in without the caret leaving its card. Tested, with two views of one board. |
+| What is typed in a card is lost | The board's document takes a card's text at every change in it, the board is saved a third of a second after the last change, when its pane closes and when the app quits, and a board another window has saved is read in without the caret leaving its card. A save that is waiting is made though its pane has gone. Before a view of a board is worked on, every other view of it saves and this one reads that, so two views changed within a moment of each other keep what both did. Tested, with two views of one board in one window and in two. The first build lost the first view's words there, which a second reader found: see [The whiteboard](#the-whiteboard). |
 | An arrow is left pointing at nothing, or at the wrong thing | An end names the thing it is joined to, and where it meets that thing's edge is worked out each time it is drawn. Deleting a thing makes the ends joined to it points where they were. A copy of two joined things and their arrow is joined to the copies, and a copy of the arrow alone has points. Tested. |
 | A whiteboard an older version opens and harms | It cannot open the library: the schema has a fourth version, and 0.5.4 and earlier refuse it. Nothing that was in the library is altered, tested against a library made by each earlier schema. |
 | Something on a board this version does not know | It is kept as it is, drawn as nothing, and written back where it was in the order. Tested. |
@@ -523,6 +523,12 @@ from the image store. The system's clipboard is never touched by a test,
 so Command-V on a real screenshot in the running app has not been
 pressed by anyone but the owner.
 
+Two things the fix left as they were, which a later reading of the whole
+found: picture files copied in the Finder still enable Paste with the
+caret in a table's cell, where pasting puts nothing in the cell and
+keeps a picture nothing uses, and Paste and Match Style is greyed for a
+picture alone though it would paste one.
+
 ## PDFs
 
 Built from `docs/superpowers/specs/2026-12-12-pdfs-design.md` on
@@ -818,7 +824,19 @@ Other calls made on the way:
 - **Ungrouping one thing of a group takes the whole group apart**, and a
   group left with one thing is no group. There are no groups in groups.
 - **An arrow joins things that have an inside**: cards, links and
-  shapes. It does not join an arrow or a stroke, or a thing to itself.
+  shapes. It does not join an arrow or a stroke. The arrow tool does not
+  join a thing to itself. An end dragged by its handle onto the thing at
+  its other end still does, and that arrow has no length and is not
+  drawn.
+- **An arrow is made with a head at its end.** Whiteboard ▸ Arrowheads
+  sets the arrows selected to a head at the end, at both ends or at
+  neither. The next arrow made has one head again.
+- **A colour chosen with nothing selected** is for what the tool in hand
+  makes next: the next sticky note with that tool, and otherwise the
+  next shape, arrow or stroke.
+- **Blocks copied in a page are pasted on a board as a card holding
+  those blocks**, and a card copied on a board is pasted in a page, or
+  in another card's text, as its blocks.
 - **Things catch on the edges and middles of cards, links and shapes**
   in view or near it, and not on an arrow's or a stroke's box.
 - **A copy pasted again lands 16 points further on each time**, so that
@@ -856,6 +874,77 @@ Found on the way:
   the frontmost view that asked for its kind, and a card's page asks
   for picture files. A card takes drags only while it is typed in, and
   a picture let go over any other card makes a new card there.
+
+**What a reading of the whole found.** When the build was done, a
+reviewer that had not seen it built read all of it, with the fix for
+pasting a screenshot, and ran probes of its own in a copy. It stopped
+once on a sign-in error and was started again. It found nothing that
+crashes, nothing changed for a page's editor, the sidebar or the menus,
+and one way to lose work. Nine things were put right, each with a test
+that failed first:
+
+1. **The pen's colour could not be chosen.** A colour could be set only
+   with something selected, and the pen selects nothing, so every stroke
+   was grey until it was selected afterwards and coloured.
+2. **Widening a card by its side fixed its height** at what its text had
+   needed when it was narrow, and left it mostly blank.
+3. **A click in the empty part of the card being typed in ended the
+   typing.** A new sticky note is mostly empty. The click now puts the
+   caret after the text nearest it.
+4. **Redo in a card could take away what had just been typed**, when a
+   step of the board's had been undone before. Typing now ends what
+   could be redone, as any other change does.
+5. **Two views of one board, each changed within a third of a second of
+   the other, kept only the second's change.** This was the rule the
+   design took from a page, and the one way found to lose typed words.
+   Now every other view of a board saves, and this one reads that,
+   before it is worked on: when it takes the keyboard, when its window
+   comes to the front, and before a drop.
+6. **A change made a moment before a window closed could be lost**: the
+   save that was waiting went with the pane. The reviewer could not see
+   whether closing a window by its red button reaches the pane's own
+   save, so the waiting save now holds on until it is made.
+7. **An arrow's heads could not be changed**, though the design gives it
+   one, two or none. Whiteboard ▸ Arrowheads.
+8. **Blocks copied in a page were pasted on a board as lines of
+   Markdown**, and a card copied on a board gave a page only its words.
+9. **One suite of tests asked the system's clipboard what it held**, to
+   say whether Paste could be chosen. It read and never wrote. Every
+   test of a board has a clipboard of its own now.
+
+Left as they are, each small, and each the owner's to ask for:
+
+- Command-Delete deletes what is selected, Command or Option with Left,
+  Right or Down nudges while Up does not, and Return with a modifier
+  goes into the card: three places where a rule about modifiers reaches
+  only the last key named. They are the build's only three warnings.
+- After a change to the board made with the caret still in a card (a
+  colour from the bar), Command-Z counts the typing twice: text gone,
+  text back, colour undone, text gone.
+- A run of arrow-key nudges is not ended by a visit to a card, so one
+  Undo takes back the typing and the second nudge together. An arrow key
+  with only a joined arrow selected leaves a step that undoes nothing.
+- A double-click in a card puts the caret at the end of the block
+  clicked, not where the click was. A card's top handle moves the card
+  when it reaches the text, instead of stopping.
+- Space can stay held if its key is let go in another app. Nothing
+  scrolls when a thing is dragged to the pane's edge.
+- Text pasted twice from elsewhere makes two cards exactly on each
+  other. A PDF of a board whose things are very far apart has a page too
+  big for some readers.
+- The menu bar works out what can be chosen on a board eight times at
+  each change: 8.7 ms each for the board of 200 cards, built for
+  testing. It is not in the measure above, and a drag on a big board
+  has not been watched by hand.
+- Two things dropped on two views of one board within a third of a
+  second, neither with the keyboard, would still keep only the second.
+- An attribute this version does not know, on a card or a shape it does
+  know, is dropped when the board is saved. A node it does not know is
+  kept.
+- A save that fails is not tried again until the next change, as with a
+  page.
+- No test has the caret in a card when the note is trashed, the pane
+  closed or the app quit. The reviewer's probes saw each of them save.
 
 Where it stops short of the design:
 
@@ -1091,7 +1180,8 @@ repository's notes.
   (`collect_unused_images`) and the app has never asked it to.
 - On a whiteboard: working on one with someone else or from another
   device, text inside a shape and shapes beyond three, arrows that bend
-  and words on an arrow, a picture as a thing of its own, turning
+  and words on an arrow, heads remembered for the next arrow made, the
+  canvas scrolling when a thing is dragged to its edge, a picture as a thing of its own, turning
   things round, sizing several at once, commands to line things up or
   space them out, an eraser, templates, frames, a small map of the
   whole, locking a thing in place, showing a board as slides, opening a
@@ -1116,7 +1206,7 @@ as it was written.
 - **The whiteboard was checked by tests, by pictures and in the running
   app, and not by hand. Nobody has drawn on one with a mouse.** The
   core's half has 8 tests of its own and the schema's. The app's half
-  has 161. The board as a value is tested with no view: reading and
+  has 172. The board as a value is tested with no view: reading and
   writing, every edit, arrows through a move, a copy and a delete,
   snapping, the history. The canvas's tests drive the real views in a
   window nobody sees: a press, a drag and a letting go put to the
@@ -1146,7 +1236,10 @@ as it was written.
   windows side by side, by hand; an exported PDF or picture opened in
   Preview; VoiceOver on a board, which was given no thought beyond
   what the views have by default; macOS 14 or 15; an Intel Mac; and a
-  board bigger than the one measured. Whether it rivals xTiles is the
+  board bigger than the one measured; the pointer over a card that is
+  not being typed in; the slash menu when the canvas is scrolled under
+  it; Tab from the canvas; a window closed by its red button a moment
+  after a change; and Split Right on a board, by hand. Whether it rivals xTiles is the
   owner's to say: xTiles has templates, sharing and working together, a
   phone and a web app, and views of a page as a table or a timeline,
   and this has none of them. These checks were run on a build for this

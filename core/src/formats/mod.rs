@@ -8,6 +8,8 @@
 
 pub mod csv;
 pub mod numfmt;
+pub mod xlsx;
+mod xml;
 pub mod zip;
 
 use crate::doc::Document;

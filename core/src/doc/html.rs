@@ -643,14 +643,7 @@ fn marks_for_element(element: &Element, outer: &[Mark]) -> Vec<Mark> {
         "u" | "ins" => add_mark(&mut marks, Mark::new("underline")),
         "code" => add_mark(&mut marks, Mark::new("code")),
         "a" => {
-            if let Some(href) = element.attr("href").map(str::trim).filter(|href| is_allowed_link(href)) {
-                // The target, rel, and class are the editor's defaults. The
-                // values in the source are not carried over.
-                let link = Mark::new("link")
-                    .with_attr("href", href)
-                    .with_attr("target", "_blank")
-                    .with_attr("rel", "noopener noreferrer nofollow")
-                    .with_attr("class", Value::Null);
+            if let Some(link) = element.attr("href").and_then(link_mark) {
                 add_mark(&mut marks, link);
             }
         }
@@ -675,6 +668,20 @@ fn marks_for_element(element: &Element, outer: &[Mark]) -> Vec<Mark> {
         add_mark(&mut marks, Mark::new("underline"));
     }
     marks
+}
+
+/// A link mark for an address, if it is of a kind that is kept. The target,
+/// rel, and class are the editor's defaults: nothing from the source but
+/// the address is carried over.
+pub(crate) fn link_mark(href: &str) -> Option<Mark> {
+    let href = href.trim();
+    is_allowed_link(href).then(|| {
+        Mark::new("link")
+            .with_attr("href", href)
+            .with_attr("target", "_blank")
+            .with_attr("rel", "noopener noreferrer nofollow")
+            .with_attr("class", Value::Null)
+    })
 }
 
 /// Add a mark the way the editor's schema allows. Inline code excludes every

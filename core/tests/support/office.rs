@@ -125,3 +125,132 @@ pub fn zip(parts: &[(&str, &[u8])]) -> Vec<u8> {
 pub fn zip_deflated(parts: &[(&str, &[u8])]) -> Vec<u8> {
     zip_with(parts, ZipOptions { deflate: true, ..ZipOptions::default() })
 }
+
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+const XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+const SHEET_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const REL_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const PACKAGE_RELS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+/// The smallest Excel workbook that is still one: the parts Excel itself
+/// writes, with nothing in them but what a test puts there.
+#[derive(Default)]
+pub struct Xlsx {
+    /// Each sheet's name, what goes inside its `<worksheet>`, and whether it is hidden.
+    sheets: Vec<(String, String, bool)>,
+    shared: Vec<String>,
+    formats: Vec<(u32, String)>,
+    cell_formats: Vec<u32>,
+    date1904: bool,
+    extra: Vec<(String, Vec<u8>)>,
+}
+
+impl Xlsx {
+    pub fn new() -> Xlsx {
+        Xlsx::default()
+    }
+
+    /// A sheet. `body` goes inside `<worksheet>`: `<sheetData>` and whatever follows it.
+    pub fn sheet(mut self, name: &str, body: &str) -> Xlsx {
+        self.sheets.push((name.to_string(), body.to_string(), false));
+        self
+    }
+
+    pub fn hidden_sheet(mut self, name: &str, body: &str) -> Xlsx {
+        self.sheets.push((name.to_string(), body.to_string(), true));
+        self
+    }
+
+    /// The shared strings, which a cell of type `s` names by its place here.
+    pub fn shared(mut self, strings: &[&str]) -> Xlsx {
+        self.shared = strings.iter().map(|text| text.to_string()).collect();
+        self
+    }
+
+    /// The formats the workbook writes out itself, by id, and the format id
+    /// of each cell style, which a cell names by its place here.
+    pub fn formats(mut self, written: &[(u32, &str)], cell_formats: &[u32]) -> Xlsx {
+        self.formats = written.iter().map(|(id, code)| (*id, code.to_string())).collect();
+        self.cell_formats = cell_formats.to_vec();
+        self
+    }
+
+    pub fn date1904(mut self) -> Xlsx {
+        self.date1904 = true;
+        self
+    }
+
+    /// Any other part, such as a sheet's relationships.
+    pub fn part(mut self, name: &str, content: &[u8]) -> Xlsx {
+        self.extra.push((name.to_string(), content.to_vec()));
+        self
+    }
+
+    pub fn build(self) -> Vec<u8> {
+        let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut listed = String::new();
+        let mut related = String::new();
+        for (index, (name, body, hidden)) in self.sheets.iter().enumerate() {
+            let number = index + 1;
+            let state = if *hidden { r#" state="hidden""# } else { "" };
+            listed += &format!(r#"<sheet name="{}" sheetId="{number}"{state} r:id="rId{number}"/>"#, escaped(name));
+            related += &format!(
+                r#"<Relationship Id="rId{number}" Type="{REL_NS}/worksheet" Target="worksheets/sheet{number}.xml"/>"#
+            );
+            parts.push((
+                format!("xl/worksheets/sheet{number}.xml"),
+                format!(r#"{XML}<worksheet xmlns="{SHEET_NS}" xmlns:r="{REL_NS}">{body}</worksheet>"#).into_bytes(),
+            ));
+        }
+        let dates = if self.date1904 { r#"<workbookPr date1904="1"/>"# } else { "<workbookPr/>" };
+        parts.push((
+            "xl/workbook.xml".to_string(),
+            format!(r#"{XML}<workbook xmlns="{SHEET_NS}" xmlns:r="{REL_NS}">{dates}<sheets>{listed}</sheets></workbook>"#)
+                .into_bytes(),
+        ));
+        parts.push((
+            "xl/_rels/workbook.xml.rels".to_string(),
+            format!(r#"{XML}<Relationships xmlns="{PACKAGE_RELS}">{related}</Relationships>"#).into_bytes(),
+        ));
+        if !self.shared.is_empty() {
+            let items: String = self.shared.iter().map(|text| format!("<si><t>{}</t></si>", escaped(text))).collect();
+            parts.push((
+                "xl/sharedStrings.xml".to_string(),
+                format!(r#"{XML}<sst xmlns="{SHEET_NS}">{items}</sst>"#).into_bytes(),
+            ));
+        }
+        if !self.cell_formats.is_empty() {
+            let written: String = self
+                .formats
+                .iter()
+                .map(|(id, code)| format!(r#"<numFmt numFmtId="{id}" formatCode="{}"/>"#, escaped(code)))
+                .collect();
+            let styles: String = self.cell_formats.iter().map(|id| format!(r#"<xf numFmtId="{id}"/>"#)).collect();
+            parts.push((
+                "xl/styles.xml".to_string(),
+                format!(
+                    r#"{XML}<styleSheet xmlns="{SHEET_NS}"><numFmts>{written}</numFmts><cellStyleXfs><xf numFmtId="9"/></cellStyleXfs><cellXfs>{styles}</cellXfs></styleSheet>"#
+                )
+                .into_bytes(),
+            ));
+        }
+        parts.push((
+            "[Content_Types].xml".to_string(),
+            format!(r#"{XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#).into_bytes(),
+        ));
+        finish(parts, self.extra)
+    }
+}
+
+/// Zip the parts a builder made, with any a test gave in place of them.
+fn finish(mut parts: Vec<(String, Vec<u8>)>, extra: Vec<(String, Vec<u8>)>) -> Vec<u8> {
+    for (name, content) in extra {
+        parts.retain(|(made, _)| *made != name);
+        parts.push((name, content));
+    }
+    let borrowed: Vec<(&str, &[u8])> = parts.iter().map(|(name, content)| (name.as_str(), content.as_slice())).collect();
+    zip_deflated(&borrowed)
+}

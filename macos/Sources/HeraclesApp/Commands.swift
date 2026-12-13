@@ -54,6 +54,11 @@ struct HeraclesCommands: Commands {
             // The file itself, as it came in.
             Button("Export PDF…") { workspace?.choosePDFExportDestination() }
                 .disabled(workspace?.activeNote?.kind != .pdf)
+            // A board as it looks, with everything on it.
+            Button("Export Whiteboard as PDF…") { workspace?.send(.exportPDF) }
+                .disabled(workspace?.whiteboardState?.can.contains("exportPDF") != true)
+            Button("Export Whiteboard as PNG…") { workspace?.send(.exportPNG) }
+                .disabled(workspace?.whiteboardState?.can.contains("exportPNG") != true)
         }
         CommandGroup(after: .textEditing) {
             Button("Find in PDF…") { workspace?.findInPDF() }
@@ -66,8 +71,12 @@ struct HeraclesCommands: Commands {
                     workspace?.toggleFavoriteActive()
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
+                // Command-D, except while a whiteboard has the keyboard: there
+                // it duplicates what is selected on the board, from the
+                // Whiteboard menu, and this copies the whole note by a
+                // choice from the menu only.
                 Button("Duplicate") { workspace?.duplicateActive() }
-                    .keyboardShortcut("d")
+                    .keyboardShortcut(Self.duplicatesTheNote(with: workspace?.whiteboardState) ? KeyboardShortcut("d") : nil)
                     .disabled(workspace?.activeNote?.kind == .githubBoard)
                 Button("Copy Link") { workspace?.copyLinkToActive() }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
@@ -120,7 +129,22 @@ struct HeraclesCommands: Commands {
             Divider()
             Menu("Table") { tableItems(BlockEditorController.tableMenu) }
         }
+        CommandMenu("Whiteboard") { boardItems(workspace?.whiteboardState) }
         CommandGroup(after: .sidebar) {
+            // A whiteboard's zoom.
+            Button("Zoom In") { workspace?.send(.zoomIn) }
+                .keyboardShortcut("=")
+                .disabled(workspace?.whiteboardState == nil)
+            Button("Zoom Out") { workspace?.send(.zoomOut) }
+                .keyboardShortcut("-")
+                .disabled(workspace?.whiteboardState == nil)
+            Button("Actual Size") { workspace?.send(.actualSize) }
+                .keyboardShortcut("0")
+                .disabled(workspace?.whiteboardState == nil)
+            Button("Zoom to Fit") { workspace?.send(.zoomToFit) }
+                .keyboardShortcut("9")
+                .disabled(workspace?.whiteboardState == nil)
+            Divider()
             Button("Split Right") { workspace?.splitFocused(.right) }
                 .keyboardShortcut("\\")
             Button("Split Down") { workspace?.splitFocused(.down) }
@@ -131,6 +155,50 @@ struct HeraclesCommands: Commands {
 }
 
 extension HeraclesCommands {
+    /// The tools of a whiteboard, as its menu lists them.
+    static let boardTools: [(title: String, tool: BoardTool)] = BoardTool.all.map { ($0.title, $0) }
+
+    /// Whether Command-D is the note's: everywhere but with a whiteboard
+    /// in the pane that has the keyboard.
+    static func duplicatesTheNote(with board: WhiteboardState?) -> Bool {
+        board == nil
+    }
+
+    /// The Whiteboard menu. Its items act on the board in the pane with
+    /// the keyboard, and are greyed out when that pane shows none.
+    @ViewBuilder
+    func boardItems(_ state: WhiteboardState?) -> some View {
+        let can = { (command: BoardCommand) in state?.can.contains(command.name) ?? false }
+        ForEach(Self.boardTools, id: \.title) { entry in
+            Toggle(entry.title, isOn: Binding(get: { state?.tool == entry.tool }, set: { _ in workspace?.send(.tool(entry.tool)) }))
+                .disabled(!can(.tool(entry.tool)))
+        }
+        Divider()
+        Button("Duplicate") { workspace?.send(.duplicate) }
+            .keyboardShortcut(Self.duplicatesTheNote(with: state) ? nil : KeyboardShortcut("d"))
+            .disabled(!can(.duplicate))
+        Button("Group") { workspace?.send(.group) }
+            .keyboardShortcut("g")
+            .disabled(!can(.group))
+        Button("Ungroup") { workspace?.send(.ungroup) }
+            .keyboardShortcut("g", modifiers: [.command, .shift])
+            .disabled(!can(.ungroup))
+        Divider()
+        Button("Bring to Front") { workspace?.send(.bringToFront) }
+            .disabled(!can(.bringToFront))
+        Button("Send to Back") { workspace?.send(.sendToBack) }
+            .disabled(!can(.sendToBack))
+        Divider()
+        Menu("Colour") {
+            ForEach(BoardColor.allCases, id: \.self) { color in
+                Button(color.title) { workspace?.send(.color(color)) }
+            }
+            Divider()
+            Button("None") { workspace?.send(.color(nil)) }
+        }
+        .disabled(!can(.color(.gray)))
+    }
+
     /// The table menu, as the editor lists it. Its items act on the table
     /// the caret is in, and are greyed out when it is in none. Insert Table
     /// is the other way about.

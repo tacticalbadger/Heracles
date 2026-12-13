@@ -28,7 +28,10 @@ struct WhiteboardNoteView: View {
         .onChange(of: model.documentChange(for: note.id)) { show() }
         .onChange(of: note.trashed) { show() }
         .onChange(of: model.library) { coordinator?.libraryChanged() }
-        .onDisappear { coordinator?.leave() }
+        .onDisappear {
+            coordinator?.leave()
+            if workspace.boards[leafID]?.board === coordinator?.board { workspace.register(nil, in: leafID) }
+        }
     }
 
     private func show() {
@@ -48,16 +51,101 @@ struct WhiteboardNoteView: View {
             }
         }
         coordinator.show(noteID: note.id, editable: !note.trashed, change: model.documentChange(for: note.id))
+        workspace.register(coordinator.board, in: leafID)
     }
 }
 
-/// The bar over a board's canvas. (Filled in with the part on the bar.)
+/// The bar over a board's canvas: the tools, the colour, and the zoom.
 struct WhiteboardBar: View {
     let board: WhiteboardController
     let editable: Bool
 
+    private static let shapes: [BoardTool] = [.shape(.rectangle), .shape(.ellipse), .shape(.diamond)]
+
     var body: some View {
-        EmptyView()
+        HStack(spacing: 10) {
+            HStack(spacing: 2) {
+                toolButton(.select)
+                toolButton(.card)
+                toolButton(.sticky)
+                shapeMenu
+                toolButton(.arrow)
+                toolButton(.pen)
+            }
+            colorMenu
+            Spacer(minLength: 12)
+            HStack(spacing: 4) {
+                Button("Zoom Out", systemImage: "minus.magnifyingglass") { board.perform(.zoomOut) }
+                    .help("Zoom out")
+                Text("\(Int((board.zoom * 100).rounded()))%")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 44)
+                    .accessibilityLabel("Zoom")
+                Button("Zoom In", systemImage: "plus.magnifyingglass") { board.perform(.zoomIn) }
+                    .help("Zoom in")
+                Button("Zoom to Fit", systemImage: "arrow.up.left.and.arrow.down.right") { board.perform(.zoomToFit) }
+                    .help("Show the whole board")
+            }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 32)
+        .padding(.vertical, 6)
+    }
+
+    private func isChosen(_ tool: BoardTool) -> Bool { board.tool == tool }
+
+    private func toolButton(_ tool: BoardTool) -> some View {
+        Button(tool.title, systemImage: tool.symbol) { board.perform(.tool(tool)) }
+            .frame(width: 28, height: 24)
+            .background(isChosen(tool) ? Color.accentColor.opacity(0.22) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .help("\(tool.title) (\(tool.key))")
+            .disabled(!editable)
+            .accessibilityAddTraits(isChosen(tool) ? .isSelected : [])
+    }
+
+    /// The three shapes under one button, which shows the one in hand, or
+    /// the one last in hand.
+    private var shapeMenu: some View {
+        let chosen = Self.shapes.first(where: isChosen)
+        return Menu {
+            ForEach(Self.shapes, id: \.name) { shape in
+                Button("\(shape.title) (\(shape.key))", systemImage: shape.symbol) { board.perform(.tool(shape)) }
+            }
+        } label: {
+            Label("Shape", systemImage: (chosen ?? Self.shapes[0]).symbol)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .labelStyle(.iconOnly)
+        .frame(width: 30, height: 24)
+        .background(chosen != nil ? Color.accentColor.opacity(0.22) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+        .help("Shape (R, O, D)")
+        .disabled(!editable)
+    }
+
+    /// The colour of what is selected, and of what is made next.
+    private var colorMenu: some View {
+        Menu {
+            ForEach(BoardColor.allCases, id: \.self) { color in
+                Button(color.title) { board.perform(.color(color)) }
+            }
+            Divider()
+            Button("None") { board.perform(.color(nil)) }
+                .disabled(!board.canPerform(.color(nil)))
+        } label: {
+            Label {
+                Text("Colour")
+            } icon: {
+                Image(systemName: "circle.fill").foregroundStyle(Color(nsColor: board.color.nsColor))
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .labelStyle(.iconOnly)
+        .fixedSize()
+        .help("The colour of what is selected, and of what is made next")
+        .disabled(!editable)
     }
 }
 

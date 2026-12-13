@@ -34,6 +34,9 @@ public final class Workspace {
     /// Where the reader was in each PDF this window has shown: the page and
     /// the zoom. Kept while the app runs, and not between runs.
     @ObservationIgnored var pdfPlaces: [String: PDFPlace] = [:]
+    /// The whiteboard showing in each pane that shows one, by the pane's
+    /// id. The menu bar acts on the one in the pane with the keyboard.
+    var boards: [String: WeakBoard] = [:]
     /// Where the reader was on each whiteboard this window has shown: the
     /// scroll and the zoom. Kept while the app runs.
     @ObservationIgnored var boardPlaces: [String: BoardPlace] = [:]

@@ -38,6 +38,12 @@ final class WhiteboardController: NSObject {
     @ObservationIgnored let scrollView = NSScrollView()
     @ObservationIgnored let canvas = WhiteboardCanvasView()
     @ObservationIgnored let overlay = BoardOverlayView()
+    /// Over the canvas and not magnified with it: where a card's slash
+    /// menu is shown.
+    @ObservationIgnored let floatingView = BoardFloatingView()
+    /// The board as it was when the typing in a card began, or when what
+    /// had been typed was last made a step.
+    @ObservationIgnored var editingBefore: BoardDocument?
     @ObservationIgnored weak var host: WhiteboardHost?
 
     private(set) var document = BoardDocument()
@@ -103,6 +109,8 @@ final class WhiteboardController: NSObject {
         scrollView.minMagnification = Self.zoomRange.lowerBound
         scrollView.maxMagnification = Self.zoomRange.upperBound
         scrollView.postsFrameChangedNotifications = true
+        floatingView.frame = scrollView.bounds
+        scrollView.addSubview(floatingView)
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(magnified), name: NSScrollView.didEndLiveMagnifyNotification, object: scrollView)
@@ -137,6 +145,8 @@ final class WhiteboardController: NSObject {
     func change(_ work: (inout BoardDocument) -> Void) {
         guard isEditable else { return }
         isNudging = false
+        // What has been typed in a card until now is a step of its own.
+        commitTyping()
         let before = document
         work(&document)
         guard document != before else { return }
@@ -149,7 +159,14 @@ final class WhiteboardController: NSObject {
         selection = selection.filter { document.item($0) != nil }
         if let editingCard, document.item(editingCard) == nil { endEditingIfNeeded() }
         syncViews()
+        if editingCard != nil { editingBefore = document }
         host?.whiteboardDidChange(self)
+    }
+
+    /// Keep a board as a step to undo, without changing anything: for what
+    /// was typed in a card, which the document has already.
+    func recordStep(_ before: BoardDocument) {
+        history.record(before)
     }
 
     var canUndo: Bool { history.canUndo }
@@ -157,9 +174,12 @@ final class WhiteboardController: NSObject {
 
     func undo() {
         isNudging = false
-        guard isEditable, let before = history.undo(from: document) else { return }
+        guard isEditable else { return }
+        commitTyping()
+        guard let before = history.undo(from: document) else { return }
         document = before
         afterChange()
+        typingWasInterrupted()
     }
 
     func redo() {
@@ -167,6 +187,7 @@ final class WhiteboardController: NSObject {
         guard isEditable, let after = history.redo(from: document) else { return }
         document = after
         afterChange()
+        typingWasInterrupted()
     }
 
     /// Put a whole board in place of this one, as part of a step begun
@@ -180,6 +201,7 @@ final class WhiteboardController: NSObject {
     /// Keep the board as it is, for a change that is made in many small
     /// parts: a drag. `forgetStep` throws it away if nothing came of it.
     func beginStep() {
+        commitTyping()
         history.record(document)
     }
 
@@ -439,6 +461,8 @@ final class WhiteboardController: NSObject {
     }
 
     @objc private func resized() {
+        // A scroll view lays out only the views it knows as its own.
+        if floatingView.frame != scrollView.bounds { floatingView.frame = scrollView.bounds }
         placeIfPossible()
         fitExtent()
     }

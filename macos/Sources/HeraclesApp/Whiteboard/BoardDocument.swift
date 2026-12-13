@@ -218,9 +218,15 @@ struct BoardDocument: Equatable, Sendable {
         JSONValue.object(["type": .string("doc"), "content": .array(blocks)]).text
     }
 
-    /// The blocks in a document a card's editor wrote.
+    /// The blocks in a document a card's editor wrote. An editor always
+    /// holds at least one paragraph, so a card with nothing in it comes
+    /// back as one empty paragraph: that is a card with no blocks.
     static func blocks(ofCardDocument json: String) -> [JSONValue] {
-        JSONValue(text: json)?["content"]?.arrayValue ?? []
+        let blocks = JSONValue(text: json)?["content"]?.arrayValue ?? []
+        if blocks.count == 1, blocks[0]["type"]?.stringValue == "paragraph", (blocks[0]["content"]?.arrayValue ?? []).isEmpty {
+            return []
+        }
+        return blocks
     }
 }
 

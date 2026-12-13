@@ -331,7 +331,16 @@ impl Converter {
         // Each cell goes in the first place of its row that no cell above
         // or before it has taken. A cell that spans several places has its
         // content in the first and leaves the others empty.
+        //
+        // Nothing is placed past the last column a table has. Otherwise a
+        // cell that says it covers fifty columns and every row below would
+        // push each row fifty columns further right than the last, and the
+        // rows under it would each be made that wide: a table as big as
+        // the square of its rows. A cell that would start past the last
+        // column is kept, after the placed ones, so that a table read as
+        // its contents loses nothing.
         let mut grid: Vec<Vec<Option<CellBlocks>>> = vec![Vec::new(); rows.len()];
+        let mut beyond: Vec<Vec<CellBlocks>> = vec![Vec::new(); rows.len()];
         for (row, tr) in rows.iter().enumerate() {
             let mut column = 0;
             for td in tr.children() {
@@ -339,7 +348,7 @@ impl Converter {
                 if !matches!(cell.name(), "td" | "th") {
                     continue;
                 }
-                while grid[row].get(column).is_some_and(Option::is_some) {
+                while column < MAX_COLUMNS && grid[row].get(column).is_some_and(Option::is_some) {
                     column += 1;
                 }
                 // A span is clipped to what a table can be, whatever it says.
@@ -351,25 +360,32 @@ impl Converter {
                     .and_then(Align::from_name)
                     .or_else(|| style_value(cell, "text-align").as_deref().and_then(Align::from_name));
                 let cell_marks = marks_for_element(cell, marks);
-                let mut found = Some(CellBlocks {
-                    blocks: self.container_blocks(td, &cell_marks),
-                    header: cell.name() == "th",
-                    align,
-                });
+                let found =
+                    CellBlocks { blocks: self.container_blocks(td, &cell_marks), header: cell.name() == "th", align };
+                if column >= MAX_COLUMNS {
+                    beyond[row].push(found);
+                    continue;
+                }
+                let end = (column + across).min(MAX_COLUMNS);
+                let mut found = Some(found);
                 for covered_row in &mut grid[row..row + down] {
-                    if covered_row.len() < column + across {
-                        covered_row.resize(column + across, None);
+                    if covered_row.len() < end {
+                        covered_row.resize(end, None);
                     }
-                    for place in &mut covered_row[column..column + across] {
+                    for place in &mut covered_row[column..end] {
                         if place.is_none() {
                             *place = Some(found.take().unwrap_or_default());
                         }
                     }
                 }
-                column += across;
+                column = end;
             }
         }
-        let rows = grid.into_iter().map(|row| row.into_iter().map(Option::unwrap_or_default).collect()).collect();
+        let rows = grid
+            .into_iter()
+            .zip(beyond)
+            .map(|(placed, past)| placed.into_iter().map(Option::unwrap_or_default).chain(past).collect())
+            .collect();
 
         out.push(Item::Break);
         out.extend(caption.into_iter().map(Item::Block));

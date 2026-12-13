@@ -20,6 +20,11 @@ pub const PAGE_CELLS: usize = 10_000;
 /// How many columns one table takes.
 pub const MAX_COLUMNS: usize = 50;
 
+/// How many bytes of text the tables of one page take. Cells alone do not
+/// say how big a note is: one long string, shared by every cell of a
+/// sheet, is a small file and a very large page.
+pub const PAGE_TABLE_TEXT: usize = 1024 * 1024;
+
 /// Where a cell's text sits. A cell that says nothing is aligned left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
@@ -75,25 +80,36 @@ pub struct CellBlocks {
     pub align: Option<Align>,
 }
 
-/// How many more cells of tables the page being built may take.
+/// How much more table the page being built may take: cells, and bytes of
+/// text in them.
 #[derive(Debug, Clone)]
 pub struct TableBudget {
     left: usize,
+    text_left: usize,
 }
 
 impl TableBudget {
     /// The allowance of a new page.
     pub fn page() -> TableBudget {
-        TableBudget { left: PAGE_CELLS }
+        TableBudget { left: PAGE_CELLS, text_left: PAGE_TABLE_TEXT }
     }
 
+    /// An allowance of this many cells, and a page's whole allowance of text.
     pub fn with(cells: usize) -> TableBudget {
-        TableBudget { left: cells }
+        TableBudget { left: cells, text_left: PAGE_TABLE_TEXT }
     }
 
     pub fn left(&self) -> usize {
         self.left
     }
+}
+
+/// How big a table was where it came from, for a reader that kept no more
+/// of it than could ever fit and counted the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Extent {
+    pub rows: usize,
+    pub columns: usize,
 }
 
 /// Text as inline nodes, with a hard break for each line break in it.
@@ -119,13 +135,34 @@ pub fn inline_text(text: &str, marks: &[Mark]) -> Vec<Node> {
 /// `file` or `table`.
 pub fn table_blocks(rows: Vec<Vec<Cell>>, total_rows: usize, budget: &mut TableBudget, source: &str) -> Vec<Node> {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    table_blocks_of(rows, Extent { rows: total_rows, columns }, budget, source)
+}
+
+/// `table_blocks`, for a reader that also kept no more columns than a
+/// table takes: `extent` says how many rows and columns the source had.
+pub fn table_blocks_of(rows: Vec<Vec<Cell>>, extent: Extent, budget: &mut TableBudget, source: &str) -> Vec<Node> {
+    let columns = extent.columns.max(rows.iter().map(Vec::len).max().unwrap_or(0));
     if columns == 0 {
         return Vec::new();
     }
-    let total_rows = total_rows.max(rows.len());
+    let total_rows = extent.rows.max(rows.len());
     let kept_columns = columns.min(MAX_COLUMNS);
-    let kept_rows = rows.len().min(budget.left / kept_columns);
+    // Rows are kept while there are cells left for them, and while the text
+    // in them fits what the page has left of that.
+    let by_cells = rows.len().min(budget.left / kept_columns);
+    let mut kept_rows = 0;
+    let mut text = 0usize;
+    for row in rows.iter().take(by_cells) {
+        let in_row: usize = row.iter().take(kept_columns).map(text_bytes).sum();
+        if text.saturating_add(in_row) > budget.text_left {
+            break;
+        }
+        text += in_row;
+        kept_rows += 1;
+    }
+    let stopped_by_text = kept_rows < by_cells;
     budget.left -= kept_rows * kept_columns;
+    budget.text_left -= text;
 
     let mut blocks = Vec::new();
     if kept_rows > 0 {
@@ -142,9 +179,19 @@ pub fn table_blocks(rows: Vec<Vec<Cell>>, total_rows: usize, budget: &mut TableB
     }
     if total_rows > kept_rows {
         let which = left_out("Row", kept_rows + 1, total_rows, source);
-        blocks.push(line(format!("{which} A page holds {} cells of tables.", grouped(PAGE_CELLS))));
+        let why = if stopped_by_text {
+            format!("A page's tables hold {} MB of text.", PAGE_TABLE_TEXT / (1024 * 1024))
+        } else {
+            format!("A page holds {} cells of tables.", grouped(PAGE_CELLS))
+        };
+        blocks.push(line(format!("{which} {why}")));
     }
     blocks
+}
+
+/// The bytes of text in a cell.
+fn text_bytes(cell: &Cell) -> usize {
+    cell.content.iter().filter_map(|node| node.text.as_ref()).map(String::len).sum()
 }
 
 /// A table when what was found is a table of text, and otherwise everything

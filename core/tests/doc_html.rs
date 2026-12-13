@@ -760,3 +760,28 @@ fn ordinary_nesting_is_not_flattened() {
     }
     assert_eq!(node["content"][0]["content"][0]["text"], json!("inner"));
 }
+
+#[test]
+fn spans_in_every_row_do_not_grow_the_table_without_end() {
+    // Each cell says it covers fifty columns and every row below. Placed as
+    // written, each row would start fifty columns further right than the
+    // last, and every row under it would be made that wide.
+    let rows = r#"<tr><td rowspan="65534" colspan="50">x</td></tr>"#.repeat(600);
+    let started = std::time::Instant::now();
+    let value = blocks(&format!("<table>{rows}</table>"));
+    assert!(started.elapsed().as_secs() < 2);
+
+    assert_eq!(value[0]["content"][0]["content"].as_array().unwrap().len(), 50);
+    assert_eq!(value[0]["content"].as_array().unwrap().len(), 200);
+    assert_eq!(value[1], text("Column 51 of the table was left out. A table holds 50 columns."));
+    assert_eq!(value[2], text("Rows 201 to 600 of the table were left out. A page holds 10,000 cells of tables."));
+}
+
+#[test]
+fn a_cell_past_the_fiftieth_column_of_a_layout_table_is_not_lost() {
+    // Read as its contents, a table keeps every cell, however many to a row.
+    let cells: String = (1..=60).map(|number| format!("<td>c{number}</td>")).collect();
+    let value = blocks(&format!("<table><tr>{cells}</tr></table>"));
+    assert_eq!(value.as_array().unwrap().len(), 60);
+    assert_eq!(value[59], text("c60"));
+}

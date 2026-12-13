@@ -147,3 +147,40 @@ fn an_empty_file_is_an_empty_page() {
         assert_eq!(stored(bytes, "csv"), json!([{"type": "paragraph"}]));
     }
 }
+
+// ─── What the final review found ────────────────────────────────────────────
+
+#[test]
+fn a_row_wider_than_a_table_keeps_fifty_fields_and_counts_the_rest() {
+    use heracles_core::formats::csv::parse_within;
+    let text = "a,".repeat(100_000);
+    let parsed = parse_within(&text, ',', usize::MAX, 50, usize::MAX);
+    assert_eq!(parsed.rows.len(), 1);
+    assert_eq!(parsed.rows[0].len(), 50, "no more is kept than a table has columns");
+    assert_eq!(parsed.widest, 100_001);
+
+    let blocks = stored(text.as_bytes(), "csv");
+    assert_eq!(blocks[0]["content"][0]["content"].as_array().unwrap().len(), 50);
+    assert_eq!(
+        blocks[1]["content"][0]["text"],
+        json!("Columns 51 to 100,001 of the file were left out. A table holds 50 columns.")
+    );
+}
+
+#[test]
+fn rows_are_no_longer_kept_once_they_hold_more_text_than_a_page_takes() {
+    use heracles_core::formats::csv::parse_within;
+    let line = format!("{}\n", "x".repeat(1_000));
+    let parsed = parse_within(&line.repeat(100), ',', usize::MAX, 50, 10_000);
+    assert_eq!(parsed.total, 100);
+    assert_eq!(parsed.rows.len(), 11, "the row that passes the allowance is the last one kept");
+}
+
+#[test]
+fn a_tie_between_separators_goes_to_the_one_decimal_commas_do_not_fool() {
+    // No header row, and numbers written with a comma, as in much of
+    // Europe: both a comma and a semicolon split every row alike.
+    assert_eq!(sniff_separator("1,5;2,5\n3,5;4,5\n"), ';');
+    assert_eq!(sniff_separator("a,b\tc,d\ne,f\tg,h\n"), '\t');
+    assert_eq!(sniff_separator("a,b|c\nd,e|f\n"), ',');
+}

@@ -338,7 +338,11 @@ impl Section {
         }
 
         let percents = tokens.iter().filter(|token| matches!(token, Token::Percent)).count();
-        let mut magnitude = value.abs() * 100f64.powi(percents as i32) / 1000f64.powi(thousands);
+        let mut magnitude = value.abs() * 100f64.powi(percents.min(400) as i32) / 1000f64.powi(thousands.min(400));
+        // A format made to push the number past what a number can be.
+        if !magnitude.is_finite() {
+            return general(value);
+        }
         let mut exponent = 0i32;
         if exponent_at.is_some() {
             // The exponent is a multiple of the count of whole places, so
@@ -538,20 +542,61 @@ fn plain(token: &Token) -> String {
 /// A number that is not negative, rounded to `places` after the point, as
 /// its digits before the point (none for zero) and after it.
 ///
-/// A half rounds away from zero, as in Excel. Excel also rounds the number
-/// as it is written, to fifteen digits, and not as it is held: 1.005 is
-/// held as a hair under and still shows as 1.01. So a number a few parts in
-/// ten thousand million million under a half is taken as the half.
+/// Excel shows a number from its first fifteen digits, and rounds a half
+/// away from zero. So the number is first written out to fifteen digits,
+/// and then rounded as that writing, digit by digit: 1.005 is held as a
+/// hair under, is written 1.00500000000000, and shows as 1.01. Past
+/// fifteen digits there are zeros, as in Excel.
 fn rounded_digits(magnitude: f64, places: usize) -> (String, String) {
-    let kept = places.min(15);
-    let scaled = magnitude * 10f64.powi(kept as i32);
-    let rounded = (scaled * (1.0 + 4.0 * f64::EPSILON)).round();
-    let mut digits = format!("{rounded:.0}");
-    if digits.len() <= kept {
-        digits = "0".repeat(kept + 1 - digits.len()) + &digits;
+    let nothing = || (String::new(), "0".repeat(places));
+    if magnitude == 0.0 || !magnitude.is_finite() {
+        return nothing();
     }
-    let (whole, part) = digits.split_at(digits.len() - kept);
-    (whole.trim_start_matches('0').to_string(), format!("{part}{}", "0".repeat(places - kept)))
+    let written = format!("{magnitude:.14e}");
+    let Some((mantissa, exponent)) = written.split_once('e') else { return nothing() };
+    let mut digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).map(|digit| digit - b'0').collect();
+    // How many of the digits stand before the point. None or fewer for a
+    // number under one.
+    let mut point = exponent.parse::<i64>().unwrap_or(0) + 1;
+
+    // The digits to keep: those before the point, and `places` after it.
+    let keep = point + places as i64;
+    if keep < 0 {
+        return nothing();
+    }
+    let keep = keep as usize;
+    if keep < digits.len() {
+        let rounds_up = digits[keep] >= 5;
+        digits.truncate(keep);
+        if rounds_up {
+            let mut at = keep;
+            loop {
+                if at == 0 {
+                    // Every digit was a nine: one more digit, before the point.
+                    digits.insert(0, 1);
+                    point += 1;
+                    break;
+                }
+                at -= 1;
+                if digits[at] == 9 {
+                    digits[at] = 0;
+                } else {
+                    digits[at] += 1;
+                    break;
+                }
+            }
+        }
+    } else {
+        digits.resize(keep, 0);
+    }
+    let text = |digits: &[u8]| digits.iter().map(|digit| char::from(b'0' + digit)).collect::<String>();
+    if point <= 0 {
+        // Under one: nothing before the point, and zeros before the digits.
+        let zeros = (point.unsigned_abs() as usize).min(places);
+        return (String::new(), format!("{}{}", "0".repeat(zeros), text(&digits)));
+    }
+    let point = (point as usize).min(digits.len());
+    (text(&digits[..point]), text(&digits[point..]))
 }
 
 /// A number as Excel's General format shows it: whole when it is whole, ten

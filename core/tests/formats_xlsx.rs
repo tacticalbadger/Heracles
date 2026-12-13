@@ -284,3 +284,69 @@ fn a_sheet_named_by_a_path_from_the_root_or_through_dots_is_found() {
         assert_eq!(first_sheet(workbook), [["7"]], "{target}");
     }
 }
+
+// ─── What the final review found ────────────────────────────────────────────
+
+/// The bytes of text a sheet's kept cells hold.
+fn kept_text(sheet: &heracles_core::formats::xlsx::Sheet) -> usize {
+    sheet.rows.iter().flatten().flat_map(|cell| &cell.content).filter_map(|node| node.text.as_ref()).map(String::len).sum()
+}
+
+#[test]
+fn a_string_shared_by_many_cells_does_not_multiply() {
+    // One string of 200,000 characters, named by sixty cells of one row,
+    // and again by every cell of two thousand rows under it.
+    let long = "x".repeat(200_000);
+    let wide: String = (0..60).map(|_| r#"<c t="s"><v>0</v></c>"#).collect();
+    let tall: String = (0..2_000).map(|_| r#"<row><c t="s"><v>0</v></c><c t="s"><v>0</v></c></row>"#).collect();
+    let sheet = format!("<sheetData><row>{wide}</row>{tall}</sheetData>");
+    let workbook = Xlsx::new().sheet("S", &sheet).shared(&[&long]).build();
+
+    let sheets = read_workbook(&workbook).unwrap();
+    assert_eq!(sheets[0].total_rows, 2_001);
+    assert!(kept_text(&sheets[0]) <= 4 * 1024 * 1024, "{} bytes kept", kept_text(&sheets[0]));
+    let longest = sheets[0].rows.iter().flatten().map(|cell| said(cell).chars().count()).max().unwrap_or(0);
+    assert_eq!(longest, 32_767, "a cell holds no more than Excel lets one hold");
+
+    let pages = xlsx_pages(&workbook).unwrap();
+    assert_eq!(
+        stored(&pages.document),
+        json!([{"type": "paragraph", "content": [{"type": "text", "text":
+            "Columns 51 to 60 of the sheet were left out. A table holds 50 columns."}]},
+            {"type": "paragraph", "content": [{"type": "text", "text":
+            "Rows 1 to 2,001 of the sheet were left out. A page's tables hold 1 MB of text."}]}])
+    );
+}
+
+#[test]
+fn a_format_longer_than_excel_allows_is_not_followed() {
+    let code = format!("\"{}\"0.00", "a".repeat(300));
+    let sheet = data(&[r#"<row r="1"><c r="A1" s="1"><v>1.5</v></c></row>"#]);
+    let workbook = Xlsx::new().sheet("S", &sheet).formats(&[(164, &code)], &[0, 164]).build();
+    assert_eq!(first_sheet(workbook), [["1.5"]]);
+}
+
+#[test]
+fn a_character_excel_wrote_as_its_number_is_read_as_the_character() {
+    // Excel writes a carriage return in a string as `_x000D_`, and an
+    // underscore that would be read as the start of one as `_x005F_`.
+    let sheet = data(&[
+        r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="inlineStr"><is><t>x_x0041_y</t></is></c><c r="D1" t="s"><v>2</v></c></row>"#,
+    ]);
+    let workbook = Xlsx::new().sheet("S", &sheet).shared(&["one_x000D_\ntwo", "a_x005F_x0041_b", "not_one _x12_ _xZZZZ_"]).build();
+    assert_eq!(first_sheet(workbook), [["one⏎two", "a_x0041_b", "xAy", "not_one _x12_ _xZZZZ_"]]);
+}
+
+#[test]
+fn a_row_or_a_cell_numbered_past_all_reason_is_not_trusted() {
+    let sheet = data(&[
+        r#"<row r="1"><c r="A1"><v>1</v></c></row>"#,
+        r#"<row r="18446744073709551615"><c r="A18446744073709551615"><v>2</v></c></row>"#,
+        r#"<row><c><v>3</v></c></row>"#,
+        r#"<row r="0"><c r="ZZZZ0"><v>4</v></c><c><v>5</v></c></row>"#,
+    ]);
+    // Whatever it makes of them, it does not crash, and keeps no more than a page.
+    if let Ok(sheets) = read_workbook(&Xlsx::new().sheet("S", &sheet).build()) {
+        assert!(sheets.iter().all(|sheet| sheet.rows.len() <= 10_000));
+    }
+}

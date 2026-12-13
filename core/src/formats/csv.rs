@@ -8,11 +8,14 @@
 //! beyond that. A quote that never closes reads to the end of the file, and
 //! a row may be any length.
 
-use crate::doc::table::{Cell, PAGE_CELLS, TableBudget, table_blocks};
+use crate::doc::table::{Cell, Extent, MAX_COLUMNS, PAGE_CELLS, PAGE_TABLE_TEXT, TableBudget, table_blocks_of};
 use crate::doc::{Document, Node};
 
-/// The separators a `.csv` file may use, in the order ties go.
-const SEPARATORS: [char; 4] = [',', ';', '\t', '|'];
+/// The separators a `.csv` file may use, in the order ties go. A tab or a
+/// semicolon that splits every row alike is the separator even when a comma
+/// does too: numbers written `1,5`, as in much of Europe, make a comma
+/// split every row alike in a file that has no header to say otherwise.
+const SEPARATORS: [char; 4] = ['\t', ';', ',', '|'];
 
 /// How many rows are looked at to find the separator.
 const SNIFFED_ROWS: usize = 10;
@@ -49,26 +52,66 @@ pub fn decode_text(bytes: &[u8]) -> String {
     }
 }
 
+/// What `parse_within` found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parsed {
+    /// The rows that were kept, each with the fields that were kept.
+    pub rows: Vec<Vec<String>>,
+    /// How many rows there are, kept or not, without the empty lines at
+    /// the end.
+    pub total: usize,
+    /// How many fields the longest row has, kept or not.
+    pub widest: usize,
+}
+
 /// Split text into rows of fields. At most `keep` rows are kept. The
 /// second answer is how many rows there are, kept or not, without the
 /// empty lines at the end.
 pub fn parse(text: &str, separator: char, keep: usize) -> (Vec<Vec<String>>, usize) {
+    let parsed = parse_within(text, separator, keep, usize::MAX, usize::MAX);
+    (parsed.rows, parsed.total)
+}
+
+/// Split text into rows of fields, keeping no more than is asked for: at
+/// most `keep_rows` rows, at most `keep_columns` fields of each, and no
+/// further row once those kept hold more than `keep_text` bytes. The rest
+/// is counted and let go, so that a file of nothing but separators, or of
+/// one endless row, is not held in memory field by field.
+pub fn parse_within(text: &str, separator: char, keep_rows: usize, keep_columns: usize, keep_text: usize) -> Parsed {
     let mut rows: Vec<Vec<String>> = Vec::new();
     // Rows seen so far, and how many of them up to the last with anything in it.
     let mut seen = 0usize;
     let mut total = 0usize;
+    let mut widest = 0usize;
+    let mut kept_text = 0usize;
     let mut row: Vec<String> = Vec::new();
+    // How many fields the row being read has, and whether any has text:
+    // the row itself holds only the first of them.
+    let mut fields = 0usize;
+    let mut has_text = false;
     let mut field = String::new();
-    let mut end_row = |row: &mut Vec<String>, field: &mut String| {
-        row.push(std::mem::take(field));
+    let end_field = |row: &mut Vec<String>, field: &mut String, fields: &mut usize, has_text: &mut bool| {
+        *fields += 1;
+        *has_text = *has_text || !field.is_empty();
+        if row.len() < keep_columns {
+            row.push(std::mem::take(field));
+        } else {
+            field.clear();
+        }
+    };
+    let mut end_row = |row: &mut Vec<String>, fields: &mut usize, has_text: &mut bool| {
         let finished = std::mem::take(row);
         seen += 1;
-        if finished.iter().any(|field| !field.is_empty()) {
+        if *has_text {
             total = seen;
+            widest = widest.max(*fields);
         }
-        if rows.len() < keep {
+        if rows.len() < keep_rows && kept_text <= keep_text {
+            kept_text = kept_text.saturating_add(finished.iter().map(String::len).sum());
             rows.push(finished);
         }
+        *fields = 0;
+        *has_text = false;
     };
 
     let mut chars = text.chars().peekable();
@@ -100,14 +143,15 @@ pub fn parse(text: &str, separator: char, keep: usize) -> (Vec<Vec<String>>, usi
                 at_start = false;
             }
             _ if ch == separator => {
-                row.push(std::mem::take(&mut field));
+                end_field(&mut row, &mut field, &mut fields, &mut has_text);
                 at_start = true;
             }
             '\n' | '\r' => {
                 if ch == '\r' && chars.peek() == Some(&'\n') {
                     chars.next();
                 }
-                end_row(&mut row, &mut field);
+                end_field(&mut row, &mut field, &mut fields, &mut has_text);
+                end_row(&mut row, &mut fields, &mut has_text);
                 at_start = true;
             }
             _ => {
@@ -117,11 +161,12 @@ pub fn parse(text: &str, separator: char, keep: usize) -> (Vec<Vec<String>>, usi
         }
     }
     // A file that does not end in a line end still ends its last row.
-    if !at_start || !row.is_empty() || !field.is_empty() {
-        end_row(&mut row, &mut field);
+    if !at_start || fields > 0 || !field.is_empty() {
+        end_field(&mut row, &mut field, &mut fields, &mut has_text);
+        end_row(&mut row, &mut fields, &mut has_text);
     }
     rows.truncate(total);
-    (rows, total)
+    Parsed { rows, total, widest }
 }
 
 /// Which separator a file uses: whichever splits its first rows into the
@@ -184,14 +229,18 @@ pub fn csv_to_doc(bytes: &[u8], extension: &str) -> Document {
         "tsv" | "tab" => '\t',
         _ => sniff_separator(&text),
     };
-    // A table of one column takes the most rows a page allows.
-    let (rows, total) = parse(&text, separator, PAGE_CELLS);
-    let rows = rows
+    // No more is kept than a page could take: a table of one column takes
+    // the most rows, and no table takes more than its columns or more text
+    // than a page's.
+    let parsed = parse_within(&text, separator, PAGE_CELLS, MAX_COLUMNS, PAGE_TABLE_TEXT);
+    let rows = parsed
+        .rows
         .into_iter()
         .enumerate()
         .map(|(index, row)| row.into_iter().map(|field| Cell { header: index == 0, ..Cell::text(field) }).collect())
         .collect();
-    let blocks = table_blocks(rows, total, &mut TableBudget::page(), "file");
+    let extent = Extent { rows: parsed.total, columns: parsed.widest };
+    let blocks = table_blocks_of(rows, extent, &mut TableBudget::page(), "file");
     if blocks.is_empty() {
         return Document::empty();
     }

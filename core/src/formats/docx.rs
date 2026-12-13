@@ -31,6 +31,16 @@ const MAX_DEPTH: usize = 200;
 /// How far a style is followed through the styles it is based on.
 const MAX_STYLE_STEPS: usize = 20;
 
+/// The deepest level a list has in Word: its ninth, counted from nothing.
+/// A file may say a paragraph is at any level. A list is nested as deep as
+/// its level, and a page nested without end cannot be walked.
+const DEEPEST_LIST_LEVEL: usize = 8;
+
+/// How many fields inside one another are followed. Word nests a few. A
+/// file may open any number and close none, and every run is asked of
+/// every open field whether it is inside a link.
+const MAX_OPEN_FIELDS: usize = 16;
+
 /// Bold and its like, each on, off, or not said.
 #[derive(Debug, Clone, Copy, Default)]
 struct Toggles {
@@ -153,7 +163,12 @@ struct Reader<'a, 'input> {
     /// The notes referred to so far, in order: whether each is an endnote,
     /// and its id. A note's number is its place here.
     notes: Vec<(bool, String)>,
+    /// The same notes, by where each is in that order.
+    note_places: HashMap<(bool, String), usize>,
     fields: Vec<Field>,
+    /// How many fields are open beyond those that are followed. Each is
+    /// closed by an end of its own before any that is followed is.
+    fields_not_followed: usize,
 }
 
 /// A Word document as a page. `store_image` is given the bytes and the MIME
@@ -208,7 +223,9 @@ pub fn docx_to_doc(
         budget: TableBudget::page(),
         depth: 0,
         notes: Vec::new(),
+        note_places: HashMap::new(),
         fields: Vec::new(),
+        fields_not_followed: 0,
     };
     let mut blocks = xml::child(main.root_element(), "body").map(|body| reader.blocks(body)).unwrap_or_default();
     blocks.extend(reader.listed_notes());
@@ -255,7 +272,8 @@ fn read_styles(root: Xml) -> HashMap<String, Style> {
 fn list_of(paragraph_properties: Xml) -> Option<(String, usize)> {
     let numbering = xml::child(paragraph_properties, "numPr")?;
     let list = xml::value(numbering, "numId")?.to_string();
-    Some((list, xml::value(numbering, "ilvl").and_then(|level| level.parse().ok()).unwrap_or(0)))
+    let level = xml::value(numbering, "ilvl").and_then(|level| level.parse::<usize>().ok()).unwrap_or(0);
+    Some((list, level.min(DEEPEST_LIST_LEVEL)))
 }
 
 /// Every level of every list: whether it is numbered, and from what.
@@ -648,27 +666,31 @@ impl<'a, 'input> Reader<'a, 'input> {
                 "footnoteReference" | "endnoteReference" => {
                     if let Some(id) = xml::attribute(child, "id") {
                         let note = (child.tag_name().name() == "endnoteReference", id.to_string());
-                        let place = self.notes.iter().position(|known| *known == note).unwrap_or_else(|| {
+                        let next = self.notes.len();
+                        let place = *self.note_places.entry(note.clone()).or_insert(next);
+                        if place == next {
                             self.notes.push(note);
-                            self.notes.len() - 1
-                        });
+                        }
                         items.push(Inline::Node(Node::text(format!("[{}]", place + 1), Vec::new())));
                     }
                 }
                 "fldChar" => match xml::attribute(child, "fldCharType") {
+                    Some("begin") if self.fields.len() >= MAX_OPEN_FIELDS => self.fields_not_followed += 1,
                     Some("begin") => self.fields.push(Field { instruction: String::new(), showing: false, link: None }),
-                    Some("separate") => {
+                    // Of a field that is not followed, nothing is.
+                    Some("separate") if self.fields_not_followed == 0 => {
                         if let Some(field) = self.fields.last_mut() {
                             field.showing = true;
                             field.link = field_link_of(field);
                         }
                     }
+                    Some("end") if self.fields_not_followed > 0 => self.fields_not_followed -= 1,
                     Some("end") => {
                         self.fields.pop();
                     }
                     _ => {}
                 },
-                "instrText" => {
+                "instrText" if self.fields_not_followed == 0 => {
                     if let Some(field) = self.fields.last_mut().filter(|field| !field.showing) {
                         field.instruction.push_str(child.text().unwrap_or_default());
                     }
@@ -752,15 +774,28 @@ impl<'a, 'input> Reader<'a, 'input> {
 
     /// The notes that were referred to, as a rule and a numbered list.
     fn listed_notes(&mut self) -> Vec<Node> {
+        // Every note of each part by its id, found once.
+        let by_id = |document: Option<&'a roxmltree::Document<'input>>, name: &'static str| -> HashMap<&'a str, Xml<'a, 'input>> {
+            let notes = document.into_iter().flat_map(|document| xml::children(document.root_element(), name));
+            let mut found = HashMap::new();
+            for note in notes {
+                if let Some(id) = xml::attribute(note, "id") {
+                    found.entry(id).or_insert(note);
+                }
+            }
+            found
+        };
+        let footnotes = by_id(self.footnotes.document, "footnote");
+        let endnotes = by_id(self.endnotes.document, "endnote");
+
         let mut items = Vec::new();
         // By index: a note may refer to another, which then joins the list.
         let mut index = 0;
         while index < self.notes.len() {
             let (is_endnote, id) = self.notes[index].clone();
             index += 1;
-            let (part, name) = if is_endnote { (&self.endnotes, "endnote") } else { (&self.footnotes, "footnote") };
-            let (document, relations) = (part.document, part.relations);
-            let note = document.and_then(|document| xml::children(document.root_element(), name).find(|note| xml::attribute(*note, "id") == Some(&id)));
+            let relations = if is_endnote { self.endnotes.relations } else { self.footnotes.relations };
+            let note = if is_endnote { endnotes.get(id.as_str()) } else { footnotes.get(id.as_str()) }.copied();
             // A note is read with the relationships of the part it is in.
             let outer = std::mem::replace(&mut self.relations, relations);
             let content = note.map(|note| tidy_run(inline_of_blocks(&self.blocks(note)))).unwrap_or_default();

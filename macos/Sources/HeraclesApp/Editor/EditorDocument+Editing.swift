@@ -462,7 +462,11 @@ extension EditorDocument {
         let present = whole(removing).filter(contains)
         guard !present.isEmpty else { return .none }
         let before = stops
-        func isGoing(_ block: Block) -> Bool { present.contains { isBlock(block.id, inside: $0) } }
+        // Found in one walk of the note. Asking of each stop in turn
+        // whether it is inside what is going looks the note over once for
+        // every stop, and a sheet is thousands of them.
+        let going = Set(stops(inside: present))
+        func isGoing(_ block: Block) -> Bool { going.contains(block.id) }
         let above = before.firstIndex(where: isGoing).flatMap { $0 > 0 ? before[$0 - 1] : nil }
         let below = before.lastIndex(where: isGoing).flatMap { $0 + 1 < before.count ? before[$0 + 1] : nil }
         for id in present { take(id) }

@@ -93,6 +93,35 @@ fn a_number_on_a_rounding_edge_rounds_as_excel_rounds_it() {
     ]);
 }
 
+/// Found by the final review: the first way of rounding nudged a number up
+/// by a few parts in its last place, which is half a unit or more once the
+/// number is past fifteen digits.
+#[test]
+fn a_large_number_keeps_its_last_digit() {
+    check(&[
+        (861234567890123.0, "0", "861234567890123"),
+        (6000000000000.0, "#,##0.00", "6,000,000,000,000.00"),
+        (1e15, "0", "1000000000000000"),
+        (999999999999999.0, "0", "999999999999999"),
+        (123456789.125, "0.00", "123456789.13"),
+        (4503599627370497.0, "0", "4503599627370500"),
+        // Past fifteen digits Excel shows zeros, and so does this.
+        (12345678901234567890.0, "0", "12345678901234600000"),
+        (0.1 + 0.2, "0.0000000000000000", "0.3000000000000000"),
+        (1e300, "0.0E+0", "1.0E+300"),
+    ]);
+}
+
+#[test]
+fn a_format_made_to_overflow_shows_something_and_does_not_crash() {
+    for code in ["0%%%%%E+00", "0%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%", "0,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,", "0.0E+0"] {
+        for value in [1e300, 1e-300, f64::MAX, f64::MIN_POSITIVE, -1e300] {
+            let _ = format_value(value, code, false);
+        }
+    }
+    assert_eq!(format_value(1e300, "0", false).len(), 301);
+}
+
 #[test]
 fn general_is_the_plain_number() {
     check(&[

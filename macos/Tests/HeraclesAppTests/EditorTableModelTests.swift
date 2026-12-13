@@ -582,3 +582,32 @@ struct TableEditTests {
         #expect(document.cell(from: "a", .next) == nil)
     }
 }
+
+/// Found by the final review: removing a block looked the whole note over
+/// twice for every place the caret can stop, which with a sheet in the note
+/// is thousands of times thousands.
+struct BigTableTests {
+    @Test func removingABlockBesideABigTableTakesNoTime() {
+        let cells = (0..<600).map { row in (0..<10).map { "r\(row)c\($0)" } }
+        let document = doc(p("a", "Above"), table("t", cells), p("z", "Below"))
+        let clock = ContinuousClock()
+        for id in ["z", "a"] {
+            var copy = document
+            var ids = BlockIDs.sequential()
+            var selection = EditorSelection.none
+            let taken = clock.measure { selection = copy.remove([id], ids: &ids) }
+            #expect(taken < .milliseconds(300), "removing \(id) took \(taken)")
+            #expect(copy.blocks.count == 2 && copy.block("t")?.children.count == 600)
+            #expect(selection != .none)
+        }
+    }
+
+    @Test func removingIsWhatItWasWhereTheCaretLands() {
+        // The same answers as before, by the quicker road.
+        var document = doc(p("a", "Above"), table("t", [["A", "B"]]), toggle("g", open: false, [p("h", "Head"), p("i", "Hidden")]), p("z", "Below"))
+        var ids = BlockIDs.sequential()
+        #expect(shape(document.remove(["g"], ids: &ids)) == "tr0c1|1")
+        #expect(shape(document.remove(["t"], ids: &ids)) == "a|5")
+        #expect(shape(document.remove(["a"], ids: &ids)) == "z|0")
+    }
+}

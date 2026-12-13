@@ -573,3 +573,59 @@ fn the_main_part_is_found_where_the_file_says_it_is() {
     let stored: Value = serde_json::from_str(&docx_to_doc(&bytes, &mut |_, _| None).unwrap().to_json()).unwrap();
     assert_eq!(stored["content"], json!([text("elsewhere")]));
 }
+
+// ─── What the final review found ────────────────────────────────────────────
+
+/// How many lists deep a block goes.
+fn list_depth(node: &Value) -> usize {
+    let inner = node["content"].as_array().map_or(0, |content| content.iter().map(list_depth).max().unwrap_or(0));
+    match node["type"].as_str() {
+        Some("bulletList" | "orderedList") => inner + 1,
+        _ => inner,
+    }
+}
+
+#[test]
+fn a_list_made_to_nest_without_end_is_held_to_nine_levels() {
+    // Each paragraph says it is one level deeper than the last. Word has
+    // nine levels. A file can say anything.
+    let rising = |count: u32| (0..count).map(|level| item(1, level, "x")).collect::<String>();
+    let value = blocks(Docx::new(&rising(200)).numbering(NUMBERING));
+    assert!(list_depth(&value[0]) <= 9, "{} deep", list_depth(&value[0]));
+
+    // Enough of them once ran the reader out of stack.
+    let value = blocks(Docx::new(&rising(20_000)).numbering(NUMBERING));
+    assert!(value.as_array().unwrap().iter().all(|block| list_depth(block) <= 9));
+    assert!(value.to_string().matches("\"x\"").count() == 20_000, "and every item is still there");
+}
+
+#[test]
+fn fields_and_notes_by_the_ten_thousand_are_read_in_time() {
+    // Fields that begin and never end, then text: every run once looked at
+    // every field that was open.
+    let open = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#;
+    let fields = p(&open.repeat(20_000)) + &p(&r("x").repeat(20_000));
+    let started = std::time::Instant::now();
+    let value = blocks(Docx::new(&fields));
+    assert!(started.elapsed().as_secs_f64() < 3.0, "{:?}", started.elapsed());
+    assert_eq!(value[0]["content"][0]["text"].as_str().map(str::len), Some(20_000));
+
+    // As many notes, each referred to once.
+    let references: String = (1..=10_000).map(|id| format!(r#"<w:r><w:footnoteReference w:id="{id}"/></w:r>"#)).collect();
+    let notes: String =
+        (1..=10_000).map(|id| format!(r#"<w:footnote w:id="{id}"><w:p><w:r><w:t>note {id}</w:t></w:r></w:p></w:footnote>"#)).collect();
+    let started = std::time::Instant::now();
+    let value = blocks(Docx::new(&p(&references)).footnotes(&notes));
+    assert!(started.elapsed().as_secs_f64() < 3.0, "{:?}", started.elapsed());
+    assert_eq!(value[2]["content"].as_array().unwrap().len(), 10_000);
+    assert_eq!(value[2]["content"][9_999]["content"][0]["content"][0]["text"], json!("note 10000"));
+}
+
+#[test]
+fn a_field_that_ends_after_many_that_never_did_still_ends() {
+    // Deeper than fields are followed, an end still closes the right one.
+    let open = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>X</w:instrText></w:r>"#;
+    let close = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    let body = p(&[open.repeat(100), close.repeat(100), r("after")].concat());
+    assert_eq!(blocks(Docx::new(&body)), json!([text("after")]));
+}

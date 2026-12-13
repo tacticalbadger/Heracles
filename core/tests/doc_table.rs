@@ -245,3 +245,39 @@ fn an_alignment_is_read_from_its_name() {
     assert_eq!(Align::from_name("justify"), None);
     assert_eq!(Align::Center.as_str(), "center");
 }
+
+// ─── What the final review found ────────────────────────────────────────────
+
+#[test]
+fn a_table_is_cut_where_its_text_passes_a_pages_allowance() {
+    use heracles_core::doc::table::PAGE_TABLE_TEXT;
+    assert_eq!(PAGE_TABLE_TEXT, 1024 * 1024);
+    // Four rows of two cells, 600,000 bytes of text to a row: one fits.
+    let long = "x".repeat(300_000);
+    let rows: Vec<Vec<Cell>> = (0..4).map(|_| vec![Cell::text(long.clone()), Cell::text(long.clone())]).collect();
+    let mut budget = TableBudget::page();
+    let blocks = as_json(table_blocks(rows, 4, &mut budget, "file"));
+
+    assert_eq!(blocks[0]["content"].as_array().unwrap().len(), 1);
+    assert_eq!(said(&blocks[1]), "Rows 2 to 4 of the file were left out. A page's tables hold 1 MB of text.");
+    assert_eq!(budget.left(), PAGE_CELLS - 2, "the cells that were kept are counted, and no others");
+}
+
+#[test]
+fn a_row_that_is_more_text_than_a_page_takes_is_left_out_and_said_so() {
+    let long = "x".repeat(700_000);
+    let rows = vec![vec![Cell::text(long.clone()), Cell::text(long)], row(&["a", "b"])];
+    let blocks = as_json(table_blocks(rows, 2, &mut TableBudget::page(), "sheet"));
+    assert_eq!(blocks.as_array().unwrap().len(), 1);
+    assert_eq!(said(&blocks[0]), "Rows 1 to 2 of the sheet were left out. A page's tables hold 1 MB of text.");
+}
+
+#[test]
+fn a_tables_true_size_can_be_given_as_numbers() {
+    use heracles_core::doc::table::{Extent, table_blocks_of};
+    // The reader kept two rows of fifty and counted the rest.
+    let blocks = as_json(table_blocks_of(grid(2, 50), Extent { rows: 3, columns: 200_001 }, &mut TableBudget::page(), "file"));
+    assert_eq!(blocks[0]["content"][0]["content"].as_array().unwrap().len(), 50);
+    assert_eq!(said(&blocks[1]), "Columns 51 to 200,001 of the file were left out. A table holds 50 columns.");
+    assert_eq!(said(&blocks[2]), "Row 3 of the file was left out. A page holds 10,000 cells of tables.");
+}

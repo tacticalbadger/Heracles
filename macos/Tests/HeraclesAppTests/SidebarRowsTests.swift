@@ -109,6 +109,34 @@ struct SidebarDropTests {
         SidebarLanding(parentID: parent, beforeID: before, shownIn: shown, shownAt: index)
     }
 
+    /// Where notes that are not in the library yet, files being imported,
+    /// would land.
+    private func landNew(in target: String?, at index: Int?) -> SidebarLanding? {
+        let row = target.flatMap { id in flattened(rows).first { $0.id == id } }
+        if target != nil, row == nil { return nil }
+        return SidebarDrop.landing(ofNewNotesIn: row, at: index, rows: rows, library: library)
+    }
+
+    @Test func newNotesLandWhereANoteWould() {
+        // On a row that holds notes: inside it. Between two rows: at the line.
+        #expect(landNew(in: "tree:section", at: nil) == landing("section", before: nil, in: "tree:section", at: nil))
+        #expect(landNew(in: "tree:page-b", at: nil) == landing("page-b", before: nil, in: "tree:page-b", at: nil))
+        #expect(landNew(in: "tree:section", at: 1) == landing("section", before: "page-b", in: "tree:section", at: 1))
+        #expect(landNew(in: "tree:section", at: 3) == landing("section", before: nil, in: "tree:section", at: 3))
+        // On a to-do list: beside it, after it.
+        #expect(landNew(in: "tree:list", at: nil) == landing("nb-1", before: "board", in: "tree:nb-1", at: 2))
+        // Between two notebooks: the end of the one above.
+        #expect(landNew(in: nil, at: 2) == landing("nb-1", before: nil, in: "tree:nb-1", at: nil))
+    }
+
+    @Test func newNotesDoNotLandOnAHeadingOrOutsideTheTree() {
+        #expect(landNew(in: "heading:favorites", at: nil) == nil)
+        #expect(landNew(in: "favorites:page-a", at: nil) == nil)
+        #expect(landNew(in: "archive:old", at: nil) == nil)
+        #expect(landNew(in: "trash:gone", at: nil) == nil)
+        #expect(landNew(in: nil, at: nil) == nil)
+    }
+
     @Test func betweenTwoRowsItGoesBeforeTheOneBelow() {
         #expect(land("loose", in: "tree:section", at: 1) == landing("section", before: "page-b", in: "tree:section", at: 1))
         #expect(land("loose", in: "tree:section", at: 0) == landing("section", before: "page-a", in: "tree:section", at: 0))

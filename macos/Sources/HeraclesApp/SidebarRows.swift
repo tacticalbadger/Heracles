@@ -77,6 +77,14 @@ enum SidebarDrop {
             : noteLanding(of: dragged, in: target, at: index, rows: rows, library: library)
     }
 
+    /// Where notes that are not in the library yet would land: files being
+    /// imported, let go at a place in the sidebar. They land where a page
+    /// dragged there would.
+    static func landing(ofNewNotesIn target: SidebarRow?, at index: Int?, rows: [SidebarRow], library: Library) -> SidebarLanding? {
+        if let target, target.place != .tree { return nil }
+        return noteLanding(of: nil, in: target, at: index, rows: rows, library: library)
+    }
+
     /// A notebook goes among the notebooks and nowhere else.
     private static func notebookLanding(of dragged: Note, in target: SidebarRow?, at index: Int?, rows: [SidebarRow]) -> SidebarLanding? {
         let notebooks = rows.indices.filter { rows[$0].note?.kind == .notebook }
@@ -95,8 +103,9 @@ enum SidebarDrop {
         return SidebarLanding(parentID: nil, beforeID: neighbour(at: place, in: rows, dragged: dragged), shownIn: nil, shownAt: place)
     }
 
+    /// `dragged` is `nil` for a note that is not in the library yet.
     private static func noteLanding(
-        of dragged: Note, in target: SidebarRow?, at index: Int?, rows: [SidebarRow], library: Library
+        of dragged: Note?, in target: SidebarRow?, at index: Int?, rows: [SidebarRow], library: Library
     ) -> SidebarLanding? {
         let parent: SidebarRow
         var place: Int?
@@ -124,7 +133,7 @@ enum SidebarDrop {
             place = nil
         }
         // Never inside itself, or inside anything under itself.
-        guard let into = parent.note, !library.path(to: into.id).contains(where: { $0.id == dragged.id }) else { return nil }
+        guard let into = parent.note, !library.path(to: into.id).contains(where: { $0.id == dragged?.id }) else { return nil }
         let shown = place.map { min(max($0, 0), parent.children.count) }
         let before = shown.flatMap { neighbour(at: $0, in: parent.children, dragged: dragged) }
         return SidebarLanding(parentID: into.id, beforeID: before, shownIn: parent.id, shownAt: shown)
@@ -133,9 +142,9 @@ enum SidebarDrop {
     /// The note a drop at `place` among `rows` goes before, or `nil` for the
     /// end. The rows still hold the dragged note: let go just above itself
     /// it stays where it is, which is before the row after it.
-    private static func neighbour(at place: Int, in rows: [SidebarRow], dragged: Note) -> String? {
+    private static func neighbour(at place: Int, in rows: [SidebarRow], dragged: Note?) -> String? {
         var place = place
-        if rows.indices.contains(place), rows[place].note?.id == dragged.id { place += 1 }
+        if let dragged, rows.indices.contains(place), rows[place].note?.id == dragged.id { place += 1 }
         // A heading is no neighbour: after the last notebook comes Archive.
         return rows.indices.contains(place) ? rows[place].note?.id : nil
     }

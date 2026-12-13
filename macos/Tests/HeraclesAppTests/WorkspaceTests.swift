@@ -111,6 +111,73 @@ struct WorkspaceTests {
         #expect(workspace.tree.activeNoteID == imported[1].id)
     }
 
+    @Test func theOpenPanelOffersWhatTheCoreReads() {
+        #expect(Workspace.importExtensions == importExtensions())
+        for kind in ["md", "html", "docx", "xlsx", "csv", "tsv"] {
+            #expect(Workspace.importExtensions.contains(kind), "\(kind)")
+        }
+    }
+
+    @Test func aCSVFileIsImportedAsAPageWithATable() throws {
+        let folder = directory.appendingPathComponent("files")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("Kit list.csv")
+        try "Item,Qty\nLantern,2\n".write(to: file, atomically: true, encoding: .utf8)
+
+        let imported = workspace.importFiles([file])
+
+        #expect(imported.map(\.title) == ["Kit list"])
+        #expect(workspace.tree.activeNoteID == imported[0].id)
+        let content = try #require(model.document(for: imported[0].id)?.content)
+        var ids = BlockIDs.sequential()
+        let document = try #require(EditorDocument(json: content, ids: &ids))
+        #expect(document.blocks.first?.kind == .table)
+        #expect(document.blocks.first?.table?.headerRow == true)
+        #expect(document.blocks.first?.children.map { $0.children.map(\.text.string) } == [["Item", "Qty"], ["Lantern", "2"]])
+        #expect(model.lastError == nil)
+    }
+
+    @Test func aFileThatIsNotWhatItsNameSaysIsNamedWithItsReason() throws {
+        let folder = directory.appendingPathComponent("files")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("Report.docx")
+        try "not a zip".write(to: file, atomically: true, encoding: .utf8)
+
+        #expect(workspace.importFiles([file]).isEmpty)
+        #expect(model.lastError == "Could not import Report.docx (not a Word document, or protected with a password)")
+    }
+
+    @Test func filesImportedBeforeANoteLandThereInOrder() throws {
+        let section = try #require(model.createNote(.section, in: notebook.id, title: "Travel"))
+        for title in ["Alpha", "Beta", "Gamma"] { _ = try #require(model.createNote(.page, in: section.id, title: title)) }
+        let beta = try #require(model.library.notebooks[0].children[0].children.first { $0.note.title == "Beta" }).note
+        let folder = directory.appendingPathComponent("files")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let one = folder.appendingPathComponent("One.md")
+        let two = folder.appendingPathComponent("Two.csv")
+        try "# One\n".write(to: one, atomically: true, encoding: .utf8)
+        try "a,b\n".write(to: two, atomically: true, encoding: .utf8)
+
+        let imported = workspace.importFiles([one, two], into: section.id, before: beta.id)
+
+        #expect(imported.map(\.title) == ["One", "Two"])
+        #expect(model.library.notebooks[0].children[0].children.map(\.note.title) == ["Alpha", "One", "Two", "Beta", "Gamma"])
+        #expect(workspace.tree.activeNoteID == imported[1].id)
+    }
+
+    @Test func filesImportedIntoANoteWithNoPlaceGivenGoToItsEnd() throws {
+        let section = try #require(model.createNote(.section, in: notebook.id, title: "Travel"))
+        _ = try #require(model.createNote(.page, in: section.id, title: "Alpha"))
+        let folder = directory.appendingPathComponent("files")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let one = folder.appendingPathComponent("One.md")
+        try "# One\n".write(to: one, atomically: true, encoding: .utf8)
+
+        workspace.importFiles([one], into: section.id)
+
+        #expect(model.library.notebooks[0].children[0].children.map(\.note.title) == ["Alpha", "One"])
+    }
+
     @Test func aFileThatCannotBeImportedIsNamedAndDoesNotStopTheOthers() throws {
         let folder = directory.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

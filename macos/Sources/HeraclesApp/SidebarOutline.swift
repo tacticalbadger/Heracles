@@ -37,6 +37,11 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     /// Asked to move a note: its id, the note it goes inside, and the
     /// neighbour it goes before.
     var move: @MainActor (_ id: String, _ parentID: String?, _ beforeID: String?) -> Void = { _, _, _ in }
+    /// Import files let go on the sidebar: under a note, before one of the
+    /// notes in it, or at its end.
+    var importFiles: @MainActor (_ files: [URL], _ parentID: String?, _ beforeID: String?) -> Void = { _, _, _ in }
+    /// The kinds of file the core reads, by extension.
+    private let importable = Set(importExtensions())
     /// Asked what the menu of a note's row holds, and told which entry was taken.
     var menuEntries: @MainActor (Note) -> [SidebarMenuEntry] = { _ in [] }
     var perform: @MainActor (SidebarAction) -> Void = { _ in }
@@ -73,8 +78,9 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         outlineView.backgroundColor = .clear
         outlineView.dataSource = self
         outlineView.delegate = self
-        // A note is moved, never copied, and only within the app.
-        outlineView.registerForDraggedTypes([.sidebarNote])
+        // A note is moved, never copied, and only within the app. A file
+        // from outside is imported where it is let go.
+        outlineView.registerForDraggedTypes([.sidebarNote, .fileURL])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
         outlineView.setDraggingSourceOperationMask([], forLocal: false)
         // One menu, filled for the row under the click each time it is asked for.
@@ -243,9 +249,33 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         return (dragged, landing)
     }
 
+    /// The files a drag carries that can be imported: those of a kind the
+    /// core reads, and no folders. None when the drag is of a note.
+    private func files(in info: any NSDraggingInfo) -> [URL] {
+        let pasteboard = info.draggingPasteboard
+        guard pasteboard.string(forType: .sidebarNote) == nil else { return [] }
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        return (urls ?? []).filter { url in
+            // A folder may have a name that ends like a file's.
+            let isFolder = url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            return !isFolder && importable.contains(url.pathExtension.lowercased())
+        }
+    }
+
+    /// Where files let go at a place the outline view proposes would land.
+    private func landing(ofFilesIn item: Any?, at index: Int) -> SidebarLanding? {
+        let place: Int? = index == NSOutlineViewDropOnItemIndex ? nil : index
+        return SidebarDrop.landing(ofNewNotesIn: (item as? SidebarItem)?.row, at: place, rows: rows, library: library)
+    }
+
     func outlineView(
         _ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int
     ) -> NSDragOperation {
+        if !files(in: info).isEmpty {
+            guard let landing = landing(ofFilesIn: item, at: index) else { return [] }
+            outlineView.setDropItem(landing.shownIn.flatMap { items[$0] }, dropChildIndex: landing.shownAt ?? NSOutlineViewDropOnItemIndex)
+            return .copy
+        }
         guard let landing = landing(of: info, in: item, at: index)?.landing else { return [] }
         // The line is drawn where the note will go, which is not always
         // where it is held: over a to-do list, it goes beside the list.
@@ -254,6 +284,14 @@ final class SidebarOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     }
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        let dropped = files(in: info)
+        if !dropped.isEmpty {
+            guard let landing = landing(ofFilesIn: item, at: index) else { return false }
+            // What they land in is opened, so that they are seen to arrive.
+            if let into = landing.shownIn { open(into) }
+            importFiles(dropped, landing.parentID, landing.beforeID)
+            return true
+        }
         guard let (dragged, landing) = landing(of: info, in: item, at: index) else { return false }
         // What it lands in is opened, so that it is seen to arrive.
         if let into = landing.shownIn.flatMap({ items[$0] }) {
@@ -387,6 +425,7 @@ struct SidebarOutline: NSViewRepresentable {
     let menuEntries: @MainActor (Note) -> [SidebarMenuEntry]
     let perform: @MainActor (SidebarAction) -> Void
     let move: @MainActor (_ id: String, _ parentID: String?, _ beforeID: String?) -> Void
+    var importFiles: @MainActor (_ files: [URL], _ parentID: String?, _ beforeID: String?) -> Void = { _, _, _ in }
 
     func makeCoordinator() -> SidebarOutlineController {
         SidebarOutlineController()
@@ -403,6 +442,7 @@ struct SidebarOutline: NSViewRepresentable {
         controller.menuEntries = menuEntries
         controller.perform = perform
         controller.move = move
+        controller.importFiles = importFiles
         controller.show(library, selected: selection.wrappedValue)
     }
 }

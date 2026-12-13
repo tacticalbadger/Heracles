@@ -344,6 +344,128 @@ struct SidebarOutlineMenuTests {
 /// land, and the drop itself.
 @MainActor
 struct SidebarDraggingTests {
+    // MARK: Files
+
+    /// A drag of files, as one out of the Finder.
+    private func drag(files: [URL]) -> DragStandIn {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("heracles-drag-\(UUID().uuidString)"))
+        pasteboard.clearContents()
+        pasteboard.writeObjects(files.map { $0 as NSURL })
+        return DragStandIn(pasteboard)
+    }
+
+    /// Files in a folder of the test's own, each with a line in it.
+    private func files(_ names: [String]) throws -> [URL] {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("heracles-sidebar-files-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return try names.map { name in
+            let file = folder.appendingPathComponent(name)
+            if name.hasSuffix("/") {
+                try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+            } else {
+                try "a,b\n".write(to: file, atomically: true, encoding: .utf8)
+            }
+            return file
+        }
+    }
+
+    @Test func aFileHeldOverTheSidebarIsACopyAndTheLineShowsWhereItLands() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        var asked: [(files: [URL], parent: String?, before: String?)] = []
+        harness.controller.importFiles = { asked.append(($0, $1, $2)) }
+        let dragged = try files(["Kit.csv"])
+        let section = try harness.item(.tree, harness.travel)
+        harness.controller.open(section.row.id)
+
+        // Between Alpha and Beta.
+        let result = harness.drop(drag(files: dragged), on: section, at: 1)
+
+        #expect(result.offered == .copy)
+        #expect(result.taken)
+        #expect(asked.count == 1)
+        #expect(asked.first?.files == dragged)
+        #expect(asked.first?.parent == harness.travel.id)
+        #expect(asked.first?.before == harness.beta.id)
+    }
+
+    @Test func aFileLetGoOnASectionIsImportedIntoItAndTheSectionOpens() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        var asked: [(files: [URL], parent: String?, before: String?)] = []
+        harness.controller.importFiles = { asked.append(($0, $1, $2)) }
+        let dragged = try files(["Report.docx", "Sums.XLSX"])
+        let section = try harness.item(.tree, harness.travel)
+        #expect(!harness.outline.isItemExpanded(section))
+
+        let result = harness.drop(drag(files: dragged), on: section)
+
+        #expect(result.offered == .copy && result.taken)
+        #expect(asked.first?.files == dragged, "in the order the drag gives them")
+        #expect(asked.first?.parent == harness.travel.id)
+        #expect(asked.first?.before == nil)
+        #expect(harness.outline.isItemExpanded(try harness.item(.tree, harness.travel)), "what it lands in is opened")
+    }
+
+    @Test func aFileLetGoOnAToDoListLandsBesideIt() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        var asked: [(files: [URL], parent: String?, before: String?)] = []
+        harness.controller.importFiles = { asked.append(($0, $1, $2)) }
+
+        let result = harness.drop(drag(files: try files(["Kit.csv"])), on: try harness.item(.tree, harness.chores))
+
+        #expect(result.offered == .copy && result.taken)
+        #expect(asked.first?.parent == harness.notebook.id)
+    }
+
+    @Test func filesTheCoreDoesNotReadAndFoldersAreNotTaken() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        var asked = 0
+        harness.controller.importFiles = { _, _, _ in asked += 1 }
+        let section = try harness.item(.tree, harness.travel)
+
+        let refused = harness.drop(drag(files: try files(["Archive.zip", "Folder.csv/", "Movie.mov"])), on: section)
+        #expect(refused.offered == [] && !refused.taken)
+        #expect(asked == 0)
+
+        // Among files it reads and files it does not, it takes the ones it reads.
+        var taken: [URL] = []
+        harness.controller.importFiles = { files, _, _ in taken = files }
+        let mixed = try files(["Archive.zip", "Kit.csv"])
+        let some = harness.drop(drag(files: mixed), on: section)
+        #expect(some.offered == .copy && some.taken)
+        #expect(taken == [mixed[1]])
+    }
+
+    @Test func aDragOfFilesAndADragOfANoteDoNotMeet() throws {
+        let harness = try SidebarHarness()
+        harness.show()
+        var imports = 0
+        var moves = 0
+        harness.controller.importFiles = { _, _, _ in imports += 1 }
+        let move = harness.controller.move
+        harness.controller.move = { id, parent, before in
+            moves += 1
+            move(id, parent, before)
+        }
+        let section = try harness.item(.tree, harness.travel)
+        harness.controller.open(section.row.id)
+
+        // A note's drag still moves it, and imports nothing.
+        let note = harness.drop(DragStandIn(harness.gamma.id, as: .sidebarNote), on: section, at: 0)
+        #expect(note.offered == .move && note.taken)
+        #expect(moves == 1 && imports == 0)
+        // A file's drag never moves a note.
+        harness.drop(drag(files: try files(["Kit.csv"])), on: try harness.item(.tree, harness.travel))
+        #expect(moves == 1 && imports == 1)
+        // Nor does a file dropped where nothing may land do anything.
+        let nowhere = harness.drop(drag(files: try files(["Kit.csv"])), on: nil)
+        #expect(nowhere.offered == [] && !nowhere.taken)
+        #expect(imports == 1)
+    }
+
     @Test func aPageDraggedBetweenTwoOthersLandsThere() throws {
         let harness = try SidebarHarness()
         harness.show()
@@ -466,7 +588,8 @@ struct SidebarDraggingTests {
         // Not as text: dropped on a text field, it types nothing.
         #expect(drag.pasteboard.string(forType: .string) == nil)
         #expect(NSPasteboard.PasteboardType.sidebarNote.rawValue == "com.heracles.notes.sidebar-note")
-        #expect(harness.outline.registeredDraggedTypes == [.sidebarNote])
+        // Beside its own notes, the sidebar takes files, which it imports.
+        #expect(Set(harness.outline.registeredDraggedTypes) == [.sidebarNote, .fileURL])
         // A drop is shown the way a sidebar shows one: the row it goes in lit, or a line between two.
         #expect(harness.outline.draggingDestinationFeedbackStyle == .sourceList)
     }

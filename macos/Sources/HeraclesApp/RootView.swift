@@ -22,7 +22,10 @@ public struct RootView: View {
     public var body: some View {
         @Bindable var model = model
         NavigationSplitView {
-            SidebarView(selection: sidebarSelection, searchText: $searchText)
+            SidebarView(
+                selection: sidebarSelection, searchText: $searchText,
+                importFiles: { files, parent, before in workspace.importFiles(files, into: parent, before: before) }
+            )
                 .navigationSplitViewColumnWidth(min: 200, ideal: 260)
                 .toolbar {
                     ToolbarItem {

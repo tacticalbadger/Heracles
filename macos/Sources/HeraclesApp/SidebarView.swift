@@ -38,6 +38,8 @@ struct SidebarView: View {
     @Binding var searchText: String
     @State private var renaming: Note?
     @State private var newTitle = ""
+    /// Import files let go on the sidebar, where they were let go.
+    var importFiles: @MainActor (_ files: [URL], _ parentID: String?, _ beforeID: String?) -> Void = { _, _, _ in }
 
     private var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -52,7 +54,7 @@ struct SidebarView: View {
                 // search covers it, so that what was open in it stays open.
                 SidebarOutline(
                     library: model.library, selection: $selection, menuEntries: menuEntries, perform: actions.perform,
-                    move: { model.move($0, to: $1, before: $2) }
+                    move: { model.move($0, to: $1, before: $2) }, importFiles: importFiles
                 )
                 .opacity(isSearching ? 0 : 1)
                 .allowsHitTesting(!isSearching)

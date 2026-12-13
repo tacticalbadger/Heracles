@@ -206,16 +206,25 @@ public final class Workspace {
 
     // MARK: Import and export
 
-    /// Import Markdown and HTML files as pages, and show the last one.
+    /// The kinds of file that can be imported, by extension: whatever the
+    /// core reads.
+    public static var importExtensions: [String] { HeraclesCore.importExtensions() }
+
+    /// Import files as pages, and show the last one. They go inside
+    /// `parentID`, before `siblingID` when one is given and otherwise at
+    /// the end. With no parent given they go where a new note would.
     @discardableResult
-    public func importFiles(_ files: [URL]) -> [Note] {
-        let parent = parentForNewNotes
+    public func importFiles(_ files: [URL], into parentID: String? = nil, before siblingID: String? = nil) -> [Note] {
+        let parent = parentID ?? parentForNewNotes
         var imported: [Note] = []
         var refused: [String] = []
         for file in files {
             // One that cannot be read does not stop the others.
             do {
-                imported.append(try model.store.importFile(path: file.path, parentId: parent))
+                let note = try model.store.importFile(path: file.path, parentId: parent)
+                imported.append(note)
+                // Each goes before the same neighbour, so they stay in order.
+                if let siblingID { model.move(note.id, to: note.parentId, before: siblingID) }
             } catch {
                 refused.append("\(file.lastPathComponent) (\(AppModel.words(for: error)))")
             }
@@ -242,8 +251,7 @@ public final class Workspace {
         panel.prompt = "Import"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        let extensions = ["md", "markdown", "mdown", "mkd", "mkdn", "txt", "html", "htm"]
-        panel.allowedContentTypes = extensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = Self.importExtensions.compactMap { UTType(filenameExtension: $0) }
         if panel.runModal() == .OK {
             importFiles(panel.urls)
         }

@@ -304,4 +304,79 @@ final class WhiteboardCanvasView: NSView {
         controller?.canvasDidFocus()
         return true
     }
+
+    // MARK: The mouse
+
+    private func boardPoint(_ event: NSEvent) -> CGPoint {
+        convert(event.locationInWindow, from: nil)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        controller?.pointerDown(at: boardPoint(event), modifiers: event.modifierFlags, clicks: event.clickCount)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        controller?.pointerDragged(to: boardPoint(event), modifiers: event.modifierFlags)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        controller?.pointerUp(at: boardPoint(event), modifiers: event.modifierFlags)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        // With Command the wheel zooms, about the place under the pointer.
+        guard event.modifierFlags.contains(.command), let controller else {
+            super.scrollWheel(with: event)
+            return
+        }
+        controller.scrollZoom(by: event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.01 : 0.1), at: boardPoint(event))
+    }
+
+    // MARK: The keyboard
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49, event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+            // Space held: a drag moves the canvas.
+            controller?.isSpaceDown = true
+            return
+        }
+        if controller?.keyDown(event) != true { super.keyDown(with: event) }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49 { controller?.isSpaceDown = false }
+        super.keyUp(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        controller?.isSpaceDown = false
+        return true
+    }
+
+    // The Edit menu's items arrive here by the chain of responders, while
+    // the canvas has the keyboard.
+    @objc func copy(_ sender: Any?) { controller?.perform(.copy) }
+    @objc func cut(_ sender: Any?) { controller?.perform(.cut) }
+    @objc func paste(_ sender: Any?) { controller?.perform(.paste) }
+    @objc func delete(_ sender: Any?) { controller?.perform(.delete) }
+    @objc func undo(_ sender: Any?) { controller?.perform(.undo) }
+    @objc func redo(_ sender: Any?) { controller?.perform(.redo) }
+    override func selectAll(_ sender: Any?) { controller?.perform(.selectAll) }
+}
+
+extension WhiteboardCanvasView: NSUserInterfaceValidations {
+    func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        guard let controller else { return false }
+        switch item.action {
+        case #selector(copy(_:)): return controller.canPerform(.copy)
+        case #selector(cut(_:)): return controller.canPerform(.cut)
+        case #selector(paste(_:)): return controller.canPerform(.paste)
+        case #selector(delete(_:)): return controller.canPerform(.delete)
+        case #selector(undo(_:)): return controller.canPerform(.undo)
+        case #selector(redo(_:)): return controller.canPerform(.redo)
+        case #selector(selectAll(_:)): return controller.canPerform(.selectAll)
+        default: return true
+        }
+    }
 }

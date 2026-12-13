@@ -229,4 +229,50 @@ extension BoardItem.Kind {
         if case .unknown = self { return true }
         return false
     }
+
+    var isArrow: Bool {
+        if case .arrow = self { return true }
+        return false
+    }
+
+    var isCard: Bool {
+        if case .card = self { return true }
+        return false
+    }
+
+    /// The colour of a card. `nil` for a card with none, and for what is
+    /// not a card.
+    var cardColor: BoardColor? {
+        if case .card(_, let color, _) = self { return color }
+        return nil
+    }
+
+    /// True for what has an inside: what an arrow can join, and what
+    /// other things are lined up with.
+    var isSolid: Bool {
+        switch self {
+        case .card, .link, .shape: true
+        case .arrow, .ink, .unknown: false
+        }
+    }
+}
+
+extension BoardDocument {
+    /// The words in some blocks, a block to a line: what a copy of cards
+    /// gives to an app that takes text.
+    static func plainText(of blocks: [JSONValue]) -> String {
+        func words(_ node: JSONValue) -> String {
+            if node["type"]?.stringValue == "text" { return node["text"]?.stringValue ?? "" }
+            if node["type"]?.stringValue == "hardBreak" { return "\n" }
+            return (node["content"]?.arrayValue ?? []).map(words).joined()
+        }
+        func lines(_ node: JSONValue) -> [String] {
+            let children = node["content"]?.arrayValue ?? []
+            // A block whose children are text is a line. Any other block is
+            // the lines of the blocks inside it.
+            let isLine = children.contains { ["text", "hardBreak"].contains($0["type"]?.stringValue ?? "") }
+            return isLine ? [words(node)] : children.flatMap(lines)
+        }
+        return blocks.flatMap(lines).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
 }

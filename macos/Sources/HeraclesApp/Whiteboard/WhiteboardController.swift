@@ -62,6 +62,20 @@ final class WhiteboardController: NSObject {
     var box: CGRect? { didSet { overlay.needsDisplay = true } }
     var joinTarget: String? { didSet { overlay.needsDisplay = true } }
 
+    /// What a press of the mouse has begun, until it is let go.
+    @ObservationIgnored var drag = BoardDrag.none
+    /// Space is held: a drag moves the canvas.
+    @ObservationIgnored var isSpaceDown = false
+    /// The arrow keys are being pressed one after another: one step.
+    @ObservationIgnored var isNudging = false
+    /// The clipboard that Copy, Cut and Paste use: the system's, unless a
+    /// test says otherwise.
+    @ObservationIgnored var pasteboard = NSPasteboard.general
+    /// How many times the same copy has been pasted, so that each lands
+    /// further on than the last, and the clipboard it was counted for.
+    @ObservationIgnored var pasteCount = 0
+    @ObservationIgnored var pasteChange = -1
+
     @ObservationIgnored let newID: () -> String
     @ObservationIgnored private var views: [String: BoardItemView] = [:]
     /// The part of the board the canvas has room for.
@@ -122,6 +136,7 @@ final class WhiteboardController: NSObject {
     /// shown, and the host told. A change that changes nothing is no step.
     func change(_ work: (inout BoardDocument) -> Void) {
         guard isEditable else { return }
+        isNudging = false
         let before = document
         work(&document)
         guard document != before else { return }
@@ -141,14 +156,24 @@ final class WhiteboardController: NSObject {
     var canRedo: Bool { history.canRedo }
 
     func undo() {
+        isNudging = false
         guard isEditable, let before = history.undo(from: document) else { return }
         document = before
         afterChange()
     }
 
     func redo() {
+        isNudging = false
         guard isEditable, let after = history.redo(from: document) else { return }
         document = after
+        afterChange()
+    }
+
+    /// Put a whole board in place of this one, as part of a step begun
+    /// already: what a drag does at each move of the pointer.
+    func setWithinStep(_ changed: BoardDocument) {
+        guard isEditable, changed != document else { return }
+        document = changed
         afterChange()
     }
 
@@ -178,6 +203,7 @@ final class WhiteboardController: NSObject {
         let present = ids.filter { document.item($0).map { !$0.kind.isUnknown } ?? false }
         let whole = document.withGroups(present)
         guard whole != selection else { return }
+        isNudging = false
         selection = whole
         overlay.needsDisplay = true
     }
@@ -366,6 +392,15 @@ final class WhiteboardController: NSObject {
         // What was in view stays in view.
         if !visible.isEmpty { canvas.scroll(visible.origin) }
         canvas.needsDisplay = true
+    }
+
+    /// Move what is in view by this much of the board.
+    func pan(by delta: CGSize) {
+        let visible = visibleBoard
+        let origin = CGPoint(x: visible.minX + delta.width, y: visible.minY + delta.height)
+        fitExtent(covering: CGRect(origin: origin, size: visible.size))
+        canvas.scroll(origin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     /// Scroll so that a point of the board is in the middle of the pane.

@@ -15,7 +15,6 @@ extension WhiteboardController {
         }
     }
 
-    /// Where the handles of what is selected are, for the view that draws
-    /// them. Filled in with the pointer.
-    func handlePoints() -> [CGPoint] { [] }
+    /// Begin typing in a card. (Filled in with the part on cards.)
+    func beginEditing(_ cardID: String, at point: CGPoint? = nil) {}
 }

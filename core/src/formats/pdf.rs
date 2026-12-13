@@ -14,19 +14,41 @@ use crate::doc::table::grouped;
 use crate::doc::{BLOCK_ID_ATTR, Document, Node};
 use crate::formats::Pages;
 
-/// The most text kept from one PDF. Some thousands of pages. The file is
-/// kept whole whatever its text, and what is past this is not searched.
+/// The most text kept from one PDF, counted as what it costs to keep: its
+/// letters, and `LINE_COST` and `PARAGRAPH_COST` for each line and
+/// paragraph. Some thousands of pages. The file is kept whole whatever its
+/// text, and what is past this is not searched.
 pub const MAX_PDF_TEXT: usize = 16 * 1024 * 1024;
 
-/// The most text kept from one page: twenty times the fullest page there
-/// is. It bounds what a PDF made to do harm can put on one.
+/// The most text kept from one page, counted the same way: many times the
+/// fullest page there is. It bounds what a PDF made to do harm can put on
+/// one.
 pub const MAX_PDF_PAGE_TEXT: usize = 256 * 1024;
 
-/// The most text in a page made from a PDF, and the most of the PDF's pages
-/// in one. A note is saved whole, so a page past these is slow to type in.
-/// Set from a measure of the editor: see `PDFTextLimitTests` in the Mac app.
+/// The most text in a page made from a PDF, counted the same way, and the
+/// most of the PDF's pages in one. A note is saved whole, so a page past
+/// these is slow to type in. Set from a measure of the editor: see
+/// `PDFTextLimitTests` in the Mac app.
 pub const MADE_PAGE_TEXT: usize = 1024 * 1024;
 pub const MADE_PAGE_PAGES: usize = 200;
+
+/// What a line of a PDF's text costs to keep beyond its letters, and a
+/// paragraph beyond its lines: about what each takes in the stored
+/// document. The allowances above are counted in letters and these, so
+/// that they bound what is kept whatever the shape of the text. A PDF can
+/// say that one glyph is a letter and two line ends, and so make a page of
+/// a hundred thousand paragraphs of one letter out of a few kilobytes.
+pub const LINE_COST: usize = 48;
+pub const PARAGRAPH_COST: usize = 112;
+
+/// The most paragraphs kept from one page of a PDF. Past it, an empty line
+/// is a line break and not a new paragraph: every word is kept, in fewer
+/// blocks. An editor has a view for each block.
+pub const MAX_PAGE_PARAGRAPHS: usize = 100;
+
+/// The most blocks in a page made from a PDF: 200 of its pages of one
+/// paragraph each, with the dividers between them.
+pub const MADE_PAGE_BLOCKS: usize = 400;
 
 /// On the first block of each page of the PDF: the page's number, from 1.
 pub const PDF_PAGE_ATTR: &str = "pdfPage";
@@ -56,8 +78,9 @@ pub fn pdf_text_document(pages: &[String]) -> Option<Document> {
     (!blocks.is_empty()).then(|| Document { root: Node::new("doc").with_content(blocks) })
 }
 
-/// One page's text as paragraphs, reading no more than `allowance` bytes of
-/// it, and how many bytes of text they hold.
+/// One page's text as paragraphs, keeping no more than `allowance` of it
+/// as counted by what it costs to keep, and how much of the allowance was
+/// used.
 fn paragraphs(page: &str, allowance: usize) -> (Vec<Node>, usize) {
     // Cut first, so that what follows is never more work than the allowance.
     let mut end = allowance.min(page.len());
@@ -67,38 +90,69 @@ fn paragraphs(page: &str, allowance: usize) -> (Vec<Node>, usize) {
     let page = page[..end].replace("\r\n", "\n").replace('\r', "\n");
 
     let mut paragraphs = Vec::new();
-    let mut kept = 0;
+    let mut used = 0;
     let mut lines: Vec<Node> = Vec::new();
-    for line in page.split('\n').chain([""]) {
+    for line in page.split('\n') {
         let line: String = line.chars().filter(|ch| !ch.is_control() || *ch == '\t').collect();
-        let line = line.trim_end();
+        let mut line = line.trim_end();
         if line.trim_start().is_empty() {
-            if !lines.is_empty() {
+            // A new paragraph, unless the page has all it may have: then
+            // the lines that follow are more lines of the last one.
+            if !lines.is_empty() && paragraphs.len() + 1 < MAX_PAGE_PARAGRAPHS {
                 paragraphs.push(Node::new("paragraph").with_content(std::mem::take(&mut lines)));
             }
             continue;
         }
+        let cost = LINE_COST + if lines.is_empty() { PARAGRAPH_COST } else { 0 };
+        if used + cost >= allowance {
+            break;
+        }
+        // The last line that fits may fit in part.
+        let room = allowance - used - cost;
+        let whole = line.len() <= room;
+        if !whole {
+            let mut cut = room;
+            while !line.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            line = &line[..cut];
+            if line.is_empty() {
+                break;
+            }
+        }
         if !lines.is_empty() {
             lines.push(Node::new("hardBreak"));
         }
-        kept += line.len();
+        used += cost + line.len();
         lines.push(Node::text(line, Vec::new()));
+        if !whole {
+            break;
+        }
     }
-    (paragraphs, kept)
+    if !lines.is_empty() {
+        paragraphs.push(Node::new("paragraph").with_content(lines));
+    }
+    (paragraphs, used)
 }
 
 /// The page made from a PDF's document, or for a PDF with more text than a
 /// page should hold, an empty page and the pages to go inside it.
 pub fn made_pages(document: &Document) -> Pages {
-    made_pages_within(document, MADE_PAGE_TEXT, MADE_PAGE_PAGES)
+    made_pages_within(document, MADE_PAGE_TEXT, MADE_PAGE_PAGES, MADE_PAGE_BLOCKS)
 }
 
-/// `made_pages`, with the most text and the most of the PDF's pages that
-/// one made page may hold.
-pub fn made_pages_within(document: &Document, text: usize, pages: usize) -> Pages {
+/// `made_pages`, with the most text (counted as what it costs to keep), the
+/// most of the PDF's pages and the most blocks that one made page may
+/// hold. A made page always holds at least one page of the PDF.
+pub fn made_pages_within(document: &Document, text: usize, pages: usize, blocks: usize) -> Pages {
     let mut runs: Vec<Run> = Vec::new();
     for page in pdf_pages(document) {
-        let fits = runs.last().is_some_and(|run| run.pages < pages && run.bytes.saturating_add(page.bytes) <= text);
+        let fits = runs.last().is_some_and(|run| {
+            // The divider that goes before it is a block too.
+            run.pages < pages
+                && run.bytes.saturating_add(page.bytes) <= text
+                && run.blocks.len().saturating_add(page.blocks.len()) < blocks
+        });
         if !fits {
             runs.push(Run { first: page.number, last: page.number, pages: 0, bytes: 0, blocks: Vec::new() });
         }
@@ -131,7 +185,8 @@ pub fn made_pages_within(document: &Document, text: usize, pages: usize) -> Page
     Pages { document: Document::empty(), children }
 }
 
-/// One page of the PDF, as its blocks in the kept document.
+/// One page of the PDF, as its blocks in the kept document, and what they
+/// cost to keep.
 struct PdfPage {
     number: usize,
     blocks: Vec<Node>,
@@ -158,8 +213,9 @@ fn pdf_pages(document: &Document) -> Vec<PdfPage> {
             // The divider before a page belongs between pages, not to one.
             if let Some(before) = pages.last_mut()
                 && before.blocks.last().is_some_and(|last| last.kind == "horizontalRule")
+                && let Some(divider) = before.blocks.pop()
             {
-                before.blocks.pop();
+                before.bytes -= weight(&divider);
             }
             pages.push(PdfPage { number: number as usize, blocks: Vec::new(), bytes: 0 });
         } else if pages.is_empty() {
@@ -171,7 +227,7 @@ fn pdf_pages(document: &Document) -> Vec<PdfPage> {
         let page = pages.last_mut().expect("a page was just made if there was none");
         let mut block = block.clone();
         forget(&mut block);
-        page.bytes += text_bytes(&block);
+        page.bytes += weight(&block);
         page.blocks.push(block);
     }
     pages
@@ -183,6 +239,11 @@ fn forget(node: &mut Node) {
     node.content.iter_mut().for_each(forget);
 }
 
-fn text_bytes(node: &Node) -> usize {
-    node.text.as_ref().map_or(0, String::len) + node.content.iter().map(text_bytes).sum::<usize>()
+/// What a block costs to keep: its letters, and a charge for each line of
+/// text and for the block itself.
+fn weight(block: &Node) -> usize {
+    fn lines(node: &Node) -> usize {
+        node.text.as_ref().map_or(0, |text| LINE_COST + text.len()) + node.content.iter().map(lines).sum::<usize>()
+    }
+    PARAGRAPH_COST + lines(block)
 }

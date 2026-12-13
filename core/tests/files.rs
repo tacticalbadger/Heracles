@@ -500,3 +500,29 @@ fn the_last_note_in_its_parent_gets_its_page_after_it() {
     setup.store.page_from_pdf(&pdf.id).unwrap();
     assert_eq!(setup.children(&setup.notebook().id), ["a", "a (text)", "a (text)"]);
 }
+
+// A PDF made to do harm: a few kilobytes that say each page holds a
+// hundred thousand paragraphs of one letter.
+
+#[test]
+fn a_pdf_whose_text_is_mostly_line_ends_is_kept_small_and_makes_pages_that_can_be_opened() {
+    let setup = setup();
+    let page = "a\n\n".repeat(100_000);
+    let pages = vec![page; 64];
+    let source = setup.pdf("hostile.pdf", "x");
+    let pdf = setup.store.import_pdf(&source, None, PdfText { pages, copyable: true }).unwrap();
+
+    let stored = setup.store.get_document(&pdf.id).unwrap().unwrap().content.len();
+    assert!(stored <= 24 * 1024 * 1024, "the note's document is {stored} bytes");
+
+    let made = setup.store.page_from_pdf(&pdf.id).unwrap();
+    let inside: Vec<Note> =
+        setup.store.list_notes().unwrap().into_iter().filter(|note| note.parent_id.as_deref() == Some(made.id.as_str())).collect();
+    assert!(!inside.is_empty());
+    for page in &inside {
+        let content = setup.store.get_document(&page.id).unwrap().unwrap().content;
+        assert!(content.len() <= 2 * 1024 * 1024, "{} is {} bytes", page.title, content.len());
+        let blocks = serde_json::from_str::<serde_json::Value>(&content).unwrap()["content"].as_array().map_or(0, Vec::len);
+        assert!(blocks <= 400, "{} has {blocks} blocks", page.title);
+    }
+}

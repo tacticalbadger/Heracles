@@ -69,6 +69,22 @@ struct PDFReadingTests {
         #expect(reading.pages.count < 5)
     }
 
+    @Test func aPageIsCutBeforeItIsHandedOver() throws {
+        // The core keeps no more than this of a page. A PDF of a few
+        // kilobytes can say its one page holds megabytes of text, and none
+        // of that should cross to the core to be thrown away there.
+        #expect(PDFReader.pageLimit == 256 * 1024)
+        let reading = try #require(PDFReader.read(try files.write(), pageLimit: 20))
+        #expect(reading.pages.count == 3)
+        #expect(reading.pages.allSatisfy { $0.utf8.count <= 20 })
+        #expect(reading.pages[0] == "Ferry timetable\nMorn")
+        // The cut never falls inside a letter.
+        #expect(PDFReader.cut("ééééé", toBytes: 5) == "éé")
+        #expect(PDFReader.cut("ferry", toBytes: 5) == "ferry")
+        #expect(PDFReader.cut("ferry", toBytes: 0) == "")
+        #expect(PDFReader.cut("👨‍👩‍👧 family", toBytes: 6) == "", "nor inside one that is several joined")
+    }
+
     @Test func aPageWithNothingOnItKeepsItsPlace() throws {
         let reading = try #require(PDFReader.read(try files.write(pages: [["One"], [], ["Three"]])))
         #expect(reading.pages.count == 3)

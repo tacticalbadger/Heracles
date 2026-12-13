@@ -6,8 +6,14 @@ import Testing
 @testable import HeraclesApp
 
 /// How long the largest page a PDF can make takes in the editor: the most
-/// of a PDF's pages that go in one made page, with the most text
-/// (`MADE_PAGE_PAGES` and `MADE_PAGE_TEXT` in the core's `formats/pdf.rs`).
+/// of a PDF's pages that go in one made page, with the most text and the
+/// most blocks (`MADE_PAGE_PAGES`, `MADE_PAGE_TEXT` and `MADE_PAGE_BLOCKS`
+/// in the core's `formats/pdf.rs`).
+///
+/// The most text is counted as what it costs to keep: its letters, and a
+/// charge for each line and each paragraph. So the page is measured in
+/// several shapes: long lines as a book has, and short ones as an index,
+/// a listing or a table has, where the same megabyte is far more lines.
 ///
 /// A note is saved whole a third of a second after typing stops, on the
 /// thread that draws, so the save is what the limits are set by, as it is
@@ -21,6 +27,10 @@ struct PDFTextLimitTests {
     /// at them is the core's own.
     private static let pages = 200
     private static let text = 1024 * 1024
+    private static let blocks = 400
+    /// What the core charges for a line and for a paragraph.
+    private static let lineCost = 48
+    private static let paragraphCost = 112
 
     private func fastest(of times: Int = 5, _ work: () -> Void) -> Duration {
         let clock = ContinuousClock()
@@ -31,10 +41,19 @@ struct PDFTextLimitTests {
         Double(duration.components.seconds) * 1_000 + Double(duration.components.attoseconds) / 1e15
     }
 
-    /// A page of a PDF as PDFKit reads one: lines of about eighty letters.
-    private func page(_ number: Int, bytes: Int) -> String {
-        let line = "Page \(number): the ferry sails at nine from the harbour and is back by dark, weather allowing."
-        return Array(repeating: line, count: max(1, bytes / (line.utf8.count + 1))).joined(separator: "\n")
+    /// A page of a PDF as PDFKit reads one: lines of `letters` letters, as
+    /// many as cost `cost` to keep.
+    private func page(_ number: Int, letters: Int, cost: Int) -> String {
+        let words = "Page \(number): the ferry sails at nine from the harbour and is back by dark, weather allowing. "
+        let line = String(String(repeating: words, count: letters / words.count + 1).prefix(letters)).trimmingCharacters(in: .whitespaces)
+        let count = max(1, (cost - Self.paragraphCost) / (line.utf8.count + Self.lineCost))
+        return Array(repeating: line, count: count).joined(separator: "\n")
+    }
+
+    /// 200 pages that together cost just under what one made page may.
+    private func fullPages(letters: Int) -> [String] {
+        let each = (Self.text - 8_192) / Self.pages
+        return (1...Self.pages).map { page($0, letters: letters, cost: each) }
     }
 
     /// Measure the page made from a PDF whose pages have this text.
@@ -61,7 +80,8 @@ struct PDFTextLimitTests {
         }
         let editor = try #require(harness).editor
         let blocks = editor.document.blocks
-        #expect(blocks.count == pages.count * 2 - 1, "a paragraph for each page and a divider between")
+        #expect(blocks.count <= Self.blocks)
+        #expect(blocks.count >= pages.count * 2 - 1, "at least a paragraph for each page and a divider between")
 
         // The two halves of a save: the editor writes the note, the core keeps it.
         var written = ""
@@ -74,7 +94,7 @@ struct PDFTextLimitTests {
         }
 
         // What a person does in it.
-        let middle = try #require(blocks[blocks.count / 2 - (blocks.count / 2) % 2].kind == .paragraph ? blocks[blocks.count / 2 - (blocks.count / 2) % 2] : nil)
+        let middle = try #require(blocks[(blocks.count / 2)...].first { $0.kind == .paragraph })
         editor.select(.caret(middle.id, 0))
         let typing = fastest {
             harness?.type("x")
@@ -86,7 +106,8 @@ struct PDFTextLimitTests {
         }
 
         let line = { (name: String, time: Duration) in "\(name) \(String(format: "%.1f", self.milliseconds(time))) ms" }
-        print("PDF TEXT LIMIT \(name): \(pages.count) pages, \(written.utf8.count / 1_000) KB: "
+        let lines = pages.reduce(0) { $0 + $1.split(separator: "\n", omittingEmptySubsequences: true).count }
+        print("PDF TEXT LIMIT \(name): \(pages.count) pages, \(lines) lines, \(blocks.count) blocks, \(written.utf8.count / 1_000) KB: "
             + [line("open", opening), line("write", writing), line("keep", keeping), line("type", typing), line("select", selecting)]
             .joined(separator: ", "))
 
@@ -103,13 +124,25 @@ struct PDFTextLimitTests {
     }
 
     @Test func aPageMadeOfTheMostTextSavesAndAnswersInTime() throws {
-        // Just under the limit, so that it is one page: 200 pages of 5 KB.
-        let each = (Self.text - 4_096) / Self.pages
-        try measure("full pages", pages: (1...Self.pages).map { page($0, bytes: each) })
+        // A book's lines, of about ninety letters.
+        try measure("lines of 90", pages: fullPages(letters: 90))
+    }
+
+    @Test func aPageMadeOfShortLinesSavesAndAnswersInTime() throws {
+        // A paper in two columns, an index, a listing, a table.
+        try measure("lines of 40", pages: fullPages(letters: 40))
+        try measure("lines of 25", pages: fullPages(letters: 25))
+        try measure("lines of 12", pages: fullPages(letters: 12))
+        try measure("lines of 6", pages: fullPages(letters: 6))
     }
 
     @Test func aPageMadeOfTheMostPagesSavesAndAnswersInTime() throws {
         // Slides: a line to a page.
-        try measure("one line a page", pages: (1...Self.pages).map { page($0, bytes: 1) })
+        try measure("one line a page", pages: (1...Self.pages).map { "Page \($0): the ferry sails at nine" })
+    }
+
+    @Test func aPageMadeOfTheMostBlocksSavesAndAnswersInTime() throws {
+        // Three short paragraphs to a page, a hundred pages: 399 blocks.
+        try measure("three paragraphs a page", pages: (1...100).map { "Page \($0)\n\nThe ferry sails at nine.\n\nBack by dark." })
     }
 }

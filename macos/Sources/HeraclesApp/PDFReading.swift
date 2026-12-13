@@ -21,9 +21,30 @@ enum PDFReader {
     /// The most text read from one PDF. The core keeps no more.
     static let textLimit = 16 * 1024 * 1024
 
+    /// The most text taken from one page. The core keeps no more, and what
+    /// is past it is not carried across to be thrown away there: a PDF of
+    /// a few kilobytes can claim megabytes of text for one page.
+    static let pageLimit = 256 * 1024
+
+    /// The start of some text, as much as fits in `limit` bytes of UTF-8,
+    /// never cut inside a letter.
+    static func cut(_ text: String, toBytes limit: Int) -> String {
+        guard text.utf8.count > limit else { return text }
+        var end = text.startIndex
+        var used = 0
+        for index in text.indices {
+            let next = text.index(after: index)
+            let bytes = text[index..<next].utf8.count
+            if used + bytes > limit { break }
+            used += bytes
+            end = next
+        }
+        return String(text[..<end])
+    }
+
     /// The text of the PDF in `file`, or `nil` when PDFKit cannot open it.
     /// Safe to call off the main thread, which is where a long PDF is read.
-    static func read(_ file: URL, textLimit: Int = textLimit) -> PDFReading? {
+    static func read(_ file: URL, textLimit: Int = textLimit, pageLimit: Int = pageLimit) -> PDFReading? {
         guard let document = PDFDocument(url: file) else { return nil }
         if document.isLocked {
             return PDFReading(pages: [], copyable: false, locked: true)
@@ -31,7 +52,7 @@ enum PDFReader {
         var pages: [String] = []
         var read = 0
         for index in 0..<document.pageCount where read < textLimit {
-            let text = document.page(at: index)?.string ?? ""
+            let text = cut(document.page(at: index)?.string ?? "", toBytes: pageLimit)
             read += text.utf8.count
             pages.append(text)
         }

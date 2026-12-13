@@ -381,3 +381,122 @@ fn a_file_already_gone_does_not_stop_its_note_being_deleted() {
     assert_eq!(setup.count("files"), 0);
     assert_eq!(setup.store.get_note(&note.id).unwrap(), None);
 }
+
+// A page of its text.
+
+impl Setup {
+    /// The titles of a note's children, in order.
+    fn children(&self, parent: &str) -> Vec<String> {
+        let mut notes: Vec<Note> =
+            self.store.list_notes().unwrap().into_iter().filter(|note| note.parent_id.as_deref() == Some(parent)).collect();
+        notes.sort_by_key(|note| note.position);
+        notes.into_iter().map(|note| note.title).collect()
+    }
+
+    fn page(&self, title: &str) -> Note {
+        self.store.create_note(NewNote { title: Some(title.into()), ..NewNote::default() }).unwrap()
+    }
+}
+
+#[test]
+fn a_page_is_made_of_a_pdfs_text() {
+    let setup = setup();
+    setup.page("A");
+    let pdf = setup.import("Ferry timetable.pdf", "x", &["Ferry times\nMorning 07:40", "Winter sailings"]);
+    setup.page("B");
+
+    let made = setup.store.page_from_pdf(&pdf.id).unwrap();
+    assert_eq!(made.kind, NoteKind::Page);
+    assert_eq!(made.title, "Ferry timetable (text)");
+    assert_eq!(made.parent_id, pdf.parent_id);
+    assert_eq!(setup.children(&setup.notebook().id), ["A", "Ferry timetable", "Ferry timetable (text)", "B"]);
+
+    let content = setup.store.get_document(&made.id).unwrap().unwrap().content;
+    assert!(content.contains("Morning 07:40") && content.contains("Winter sailings"), "{content}");
+    assert!(content.contains("horizontalRule"), "the divider between the pages comes too");
+    assert!(!content.contains("pdfPage"), "the page numbers stay with the PDF: {content}");
+    assert_eq!(setup.store.note_file(&made.id).unwrap(), None, "it is a page like any other");
+    // And so it can be written in.
+    let other = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"mine"}]}]}"#;
+    setup.store.save_document(&made.id, other, None).unwrap();
+}
+
+#[test]
+fn the_pdf_is_as_it_was_afterwards() {
+    let setup = setup();
+    let pdf = setup.import("a.pdf", "x", &["one", "two"]);
+    let before = (setup.store.get_document(&pdf.id).unwrap(), setup.store.note_file(&pdf.id).unwrap());
+    setup.store.page_from_pdf(&pdf.id).unwrap();
+    assert_eq!((setup.store.get_document(&pdf.id).unwrap(), setup.store.note_file(&pdf.id).unwrap()), before);
+    assert_eq!(setup.store.get_note(&pdf.id).unwrap().unwrap().kind, NoteKind::Pdf);
+}
+
+#[test]
+fn a_pdf_with_too_much_text_for_a_page_makes_pages_inside_one() {
+    let setup = setup();
+    let pages: Vec<String> = (1..=450).map(|page| format!("Sheet {page}")).collect();
+    let source = setup.pdf("Manual.pdf", "x");
+    let pdf = setup.store.import_pdf(&source, None, PdfText { pages, copyable: true }).unwrap();
+
+    let made = setup.store.page_from_pdf(&pdf.id).unwrap();
+    assert_eq!(made.title, "Manual (text)");
+    assert_eq!(setup.children(&made.id), ["Pages 1 to 200", "Pages 201 to 400", "Pages 401 to 450"]);
+    let own = setup.store.get_document(&made.id).unwrap().unwrap().content;
+    assert!(!own.contains("Sheet"), "the page that holds them is empty: {own}");
+    assert_eq!(setup.store.search_notes("Sheet 201", 10).unwrap().iter().filter(|hit| hit.note.title == "Pages 201 to 400").count(), 1);
+    assert_eq!(setup.children(&setup.notebook().id), ["Manual", "Manual (text)"]);
+}
+
+#[test]
+fn a_pdf_that_forbids_copying_makes_no_page_and_no_markdown() {
+    let setup = setup();
+    let source = setup.pdf("statement.pdf", "x");
+    let pdf = setup.store.import_pdf(&source, None, PdfText { pages: vec!["Account 1234".into()], copyable: false }).unwrap();
+    let before = setup.store.list_notes().unwrap().len();
+
+    let why = "this PDF does not allow its text to be copied";
+    assert_eq!(refusal(setup.store.page_from_pdf(&pdf.id)), why);
+    let out = setup.outside.path().join("statement.md");
+    assert_eq!(refusal(setup.store.export_markdown(&pdf.id, &out.to_string_lossy())), why);
+    assert!(!out.exists());
+    assert_eq!(setup.store.list_notes().unwrap().len(), before);
+    assert_eq!(setup.store.search_notes("account", 10).unwrap().len(), 1, "it is still found by its words");
+}
+
+#[test]
+fn a_pdf_with_no_text_makes_no_page() {
+    let setup = setup();
+    let pdf = setup.import("scan.pdf", "x", &["", ""]);
+    assert_eq!(refusal(setup.store.page_from_pdf(&pdf.id)), "this PDF has no text to make a page of");
+}
+
+#[test]
+fn only_a_pdf_out_of_the_trash_makes_a_page() {
+    let setup = setup();
+    let page = setup.page("A");
+    assert_eq!(refusal(setup.store.page_from_pdf(&page.id)), "this note is not a PDF");
+    assert!(matches!(setup.store.page_from_pdf("no such note"), Err(CoreError::NotFound { .. })));
+    let pdf = setup.import("a.pdf", "x", &["one"]);
+    setup.store.trash_note(&pdf.id).unwrap();
+    assert_eq!(refusal(setup.store.page_from_pdf(&pdf.id)), "this PDF is in the trash");
+}
+
+#[test]
+fn a_pdf_that_allows_copying_exports_its_text_as_markdown() {
+    let setup = setup();
+    let pdf = setup.import("a.pdf", "x", &["Ferry times\nMorning 07:40", "Winter"]);
+    let out = setup.outside.path().join("a.md");
+    setup.store.export_markdown(&pdf.id, &out.to_string_lossy()).unwrap();
+    let markdown = std::fs::read_to_string(out).unwrap();
+    assert!(markdown.contains("Morning 07:40") && markdown.contains("Winter"), "{markdown}");
+    assert!(!markdown.contains("pdfPage"));
+}
+
+#[test]
+fn the_last_note_in_its_parent_gets_its_page_after_it() {
+    let setup = setup();
+    let pdf = setup.import("a.pdf", "x", &["one"]);
+    setup.store.page_from_pdf(&pdf.id).unwrap();
+    setup.store.page_from_pdf(&pdf.id).unwrap();
+    assert_eq!(setup.children(&setup.notebook().id), ["a", "a (text)", "a (text)"]);
+}

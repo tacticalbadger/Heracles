@@ -444,6 +444,22 @@ impl Store {
     }
 }
 
+impl Store {
+    /// The note that comes after this one among those that share its
+    /// parent, if any does.
+    pub(crate) fn next_sibling(&self, note: &Note) -> Result<Option<String>> {
+        self.read(|connection| {
+            let siblings = query_ids(
+                connection,
+                &format!("SELECT id FROM notes WHERE parent_id IS ?1 {SIBLING_ORDER}"),
+                [&note.parent_id],
+            )?;
+            let place = siblings.iter().position(|sibling| *sibling == note.id);
+            Ok(place.and_then(|place| siblings.get(place + 1).cloned()))
+        })
+    }
+}
+
 // These take borrowed optional strings, which cannot cross to Swift as they
 // are. `ffi.rs` exports each under the same name with owned arguments.
 impl Store {

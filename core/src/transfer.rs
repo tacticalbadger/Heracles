@@ -6,7 +6,7 @@ use crate::doc::{Document, Node};
 use crate::error::{CoreError, Result};
 use crate::formats::csv::csv_to_doc;
 use crate::formats::docx::docx_to_doc;
-use crate::formats::pdf::pdf_text_document;
+use crate::formats::pdf::{made_pages, pdf_text_document};
 use crate::formats::xlsx::xlsx_pages;
 use crate::formats::{MAX_FILE_BYTES, Pages, ReadError};
 use crate::model::{NewNote, Note, NoteKind, PdfText};
@@ -39,6 +39,10 @@ const HTML_EXTENSIONS: &[&str] = &["html", "htm"];
 const OTHER_EXTENSIONS: &[&str] = &["docx", "xlsx", "xlsm", "csv", "tsv", "tab"];
 /// Read by `import_pdf`, which is given the text with the file.
 const PDF_EXTENSIONS: &[&str] = &["pdf"];
+
+/// Why a PDF's text is not made into a page or written out as Markdown,
+/// when the PDF itself says it may not be copied.
+const NOT_COPYABLE: &str = "this PDF does not allow its text to be copied";
 
 /// The file extensions that can be imported, lowercase and without the
 /// dot, for an open panel to offer. `import_file` reads all but `pdf`,
@@ -189,6 +193,12 @@ impl Store {
         };
 
         let title = title_for(path);
+        self.create_pages(parent_id, title, pages)
+    }
+
+    /// Make the page a file became, and the pages inside it when it became
+    /// more than one. Returns the first.
+    fn create_pages(&self, parent_id: Option<&str>, title: Option<&str>, pages: Pages) -> Result<Note> {
         let page = |parent_id: Option<&str>, title: Option<&str>, mut document: Document| {
             document.ensure_block_ids();
             self.create_note(NewNote {
@@ -220,6 +230,9 @@ impl Store {
     /// copied into a folder beside the file and linked from there.
     pub fn export_markdown(&self, note_id: &str, destination: &str) -> Result<()> {
         let stored = self.get_document(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
+        if self.note_file(note_id)?.is_some_and(|file| !file.copyable) {
+            return Err(CoreError::invalid(NOT_COPYABLE));
+        }
         let mut document = Document::from_json(&stored.content)?;
 
         let destination = Path::new(destination);
@@ -253,6 +266,36 @@ impl Store {
             self.copy_images_out(child, assets)?;
         }
         Ok(())
+    }
+}
+
+#[uniffi::export]
+impl Store {
+    /// Make an ordinary page of a PDF's text, to edit: right after the PDF
+    /// in the tree, and named for it. The PDF is left as it was.
+    ///
+    /// A PDF with more text than a page should hold becomes a page with
+    /// pages inside it, each a run of the PDF's pages. A PDF that has no
+    /// text, or that forbids its text being copied, is refused.
+    pub fn page_from_pdf(&self, note_id: &str) -> Result<Note> {
+        let note = self.get_note(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
+        let file = self.note_file(note_id)?.ok_or_else(|| CoreError::invalid("this note is not a PDF"))?;
+        if note.trashed {
+            return Err(CoreError::invalid("this PDF is in the trash"));
+        }
+        if !file.copyable {
+            return Err(CoreError::invalid(NOT_COPYABLE));
+        }
+        if !file.has_text {
+            return Err(CoreError::invalid("this PDF has no text to make a page of"));
+        }
+        let stored = self.get_document(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
+        let pages = made_pages(&Document::from_json(&stored.content)?);
+
+        let after = self.next_sibling(&note)?;
+        let title = format!("{} (text)", note.title);
+        let page = self.create_pages(note.parent_id.as_deref(), Some(&title), pages)?;
+        self.move_note(&page.id, note.parent_id.as_deref(), after.as_deref())
     }
 }
 

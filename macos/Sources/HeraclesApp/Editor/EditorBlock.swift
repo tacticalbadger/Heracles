@@ -25,6 +25,28 @@ public struct BlockIDs: Sendable {
     }
 }
 
+/// What a table is beyond its rows: its two header switches and the widths
+/// its columns were given.
+public struct TableSettings: Equatable, Sendable {
+    /// The first row is a header row.
+    public var headerRow = false
+    /// The first cell of every row is a header.
+    public var headerColumn = false
+    /// One for each column, in points. `nil` for a column that sizes itself.
+    public var widths: [Double?] = []
+
+    public init(headerRow: Bool = false, headerColumn: Bool = false, widths: [Double?] = []) {
+        self.headerRow = headerRow
+        self.headerColumn = headerColumn
+        self.widths = widths
+    }
+}
+
+/// Where a cell's text sits. A cell that says nothing is aligned left.
+public enum CellAlign: String, Sendable {
+    case left, center, right
+}
+
 /// One block of a note.
 ///
 /// The stored document nests lists the way HTML does: a list holds items,
@@ -43,6 +65,10 @@ public struct Block: Equatable, Identifiable, Sendable {
         /// A row of columns, and one column of it.
         case columns, column
         case divider, image
+        /// A table, a row of it, and a cell of a row. A table holds rows
+        /// and a row holds cells. A cell has its text on it, as a list item
+        /// has, and holds nothing.
+        case table, tableRow, tableCell
         /// A block this editor does not know. It is kept as stored.
         case unknown
     }
@@ -67,6 +93,11 @@ public struct Block: Equatable, Identifiable, Sendable {
     public var listAttrs: [String: JSONValue]
     /// An unknown block, as stored.
     public var raw: JSONValue?
+    /// A table's header switches and column widths. `nil` on anything else.
+    public var table: TableSettings?
+    /// True for a cell its table's switches make a header. Not stored:
+    /// `refreshTables` works it out from where the cell is.
+    public var isHeader = false
 
     public init(
         id: String, kind: Kind, text: RichText = RichText(), children: [Block] = [],
@@ -81,17 +112,23 @@ public struct Block: Equatable, Identifiable, Sendable {
         startsList = false
         listAttrs = [:]
         raw = nil
+        table = kind == .table ? TableSettings() : nil
     }
 
     // MARK: What kind of block
 
     public var isListItem: Bool { kind == .bullet || kind == .numbered || kind == .todo }
     /// True for blocks whose text the user types into.
-    public var hasText: Bool { kind == .paragraph || kind == .heading || isListItem || kind == .code }
+    public var hasText: Bool {
+        kind == .paragraph || kind == .heading || isListItem || kind == .code || kind == .tableCell
+    }
     /// True for blocks that only hold other blocks.
     public var isContainer: Bool {
-        kind == .quote || kind == .callout || kind == .toggle || kind == .columns || kind == .column
+        kind == .quote || kind == .callout || kind == .toggle || kind == .columns || kind == .column || kind == .table
+            || kind == .tableRow
     }
+    /// True for a table and for the rows and cells of one.
+    public var isTablePart: Bool { kind == .table || kind == .tableRow || kind == .tableCell }
     /// True for blocks that may have children at all.
     public var holdsBlocks: Bool { isListItem || isContainer }
 
@@ -134,6 +171,12 @@ public struct Block: Equatable, Identifiable, Sendable {
     }
 
     public var imageSource: String? { attrs["src"]?.stringValue }
+
+    /// Where a cell's text sits, when it says.
+    public var align: CellAlign? {
+        get { attrs["align"]?.stringValue.flatMap(CellAlign.init(rawValue:)) }
+        set { attrs["align"] = newValue.map { .string($0.rawValue) } }
+    }
 }
 
 /// A note's content as the editor holds it: a tree of blocks.
@@ -142,6 +185,35 @@ public struct EditorDocument: Equatable, Sendable {
 
     public init(blocks: [Block]) {
         self.blocks = blocks
+    }
+
+    /// Bring every table in step with its switches: each cell knows whether
+    /// it is a header, and there is a width, or none, for each column.
+    public mutating func refreshTables() {
+        func refresh(_ blocks: inout [Block]) {
+            for index in blocks.indices {
+                if blocks[index].kind == .table {
+                    var settings = blocks[index].table ?? TableSettings()
+                    let columns = blocks[index].children.map(\.children.count).max() ?? 0
+                    if settings.widths.count != columns {
+                        settings.widths = Array(settings.widths.prefix(columns))
+                        settings.widths += Array(repeating: nil, count: columns - settings.widths.count)
+                    }
+                    blocks[index].table = settings
+                    for row in blocks[index].children.indices {
+                        for column in blocks[index].children[row].children.indices {
+                            let isHeader = (row == 0 && settings.headerRow) || (column == 0 && settings.headerColumn)
+                            if blocks[index].children[row].children[column].isHeader != isHeader {
+                                blocks[index].children[row].children[column].isHeader = isHeader
+                            }
+                        }
+                    }
+                } else if !blocks[index].children.isEmpty {
+                    refresh(&blocks[index].children)
+                }
+            }
+        }
+        refresh(&blocks)
     }
 }
 
@@ -244,6 +316,17 @@ extension EditorDocument {
         case .image:
             node["type"] = .string("image")
             attrs["blockId"] = .string(block.id)
+        case .table:
+            return table(block)
+        case .tableRow:
+            // Only ever written by its table. Alone it is nothing.
+            return .object(["type": .string("paragraph")])
+        case .tableCell:
+            // Outside a table a cell is its text.
+            node["type"] = .string("paragraph")
+            attrs = ["blockId": .string(block.id)]
+            let inline = block.text.inlineJSON
+            if !inline.isEmpty { node["content"] = .array(inline) }
         case .unknown:
             return block.raw ?? .object(["type": .string("paragraph")])
         case .bullet, .numbered, .todo:
@@ -252,6 +335,39 @@ extension EditorDocument {
         }
         if !attrs.isEmpty { node["attrs"] = .object(attrs) }
         return .object(node)
+    }
+}
+
+extension EditorDocument {
+    /// A table as its stored node. Which cells are headers comes from the
+    /// table's two switches and each cell's place, and a column's width is
+    /// written on every cell of the column. A cell's attributes are written
+    /// only when they say something: a sheet is thousands of cells.
+    private static func table(_ block: Block) -> JSONValue {
+        let settings = block.table ?? TableSettings()
+        let rows: [JSONValue] = block.children.enumerated().map { rowIndex, row in
+            let cells: [JSONValue] = row.children.enumerated().map { columnIndex, cell in
+                var attrs = cell.attrs
+                if columnIndex < settings.widths.count, let width = settings.widths[columnIndex] {
+                    attrs["colwidth"] = .array([.number(width)])
+                }
+                var paragraph: [String: JSONValue] = ["type": .string("paragraph"), "attrs": .object(["blockId": .string(cell.id)])]
+                let inline = cell.text.inlineJSON
+                if !inline.isEmpty { paragraph["content"] = .array(inline) }
+                let isHeader = (rowIndex == 0 && settings.headerRow) || (columnIndex == 0 && settings.headerColumn)
+                var node: [String: JSONValue] = [
+                    "type": .string(isHeader ? "tableHeader" : "tableCell"), "content": .array([.object(paragraph)]),
+                ]
+                if !attrs.isEmpty { node["attrs"] = .object(attrs) }
+                return .object(node)
+            }
+            var node: [String: JSONValue] = ["type": .string("tableRow"), "content": .array(cells)]
+            if !row.attrs.isEmpty { node["attrs"] = .object(row.attrs) }
+            return .object(node)
+        }
+        var attrs = block.attrs
+        attrs["blockId"] = .string(block.id)
+        return .object(["type": .string("table"), "attrs": .object(attrs), "content": .array(rows)])
     }
 }
 
@@ -321,6 +437,7 @@ private struct Reader {
             "toggleBlock": .toggle, "columnBlock": .columns, "column": .column, "horizontalRule": .divider,
             "codeMirrorBlock": .code, "image": .image,
         ]
+        if type == "table", Self.isTableOfText(node) { return table(node) }
         guard let kind = kinds[type] else {
             var block = Block(id: id(attrs), kind: .unknown)
             block.raw = node
@@ -341,5 +458,74 @@ private struct Reader {
         }
         block.attrs = attrs
         return block
+    }
+
+    /// True for a table this editor can hold: rows of cells, none merged,
+    /// each holding paragraphs and nothing else. Any other table was made
+    /// by something that knows more, and is kept as stored.
+    private static func isTableOfText(_ node: JSONValue) -> Bool {
+        guard let rows = node["content"]?.arrayValue, !rows.isEmpty else { return false }
+        return rows.allSatisfy { row in
+            guard row["type"]?.stringValue == "tableRow", let cells = row["content"]?.arrayValue, !cells.isEmpty else { return false }
+            return cells.allSatisfy { cell in
+                guard let type = cell["type"]?.stringValue, type == "tableCell" || type == "tableHeader" else { return false }
+                let spans = ["colspan", "rowspan"].compactMap { cell["attrs"]?[$0] }.filter { $0 != .null }
+                guard spans.allSatisfy({ $0.intValue == 1 }) else { return false }
+                return (cell["content"]?.arrayValue ?? []).allSatisfy { $0["type"]?.stringValue == "paragraph" }
+            }
+        }
+    }
+
+    private mutating func table(_ node: JSONValue) -> Block {
+        var attrs = node["attrs"]?.objectValue ?? [:]
+        var table = Block(id: id(attrs), kind: .table)
+        attrs["blockId"] = nil
+        table.attrs = attrs
+
+        var widths: [Double?] = []
+        // Which cells were stored as headers, row by row.
+        var headers: [[Bool]] = []
+        for (rowIndex, rowNode) in (node["content"]?.arrayValue ?? []).enumerated() {
+            var row = Block(id: id([:]), kind: .tableRow)
+            row.attrs = rowNode["attrs"]?.objectValue ?? [:]
+            var rowHeaders: [Bool] = []
+            for cellNode in rowNode["content"]?.arrayValue ?? [] {
+                var cellAttrs = cellNode["attrs"]?.objectValue ?? [:]
+                let paragraphs = cellNode["content"]?.arrayValue ?? []
+                // A cell is known by the id of its paragraph, so a link to
+                // the paragraph is a link to the cell.
+                var cell = Block(id: id(paragraphs.first?["attrs"]?.objectValue ?? [:]), kind: .tableCell)
+                for (index, paragraph) in paragraphs.enumerated() {
+                    if index > 0 { cell.text += RichText("\n") }
+                    cell.text += RichText(inline: paragraph["content"]?.arrayValue ?? [])
+                }
+                if rowIndex == 0 {
+                    let width = cellAttrs["colwidth"]?.arrayValue?.first?.doubleValue
+                    widths.append(width.flatMap { $0 > 0 ? $0 : nil })
+                }
+                for name in ["colwidth", "colspan", "rowspan"] { cellAttrs[name] = nil }
+                cell.attrs = cellAttrs
+                rowHeaders.append(cellNode["type"]?.stringValue == "tableHeader")
+                row.children.append(cell)
+            }
+            headers.append(rowHeaders)
+            table.children.append(row)
+        }
+
+        // Every row is as long as the longest.
+        let columns = table.children.map(\.children.count).max() ?? 0
+        for index in table.children.indices {
+            while table.children[index].children.count < columns {
+                table.children[index].children.append(Block(id: id([:]), kind: .tableCell))
+            }
+        }
+        // A header row is one whose every cell was a header. A header
+        // column needs more than one row to be told from a header row.
+        let headerRow = headers.first?.allSatisfy { $0 } ?? false
+        let headerColumn = headers.count > 1 && headers.allSatisfy { $0.first == true }
+        table.table = TableSettings(headerRow: headerRow, headerColumn: headerColumn, widths: widths)
+        var document = EditorDocument(blocks: [table])
+        document.refreshTables()
+        return document.blocks[0]
     }
 }

@@ -67,6 +67,22 @@ func image(_ id: String, src: String = "heracles-image://local/abc") -> Block {
     return block
 }
 
+/// A table of these rows of text. Its rows are `<id>r0`, `<id>r1`… and its
+/// cells `<id>r0c0`, `<id>r0c1`… With `header`, the first row is one.
+func table(_ id: String, header: Bool = false, _ rows: [[String]]) -> Block {
+    var table = Block(id: id, kind: .table)
+    table.table = TableSettings(headerRow: header, headerColumn: false, widths: [])
+    table.children = rows.enumerated().map { rowIndex, texts in
+        let cells = texts.enumerated().map { columnIndex, text in
+            Block(id: "\(id)r\(rowIndex)c\(columnIndex)", kind: .tableCell, text: RichText(text))
+        }
+        return Block(id: "\(id)r\(rowIndex)", kind: .tableRow, children: cells)
+    }
+    var document = EditorDocument(blocks: [table])
+    document.refreshTables()
+    return document.blocks[0]
+}
+
 func doc(_ blocks: Block...) -> EditorDocument {
     EditorDocument(blocks: blocks)
 }
@@ -92,6 +108,9 @@ func outline(_ document: EditorDocument) -> String {
             case .column: name = "column"
             case .divider: name = "divider"
             case .image: name = "image"
+            case .table: name = "table"
+            case .tableRow: name = "row"
+            case .tableCell: name = block.isHeader ? "head" : "cell"
             case .unknown: name = "unknown"
             }
             if block.startsList { name = "^" + name }

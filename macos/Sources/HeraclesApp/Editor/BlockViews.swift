@@ -37,6 +37,8 @@ class BlockView: NSView {
         case .column: ColumnBlockView.self
         case .divider: DividerBlockView.self
         case .image: ImageBlockView.self
+        // Until a table has a view of its own.
+        case .table, .tableRow, .tableCell: UnknownBlockView.self
         case .unknown: UnknownBlockView.self
         }
     }

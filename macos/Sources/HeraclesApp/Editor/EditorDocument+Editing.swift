@@ -648,6 +648,7 @@ extension EditorDocument {
                 lines.append(contentsOf: Self.lines(block.children, indent: indent + "> "))
             case .toggle, .columns, .column:
                 lines.append(contentsOf: Self.lines(block.children, indent: indent))
+            case .table, .tableRow, .tableCell: break
             case .unknown: break
             }
             if block.isListItem {

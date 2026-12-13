@@ -178,6 +178,158 @@ struct EditorBlockTests {
         #expect(sameJSON(document.json, stored))
     }
 
+    // MARK: Tables
+
+    /// A table as it is stored: a header row, a width on the first column,
+    /// the second column aligned right.
+    private static let storedTable = """
+        {"type":"doc","content":[
+          {"type":"table","attrs":{"blockId":"t"},"content":[
+            {"type":"tableRow","content":[
+              {"type":"tableHeader","attrs":{"colwidth":[180]},"content":[
+                {"type":"paragraph","attrs":{"blockId":"a"},"content":[{"type":"text","text":"Item"}]}]},
+              {"type":"tableHeader","attrs":{"align":"right"},"content":[{"type":"paragraph","attrs":{"blockId":"b"}}]}]},
+            {"type":"tableRow","content":[
+              {"type":"tableCell","attrs":{"colwidth":[180]},"content":[
+                {"type":"paragraph","attrs":{"blockId":"c"},"content":[{"type":"text","text":"Tent","marks":[{"type":"bold"}]}]}]},
+              {"type":"tableCell","attrs":{"align":"right"},"content":[
+                {"type":"paragraph","attrs":{"blockId":"d"},"content":[{"type":"text","text":"1"}]}]}]}]}]}
+        """
+
+    @Test func aStoredTableIsReadAsRowsOfCells() {
+        let document = read(Self.storedTable)
+        #expect(outline(document) == "table#t\n  row#n1\n    head#a Item\n    head#b\n  row#n2\n    cell#c Tent\n    cell#d 1")
+        let table = document.blocks[0]
+        #expect(table.table == TableSettings(headerRow: true, headerColumn: false, widths: [180, nil]))
+        #expect(table.children[0].children.map(\.align) == [nil, .right])
+        #expect(table.children[1].children.map(\.align) == [nil, .right])
+        #expect(table.children[1].children[0].text.has(.bold, in: 0..<4))
+        #expect(table.isContainer && table.children[0].isContainer)
+        #expect(table.children[0].children[0].hasText && !table.children[0].children[0].isContainer)
+    }
+
+    @Test func aTableIsWrittenBackAsItWasStored() {
+        #expect(sameJSON(read(Self.storedTable).json, Self.storedTable))
+    }
+
+    @Test func aCellsAttributesAreWrittenOnlyWhenSet() {
+        let written = doc(table("t", [["A", "B"], ["C", ""]])).json
+        #expect(sameJSON(written, """
+            {"type":"doc","content":[{"type":"table","attrs":{"blockId":"t"},"content":[
+              {"type":"tableRow","content":[
+                {"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"tr0c0"},"content":[{"type":"text","text":"A"}]}]},
+                {"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"tr0c1"},"content":[{"type":"text","text":"B"}]}]}]},
+              {"type":"tableRow","content":[
+                {"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"tr1c0"},"content":[{"type":"text","text":"C"}]}]},
+                {"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"tr1c1"}}]}]}]}]}
+            """))
+        #expect(!written.contains("colspan") && !written.contains("rowspan") && !written.contains("colwidth"))
+    }
+
+    @Test func theHeaderSwitchesDecideWhichCellsAreWrittenAsHeaders() {
+        var both = table("t", header: true, [["A", "B"], ["C", "D"]])
+        both.table?.headerColumn = true
+        let rows = JSONValue(text: doc(both).json)?["content"]?.arrayValue?.first?["content"]?.arrayValue ?? []
+        let kinds = rows.map { $0["content"]?.arrayValue?.map { $0["type"]?.stringValue ?? "" } ?? [] }
+        #expect(kinds == [["tableHeader", "tableHeader"], ["tableHeader", "tableCell"]])
+    }
+
+    @Test func severalParagraphsInACellAreOneTextWithLineBreaks() {
+        let document = read("""
+            {"type":"doc","content":[{"type":"table","content":[
+              {"type":"tableRow","content":[
+                {"type":"tableCell","content":[
+                  {"type":"paragraph","attrs":{"blockId":"x"},"content":[{"type":"text","text":"one"}]},
+                  {"type":"paragraph","attrs":{"blockId":"y"},"content":[{"type":"text","text":"two"},{"type":"hardBreak"},{"type":"text","text":"three"}]}]},
+                {"type":"tableCell"}]}]}]}
+            """)
+        #expect(outline(document) == "table#n1\n  row#n2\n    cell#x one⏎two⏎three\n    cell#n3")
+    }
+
+    @Test func shortRowsArePaddedWhenRead() {
+        let document = read("""
+            {"type":"doc","content":[{"type":"table","attrs":{"blockId":"t"},"content":[
+              {"type":"tableRow","content":[{"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"a"}}]}]},
+              {"type":"tableRow","content":[
+                {"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"b"}}]},
+                {"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"c"}}]}]}]}]}
+            """)
+        #expect(document.blocks[0].children.map(\.children.count) == [2, 2])
+        #expect(document.blocks[0].table?.widths == [nil, nil])
+    }
+
+    @Test func theHeaderColumnSwitchIsReadFromEveryRowsFirstCell() {
+        func cell(_ type: String, _ id: String) -> String {
+            #"{"type":"\#(type)","content":[{"type":"paragraph","attrs":{"blockId":"\#(id)"}}]}"#
+        }
+        func stored(_ rows: [[String]]) -> String {
+            let rows = rows.enumerated().map { rowIndex, types in
+                let cells = types.enumerated().map { cell($0.element, "r\(rowIndex)c\($0.offset)") }.joined(separator: ",")
+                return #"{"type":"tableRow","content":[\#(cells)]}"#
+            }
+            return #"{"type":"doc","content":[{"type":"table","attrs":{"blockId":"t"},"content":[\#(rows.joined(separator: ","))]}]}"#
+        }
+        let column = read(stored([["tableHeader", "tableCell"], ["tableHeader", "tableCell"]])).blocks[0].table
+        #expect(column == TableSettings(headerRow: false, headerColumn: true, widths: [nil, nil]))
+        let both = read(stored([["tableHeader", "tableHeader"], ["tableHeader", "tableCell"]])).blocks[0].table
+        #expect(both == TableSettings(headerRow: true, headerColumn: true, widths: [nil, nil]))
+        // One row of headers is a header row, not a header column as well.
+        let oneRow = read(stored([["tableHeader", "tableHeader"]])).blocks[0].table
+        #expect(oneRow == TableSettings(headerRow: true, headerColumn: false, widths: [nil, nil]))
+        let neither = read(stored([["tableCell", "tableHeader"], ["tableCell", "tableCell"]])).blocks[0].table
+        #expect(neither == TableSettings(headerRow: false, headerColumn: false, widths: [nil, nil]))
+    }
+
+    @Test func aTableWithAMergedCellOrABlockInACellIsKeptAsStored() {
+        let merged = """
+            {"type":"doc","content":[{"type":"table","attrs":{"blockId":"t"},"content":[
+              {"type":"tableRow","content":[
+                {"type":"tableCell","attrs":{"colspan":2,"rowspan":1},"content":[{"type":"paragraph","attrs":{"blockId":"a"}}]}]},
+              {"type":"tableRow","content":[
+                {"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"b"}}]},
+                {"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"c"}}]}]}]}]}
+            """
+        #expect(outline(read(merged)) == "unknown#t")
+        #expect(sameJSON(read(merged).json, merged))
+
+        let listed = """
+            {"type":"doc","content":[{"type":"table","attrs":{"blockId":"t"},"content":[
+              {"type":"tableRow","content":[
+                {"type":"tableCell","content":[{"type":"bulletList","content":[
+                  {"type":"listItem","attrs":{"blockId":"i"},"content":[{"type":"paragraph","attrs":{"blockId":"p"}}]}]}]},
+                {"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"c"}}]}]}]}]}
+            """
+        #expect(outline(read(listed)) == "unknown#t")
+        #expect(sameJSON(read(listed).json, listed))
+    }
+
+    @Test func aSpanOfOneIsNoMerge() {
+        let document = read("""
+            {"type":"doc","content":[{"type":"table","attrs":{"blockId":"t"},"content":[
+              {"type":"tableRow","content":[
+                {"type":"tableCell","attrs":{"colspan":1,"rowspan":1,"colwidth":null},"content":[{"type":"paragraph","attrs":{"blockId":"a"}}]},
+                {"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"b"}}]}]}]}]}
+            """)
+        #expect(outline(document) == "table#t\n  row#n1\n    cell#a\n    cell#b")
+        #expect(!document.json.contains("colspan"))
+    }
+
+    @Test func anAttributeThisEditorDoesNotKnowSurvivesOnATableARowAndACell() {
+        let stored = """
+            {"type":"doc","content":[{"type":"table","attrs":{"blockId":"t","caption":"Prices"},"content":[
+              {"type":"tableRow","attrs":{"height":40},"content":[
+                {"type":"tableCell","attrs":{"background":"#fee"},"content":[{"type":"paragraph","attrs":{"blockId":"a"}}]},
+                {"type":"tableCell","content":[{"type":"paragraph","attrs":{"blockId":"b"}}]}]}]}]}
+            """
+        #expect(sameJSON(read(stored).json, stored))
+    }
+
+    @Test func aCopyOfATableHasNewIdsThroughout() {
+        var ids = BlockIDs.sequential()
+        let copy = EditorDocument.fresh([table("t", [["A", "B"]])], ids: &ids)[0]
+        #expect(outline(EditorDocument(blocks: [copy])) == "table#n1\n  row#n2\n    cell#n3 A\n    cell#n4 B")
+    }
+
     @Test func aCodeBlockStoresItsTextAsAnAttribute() {
         #expect(sameJSON(doc(code("c", "let x = 1\nlet y = 2", language: "swift")).json, """
             {"type":"doc","content":[{"type":"codeMirrorBlock","attrs":{"blockId":"c","language":"swift","code":"let x = 1\\nlet y = 2"}}]}

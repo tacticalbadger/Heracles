@@ -13,13 +13,7 @@ struct SamplePDFFiles {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    /// Three pages of a ferry timetable. "Morning" is on every page, and
-    /// "Midday 12:15" on the second only.
-    static let timetable: [[String]] = [
-        ["Ferry timetable", "Morning 07:40", "Winter sailings from the harbour"],
-        ["Weekdays", "Morning 07:40", "Midday 12:15"],
-        ["Sundays", "Morning 09:10", "No sailing after dark"],
-    ]
+    static let timetable = SamplePDF.timetable
 
     func write(
         _ name: String = "Ferry timetable.pdf", pages: [[String]] = timetable, password: String? = nil, allowsCopying: Bool = true

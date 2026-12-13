@@ -517,8 +517,103 @@ public enum WindowCheck {
             check("tables and files could be checked (\(error))", false)
         }
 
+        // PDFs. The menus are read as the menu bar has them, a PDF drawn
+        // here is imported the way the open panel's answer is, and one is
+        // dropped on the sidebar by the calls AppKit makes during a drag.
+        do {
+            let commands = [("Export PDF…", "File"), ("Make a Page of Its Text", "Note"), ("Find in PDF…", "Edit")]
+            for (title, menu) in commands {
+                check("\(menu) has \(title)", menuItem(title, in: menu) != nil)
+            }
+            check("Find in PDF… is Command-F", menuItem("Find in PDF…", in: "Edit").map { $0.1.keyEquivalent == "f" && $0.1.keyEquivalentModifierMask == .command } == true)
+
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("heracles-window-check-pdf-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let timetable = folder.appendingPathComponent("Ferry timetable.pdf")
+            try SamplePDF.data(pages: SamplePDF.timetable).write(to: timetable)
+            let workspace = try require(anchors().first?.workspace, "no window says whose panes it has")
+            check("a PDF is not imported in the call that asks for it", workspace.importFiles([timetable]).isEmpty)
+
+            var found: PDFPaneView?
+            let shown = await waitUntil {
+                found = pdfPanes().first { $0.controller?.pageCount == 3 }
+                return found != nil
+            }
+            check("it arrives, and opens in a pane showing its three pages in the system's PDF view", shown)
+            let pane = try require(found?.controller, "no window shows the PDF")
+            let pdf = try require(workspace.activeNote, "the window has no note open")
+            check("the note is a PDF, called what the file was", pdf.kind == .pdf && pdf.title == "Ferry timetable")
+            check("the pages are as wide as the pane, and nothing is left coming in", pane.pdfView.autoScales && pane.pdfView.window != nil && model.importing.isEmpty)
+            // Whether the menu bar's items can be chosen is not asked of
+            // the menu bar: they follow the window with the keyboard, and
+            // this copy of the app is never the one in front. The window
+            // is asked what it would answer.
+            check(
+                "with the PDF open, the window says a page can be made of it and it can be exported",
+                workspace.canMakePageOfActivePDF && workspace.canExportMarkdown && workspace.activeNote?.kind == .pdf)
+            let asked = workspace.pdfFindRequests
+            workspace.findInPDF()
+            check("and Find in PDF is passed on to its pane", workspace.pdfFindRequests == asked + 1)
+
+            pane.findText = "midday"
+            pane.find()
+            check("a word is found, on the second page", pane.pageIndex == 1 && !pane.notFound)
+            let kept = await waitUntil { workspace.pdfPlaces[pdf.id]?.pageIndex == 1 }
+            check("and the window keeps the place", kept)
+
+            let made = workspace.makePageOfActivePDF()
+            let opened = await waitUntil {
+                pages().contains { $0.editor?.document.blocks.contains { $0.text.string.contains("Midday 12:15") } == true }
+            }
+            check("Make a Page of Its Text opens an editor on a page that holds the text", made?.title == "Ferry timetable (text)" && opened)
+            workspace.findInPDF()
+            check(
+                "with the page open, the window says there is no PDF to make a page of or to find in",
+                !workspace.canMakePageOfActivePDF && workspace.activeNote?.kind == .page && workspace.pdfFindRequests == asked + 1)
+
+            // A PDF let go on a section of the sidebar.
+            let notebook = model.library.notebooks[0].note
+            let section = try model.store.createNote(new: NewNote(kind: .section, parentId: notebook.id, title: "Papers"))
+            var sidebar: NSOutlineView?
+            let listed = await waitUntil {
+                sidebar = sidebars().first { titles(in: $0).contains("Papers") }
+                return sidebar != nil
+            }
+            check("the sidebar lists the section to drop on", listed)
+            let outline = try require(sidebar, "there is no sidebar to check")
+            let source = try require(outline.dataSource, "the sidebar has nothing to answer it")
+            let onto = try require(row(titled: "Papers", in: outline), "the sidebar has no row called Papers")
+            let tides = folder.appendingPathComponent("Tides.pdf")
+            try SamplePDF.data(pages: [["Tide tables", "High water 06:12"]]).write(to: tides)
+            let pasteboard = NSPasteboard(name: NSPasteboard.Name("heracles-window-check-\(UUID().uuidString)"))
+            pasteboard.clearContents()
+            pasteboard.writeObjects([tides as NSURL])
+            let drag = DragStandIn(pasteboard)
+            let offered = source.outlineView?(outline, validateDrop: drag, proposedItem: onto, proposedChildIndex: NSOutlineViewDropOnItemIndex)
+            check("a PDF held over a section of the sidebar may be copied there", offered == .copy)
+            let taken = source.outlineView?(outline, acceptDrop: drag, item: onto, childIndex: NSOutlineViewDropOnItemIndex) ?? false
+            let landed = await waitUntil {
+                model.library.notebooks.flatMap(\.children).first { $0.id == section.id }?.children.map(\.note.kind) == [.pdf]
+            }
+            check("let go there, it is imported into the section as a PDF", taken && landed)
+            let tidesShown = await waitUntil { pdfPanes().contains { $0.controller?.pageCount == 1 } }
+            check("and is shown", tidesShown)
+            check("nothing went wrong with PDFs", model.lastError == nil)
+        } catch {
+            check("PDFs could be checked (\(error))", false)
+        }
+
         print(failures == 0 ? "\nWINDOW CHECK PASSED" : "\nWINDOW CHECK FAILED (\(failures))")
         return failures == 0
+    }
+
+    /// The panes showing a PDF, in windows.
+    private static func pdfPanes() -> [PDFPaneView] {
+        func find(in view: NSView) -> [PDFPaneView] {
+            ((view as? PDFPaneView).map { [$0] } ?? []) + view.subviews.flatMap(find)
+        }
+        return NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(find)
     }
 
     /// The editors of the notes showing in windows.

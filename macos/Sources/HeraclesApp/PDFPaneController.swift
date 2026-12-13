@@ -15,6 +15,9 @@ final class PDFPaneView: NSView {
     static let thumbnailsWidth: CGFloat = 132
 
     var onClick: () -> Void = {}
+    /// Whose view this is, for the checks that find a PDF's pane in a
+    /// window and have no other way to what it shows.
+    weak var controller: PDFPaneController?
 
     override var isFlipped: Bool { true }
 
@@ -82,6 +85,7 @@ final class PDFPaneController: NSObject {
         view.addSubview(pdfView)
         view.postsFrameChangedNotifications = true
         view.onClick = { [weak self] in self?.onClick() }
+        view.controller = self
         layoutViews()
 
         let center = NotificationCenter.default

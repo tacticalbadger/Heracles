@@ -5,6 +5,14 @@ import Foundation
 /// A PDF drawn here, for the pictures, the checks and the tests: nothing
 /// that reads or shows a PDF is ever tried on a file of the person's own.
 enum SamplePDF {
+    /// Three pages of a ferry timetable. "Morning" is on every page, and
+    /// "Midday 12:15" on the second only.
+    static let timetable: [[String]] = [
+        ["Ferry timetable", "Morning 07:40", "Winter sailings from the harbour"],
+        ["Weekdays", "Morning 07:40", "Midday 12:15"],
+        ["Sundays", "Morning 09:10", "No sailing after dark"],
+    ]
+
     /// A PDF with one US Letter page for each list of lines, set in
     /// 12-point Helvetica from the top. With a password it opens locked.
     /// With `allowsCopying` false it opens, and says its text may not be

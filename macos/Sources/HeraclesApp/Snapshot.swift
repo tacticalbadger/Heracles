@@ -1,5 +1,6 @@
 import AppKit
 import HeraclesCore
+import PDFKit
 import SwiftUI
 
 /// Draws the app's window into image files, using a throwaway library of
@@ -51,6 +52,7 @@ public enum Snapshot {
             try await drawArranging(model: model, page: page, list: list, to: file)
             try await drawEditor(model: model, page: page, to: file)
             try await drawTables(model: model, to: file)
+            try await drawPDF(model: model, to: file)
             try await drawEmoji(to: file)
             try await drawGitHub(model: model, to: file)
             return true
@@ -108,6 +110,7 @@ public enum Snapshot {
             new: NewNote(parentId: section.id, title: "Trip plan", icon: "🧭", content: sampleDocument(picture: picture.url)))
         _ = try store.createNote(new: NewNote(parentId: page.id, title: "Packing list"))
         _ = try store.createNote(new: NewNote(parentId: section.id, title: "Ferry times", content: tableDocument()))
+        try importSamplePDF(into: section.id, store: store)
         _ = try store.setNoteFavorited(id: page.id, favorited: true)
         let archived = try store.createNote(new: NewNote(parentId: notebook.id, title: "Last year"))
         _ = try store.setNoteArchived(id: archived.id, archived: true)
@@ -178,6 +181,67 @@ public enum Snapshot {
                     editor.select(.caret(cell.id, cell.text.length))
                 }
             }
+        }
+    }
+
+    /// A PDF drawn here, imported the way the app imports one: read by
+    /// PDFKit, and kept whole by the core.
+    private static func importSamplePDF(into parent: String, store: Store) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("heracles-snapshot-pdf-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("Ferry timetable.pdf")
+        let sailings = ["07:40  Harbour to the island", "09:10  Island to the harbour", "12:15  Harbour to the island",
+                        "13:45  Island to the harbour", "17:40  Harbour to the island", "19:10  Island to the harbour"]
+        let pages = [
+            ["Ferry timetable", "Winter, from the first of November", ""] + sailings
+                + ["", "Cars are booked a week ahead at the harbour office.", "The last sailing back is the 19:10. There is no later one in winter."],
+            ["Weekdays", ""] + sailings + ["", "Fares", "Car and two adults, return: 18.50", "Foot passenger, return: 6.00"],
+            ["Sundays and holidays", ""] + sailings.prefix(4) + ["", "No sailing after dark."],
+        ]
+        try SamplePDF.data(pages: pages).write(to: file)
+        guard let reading = PDFReader.read(file) else { throw CocoaError(.fileReadCorruptFile) }
+        _ = try store.importPdf(path: file.path, parentId: parent, text: PdfText(pages: reading.pages, copyable: reading.copyable))
+    }
+
+    /// A PDF note in a pane: its bar, its thumbnails and its pages, on its
+    /// second page, and the same in the dark.
+    private static func drawPDF(model: AppModel, to file: (String) -> URL) async throws {
+        guard let pdf = try model.store.listNotes().first(where: { $0.kind == .pdf }) else { return }
+        for (name, dark) in [("pdf", false), ("pdf-dark", true)] {
+            let workspace = Workspace(model: model)
+            workspace.pdfPlaces[pdf.id] = PDFPlace(pageIndex: 1, scale: nil)
+            workspace.open(pdf.id)
+            try await draw(
+                PaneNodeView(node: workspace.tree.root, workspace: workspace).environment(model).frame(width: 1100, height: 700),
+                to: file(name), appearance: NSAppearance(named: dark ? .darkAqua : .aqua)
+            ) {
+                for pane in views(of: PDFPaneView.self) { pane.controller?.thumbnailsShown = true }
+            }
+        }
+    }
+
+    /// Draw the pages of every PDF view under `host` into a picture of it.
+    ///
+    /// PDFKit draws its pages in tiles that a picture of a window which is
+    /// not on the screen does not reach: they come out blank. The view the
+    /// pages sit in draws them when it is asked to draw as it would to
+    /// print, and that is laid over where the view sits.
+    private static func drawPDFPages(under host: NSView, into bitmap: NSBitmapImageRep) {
+        func find(in view: NSView) -> [PDFView] {
+            ((view as? PDFView).map { [$0] } ?? []) + view.subviews.flatMap(find)
+        }
+        let views = find(in: host).filter { !$0.isHiddenOrHasHiddenAncestor && $0.document?.isLocked == false }
+        guard !views.isEmpty, let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        for pdfView in views {
+            guard let pages = pdfView.documentView, let image = NSImage(data: pages.dataWithPDF(inside: pages.visibleRect)) else { continue }
+            var place = pages.convert(pages.visibleRect, to: host)
+            // The picture is drawn from its bottom edge up.
+            if host.isFlipped { place.origin.y = host.bounds.height - place.maxY }
+            image.draw(in: place)
         }
     }
 
@@ -333,6 +397,7 @@ public enum Snapshot {
             throw CocoaError(.fileWriteUnknown)
         }
         host.cacheDisplay(in: host.bounds, to: bitmap)
+        drawPDFPages(under: host, into: bitmap)
         guard let png = bitmap.representation(using: .png, properties: [:]) else {
             throw CocoaError(.fileWriteUnknown)
         }

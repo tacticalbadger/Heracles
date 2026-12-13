@@ -165,6 +165,45 @@ public enum SelfTest {
             } else {
                 check("the table has cells", false)
             }
+            // A PDF, kept whole. It is drawn here, read by PDFKit off the
+            // main thread as the app reads one, and shown in the system's
+            // PDF view in a window.
+            let source = files.appendingPathComponent("Ferry timetable.pdf")
+            try SamplePDF.data(pages: SamplePDF.timetable).write(to: source)
+            let bytes = try Data(contentsOf: source)
+            let workspace = Workspace(model: model)
+            let pdfs = await workspace.importPDFs([source], into: nil, before: nil)
+            check("an imported PDF is a note of its own kind, and is opened", pdfs.map(\.kind) == [.pdf] && workspace.tree.activeNoteID == pdfs.first?.id)
+            if let pdf = pdfs.first, let kept = try store.noteFile(noteId: pdf.id), let path = kept.path {
+                check("its file is kept whole in the library", (try? Data(contentsOf: URL(fileURLWithPath: path))) == bytes && path.hasPrefix(directory.path))
+                check("search finds it by a word on its second page", try store.searchNotes(query: "midday", limit: 5).map(\.note.id) == [pdf.id])
+
+                let pane = PDFPaneController()
+                let pdfWindow = NSWindow(
+                    contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+                pdfWindow.isReleasedWhenClosed = false
+                pdfWindow.contentView = pane.view
+                pdfWindow.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+                pdfWindow.orderBack(nil)
+                pane.show(URL(fileURLWithPath: path))
+                pdfWindow.layoutIfNeeded()
+                check("the system's PDF view shows its three pages", pane.pageCount == 3 && pane.pdfView.document?.pageCount == 3 && !pane.isLocked)
+                pane.findText = "midday"
+                pane.find()
+                check("a word is found on the page it is on", pane.pageIndex == 1 && !pane.notFound)
+                pdfWindow.close()
+
+                let made = workspace.makePageOfActivePDF()
+                let text = try made.flatMap { try store.getDocument(noteId: $0.id)?.content } ?? ""
+                check("a page made of it holds its text and is an ordinary page", made?.title == "Ferry timetable (text)" && made?.kind == .page && text.contains("Midday 12:15"))
+                workspace.open(pdf.id)
+                let out = files.appendingPathComponent("out.pdf")
+                check("it comes back out as the file it was", workspace.exportActivePDF(to: out) && (try? Data(contentsOf: out)) == bytes)
+                _ = try store.deleteNote(id: pdf.id)
+                check("deleted for good, its file leaves the library", !FileManager.default.fileExists(atPath: path))
+            } else {
+                check("the PDF's file is in the library", false)
+            }
             check("nothing went wrong along the way", model.lastError == nil)
         } catch {
             check("self-test ran to completion (\(error))", false)

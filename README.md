@@ -2,7 +2,7 @@
 
 <img src="macos/Icon/Heracles.png" width="128" alt="The Heracles app icon: a notebook page with a heading, a checklist and lines of text">
 
-A local-first, hierarchical notebook for macOS: pages in notebooks, a block editor with tables, split panes and kanban boards. Everything is stored on your Mac in one SQLite database.
+A local-first, hierarchical notebook for macOS: pages in notebooks, a block editor with tables, PDFs kept beside your notes, split panes and kanban boards. Everything is stored on your Mac, in one SQLite database and a folder beside it.
 
 Heracles is a native Mac app, written in Swift over a Rust core.
 
@@ -24,6 +24,7 @@ What is built, what is missing and what has not been checked is recorded in [`do
 - **Panes and tabs.** Split a window right or down, drag the dividers, and drag tabs between panes. Drag a pane by the grip in its row of tabs, or a tab, to any side of any pane or group of panes: two side by side over one across the bottom, or any other arrangement. Each window remembers its layout, and any number of windows can be open on the same library (**File ▸ New Window**).
 - **Block editor.** Headings, lists, task lists, quotes, callouts, toggles, code blocks, images, tables and column layouts. Each block's text is a system text view, so typing, selection, spelling and dictation work as they do across the Mac.
 - **Tables.** Type `/table`, or choose **Format ▸ Table ▸ Insert Table**. Tab goes from cell to cell and adds a row after the last, Return is a new line in a cell, and the arrow keys go up and down a column. Rows and columns are added, moved and removed from **Format ▸ Table** or a right-click, a column's edge is dragged to size it, and a table has a header row, a header column and columns aligned left, centre or right. A cell holds text, with every mark and links. Not yet in a release.
+- **PDFs, kept whole.** A PDF is imported as a note that shows the PDF itself: its pages as laid out, in the Mac's own PDF view, to scroll, zoom, select and copy from, with thumbnails and a field to find a word. Search finds a PDF by the words in it. **Note ▸ Make a Page of Its Text** makes an ordinary page of its text to edit, and **File ▸ Export PDF…** gives the file back exactly as it came in. Not yet in a release. See [Importing files](#importing-files).
 - **Markdown as you type**, a slash menu of blocks, and a Format menu with the usual shortcuts.
 - **Every emoji.** A note's icon, a callout's icon and the text itself take any emoji in Unicode's list, from one panel: find one by a word, choose a skin tone, and see what you chose lately first. In the text it is **Insert Emoji…** on a right-click, or **Format ▸ Emoji…**. Emoji your Mac has no picture for are left out.
 - **Blocks you can pick up.** Each block has a handle to drag it, make columns with it, duplicate it, turn it into another kind of block, or copy a link to it. Whole blocks can be selected, copied and moved together.
@@ -32,7 +33,7 @@ What is built, what is missing and what has not been checked is recorded in [`do
 - **Reminders** arrive as system notifications, whether or not the app is open.
 - **Search** across every note's title and text.
 - **Quick Open** (⌘K) to jump to a note by name.
-- **Import and export.** Import Markdown, HTML, Word (`.docx`), Excel (`.xlsx`) and CSV files as pages, from **File ▸ Import…** or by dropping them on the sidebar. A sheet comes in as a table showing what Excel showed, and a Word file with its headings, lists, tables and pictures. Nothing is saved back as Word or Excel. Export a note as Markdown with its pictures beside it. Word, Excel and CSV are not yet in a release. See [Importing files](#importing-files).
+- **Import and export.** Import Markdown, HTML, Word (`.docx`), Excel (`.xlsx`) and CSV files as pages, and PDFs as themselves, from **File ▸ Import…** or by dropping them on the sidebar. A sheet comes in as a table showing what Excel showed, and a Word file with its headings, lists, tables and pictures. Nothing is saved back as Word or Excel. Export a note as Markdown with its pictures beside it. Word, Excel, CSV and PDF are not yet in a release. See [Importing files](#importing-files).
 - **Links between notes.** `heracles://` links open a note, or scroll to one block of it.
 
 ## GitHub
@@ -67,7 +68,7 @@ To sign out, use the menu under your name on the board. To withdraw Heracles' ac
 
 ## Importing files
 
-A file becomes a page that is edited like any other. The file itself is not kept.
+A file becomes a page that is edited like any other, and the file itself is not kept. A PDF is the exception: what a PDF is, is its layout, so it is kept whole and shown as it is.
 
 | File | Becomes |
 |---|---|
@@ -75,12 +76,23 @@ A file becomes a page that is edited like any other. The file itself is not kept
 | Word (`.docx`) | A page: headings, lists, bold, italic, underline and strikethrough, links, tables, the pictures inside the file, footnotes at the end |
 | Excel (`.xlsx`, `.xlsm`) | A page with a table for each sheet, under the sheet's name. A cell shows what Excel showed: a number through its format, a formula as its last result |
 | CSV, TSV | A page with one table |
+| PDF | A note that shows the PDF. The file is copied into the library, and its text is kept beside it for the search |
 
 - **A page takes 10,000 cells of tables**, which is 1,000 rows of ten columns, with 1 MB of text in them, and a table 50 columns. A note is saved whole as it is typed in, and that is what keeps it quick. A longer sheet is cut, and a line under the table says which rows were left out. A workbook whose sheets together are more than that becomes a page for each sheet.
 - **The first row of a sheet or a CSV file is made the header row.** That is a guess. **Format ▸ Table ▸ Header Row** turns it off.
 - **A table that only lays a page out** comes in as its text when it holds pictures or other tables. One of plain text comes in as a table, and **Convert to Text** turns it back.
 - **Left out:** in Word, comments, headers and footers, fonts, colours and alignment; in Excel, formulas themselves, charts, pictures, colours and column widths. The old `.doc` and `.xls`, and files with a password, are not read.
 - A Word or Excel file is read without opening anything outside it or reaching the network.
+
+About PDFs:
+
+- **A PDF up to 256 MB is taken.** A long one takes a moment to read, and the foot of the sidebar says so while it comes in. The window stays in use meanwhile.
+- **A scanned PDF is kept and shown, and not found by its words:** it has pictures of pages and no text. The same goes for a PDF with a password, which asks for it when it is opened. Its text is never written into the library.
+- **A PDF that forbids copying is found by its words, and its text is not copied out:** no page is made of it and it is not exported as Markdown. Preview treats such a PDF the same way.
+- **A page made of a PDF's text holds 200 of the PDF's pages and 1 MB of text.** A longer PDF makes a page with pages inside it, named for the pages each holds.
+- **A link in a PDF is followed only to a web or a mail address.** A PDF is shown by the system's own reader, which runs nothing a PDF carries.
+- **The file leaves the library when its note is deleted for good,** and no other note shows the same file.
+- **Left out:** writing on a PDF (highlights, notes, filling a form, signing), printing, and opening a PDF at the word a search found.
 
 ## How it is built
 
@@ -121,10 +133,10 @@ macos/window-check.sh                # the running app's menus and windows
 ```
 core/                      heracles-core: the app's data layer (Rust)
 ├── src/doc/               Block document model, HTML and Markdown conversion
-├── src/store/             SQLite schema, notes, boards, search, image store
+├── src/store/             SQLite schema, notes, boards, search, image store, the store of files kept whole
 ├── src/github/            The GitHub board's rules, and GitHub's answers as they are read
 ├── src/emoji/             Unicode's list of emoji, and finding one in it
-├── src/formats/           Readers of Word, Excel and CSV files, and of the zip the first two come in
+├── src/formats/           Readers of Word, Excel and CSV files, and of the zip the first two come in; a PDF's text as a document
 ├── src/transfer.rs        Import and export of files
 ├── src/legacy.rs          One-time import of the original app's library
 ├── src/changes.rs         Change feed that keeps every window current
@@ -145,7 +157,7 @@ macos/                     The Mac app (Swift)
 ├── make-icon.sh           Compiles the app icon after a change to it
 ├── Icon/                  The app icon: its source and its compiled forms
 ├── Sources/HeraclesCore/  Generated bindings to the core
-├── Sources/HeraclesApp/   Model, sidebar, panes, board
+├── Sources/HeraclesApp/   Model, sidebar, panes, board, the PDF pane
 │   ├── Editor/            The block editor: document model, text views, page
 │   ├── Emoji/             The panel emoji are chosen from
 │   └── GitHub/            The GitHub board: sign-in, client, model, views
@@ -162,7 +174,10 @@ The app keeps everything in `~/Library/Application Support/Heracles/`:
 |---|---|
 | `heracles.db` | Notes, documents, boards, GitHub issues as last seen, and the search index, in SQLite |
 | `images/` | Pictures, one file each, named by their content |
+| `files/` | PDFs, kept whole, one file each, named by their content |
 | `backups/` | The copy made of the original app's library before it was imported |
+
+A version of Heracles with PDFs brings the library's format forward the first time it opens it. Nothing in it is altered, and a version from before will no longer open it: it says the library was written by a newer version.
 
 The original Heracles app (version 0.1) kept its library in the same folder, in `heracles.sqlite`. The first time the app starts and finds that file, it backs it up, reads the backup, and copies the library into `heracles.db`. The old file is never changed.
 

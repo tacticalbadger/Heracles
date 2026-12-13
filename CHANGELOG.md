@@ -7,8 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Tables, and Word, Excel and CSV files. On the branch `tables-and-files`,
-not yet in a release.
+Tables, and Word, Excel and CSV files, on the branch `tables-and-files`.
+PDFs, kept whole, on the branch `pdfs`, which is on top of it. Neither is
+in a release yet.
 
 ### Added
 
@@ -40,6 +41,23 @@ not yet in a release.
 - `--snapshot` also draws a note with a table (`table`, `table-dark`), and
   the self-test and the window check each import a CSV file and type in a
   cell of it.
+- **PDFs are imported, and kept whole.** A `.pdf` from **File ▸ Import…**
+  or dropped on the sidebar becomes a note that shows the PDF itself, in
+  the Mac's own PDF view: its pages as laid out, to scroll, zoom, select
+  and copy from. The file is copied into the library and can be had back
+  exactly as it came in, with **File ▸ Export PDF…**.
+- **A bar over a PDF's pages**: thumbnails, the page and how many there
+  are (type a number to go to it), zoom out, in and to the pane's width,
+  and a field that finds a word, with Return for the next and Shift-Return
+  for the one before. **Edit ▸ Find in PDF…** (⌘F) goes to the field.
+- **Search finds a PDF by the words in it.**
+- **Note ▸ Make a Page of Its Text** makes an ordinary page of a PDF's
+  text, right after it. A PDF with more than 200 pages or 1 MB of text
+  makes a page with pages inside it.
+- **A long PDF is imported without holding the window still.** The foot
+  of the sidebar says what is coming in.
+- `--snapshot` also draws a PDF note (`pdf`, `pdf-dark`), and the
+  self-test and the window check each import a PDF drawn for the purpose.
 
 ### Changed
 
@@ -51,11 +69,15 @@ not yet in a release.
   sheets together are more becomes a page for each sheet.
 - The core has two more crates, `miniz_oxide` and `roxmltree`, and reads
   the zip container of a Word or Excel file itself.
-
-### Not changed
-
-- The library. A version before this one opens it, and shows a table as a
-  block it does not know, which it keeps.
+- **The library's format, with PDFs.** It gains a folder, `files/`, and
+  two tables, and nothing that was in it is altered. Once this version
+  has opened a library, a version before it will not: it says the library
+  was written by a newer version of Heracles. Tables alone do not change
+  the library: a version before them shows a table as a block it does not
+  know, which it keeps.
+- **A PDF with a password is kept and shown, and its text is not read**
+  into the library, so search does not find it by its words. A PDF that
+  forbids copying is found by its words, and no page is made of its text.
 
 ## [0.5.4] - 2026-12-11
 

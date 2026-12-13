@@ -54,14 +54,20 @@ paste, and check what the document holds afterwards.
 `--self-test` does the same in the built app against a throwaway library: it
 opens a note, types into it, and checks that the edit reaches the core, is
 searchable, and survives a save from elsewhere. Then it imports a CSV file
-and types in a cell of the table that makes. It prints one line per check
-and exits 0 if all pass.
+and types in a cell of the table that makes, and imports a PDF it draws
+itself: it finds it by a word, shows it in the PDF view, makes a page of
+its text, exports it and deletes it. It prints one line per check and
+exits 0 if all pass.
 
 `Heracles --snapshot <folder>` draws the app's window and the editor, filled
 with a sample note that has one of every kind of block, into PNG files. It is
 a way to look at the interface from a script. It draws the GitHub board too,
 from invented issues answered by a stand-in for GitHub, the panel emoji
-are chosen from, and a note with a table in it (`table`, `table-dark`).
+are chosen from, a note with a table in it (`table`, `table-dark`), and a
+PDF note (`pdf`, `pdf-dark`). PDFKit draws a PDF's pages in tiles that a
+picture of a window off the screen does not reach, so the pages in those
+two pictures are what the PDF view draws when asked to print, laid over
+where it sits.
 
 `macos/window-check.sh` checks what only the running app has: its menu bar
 and its windows. It starts a copy of `build/Heracles.app` that has a bundle
@@ -78,15 +84,20 @@ a right-click to a note's text, chooses Insert Emoji… and an emoji from the
 panel that opens, and checks where it landed, and sets the note's icon
 from the same panel. Then it reads Format ▸ Table off the menu bar, imports
 a CSV file and types in a cell of the table that opens, and puts a file to
-the sidebar as a drop. The copy's
-windows show on the
-screen for a few seconds. It does not take the keyboard, and the app refuses
+the sidebar as a drop. Last, PDFs: it reads their three commands off the
+menu bar, imports a PDF, finds a word in it, makes a page of its text, and
+drops another on the sidebar. Whether a menu item can be chosen is not
+asked of the menu bar: the copy is never the app in front, so every item
+that follows the front window is greyed in it. The copy's windows show on
+the screen for a few seconds. It does not take the keyboard, and the app refuses
 `--window-check` anywhere but in such a copy.
 
 The readers of Word, Excel and CSV files are tested against files the tests
 make themselves (`core/tests/support/office.rs` writes a zip, and the
 smallest workbook and document that are still one). No file from Word or
-Excel is in the repository.
+Excel is in the repository. The PDFs the app's tests read and show are
+drawn by the app itself (`SamplePDF.swift`), and the core, which reads no
+PDF, is tested with a PDF's first bytes.
 
 One test measures instead of checking a rule: `EditorTableLimitTests` opens
 a page holding a table of 10,000 cells, which is the most an import puts on
@@ -97,6 +108,10 @@ what the app does, run it built for release:
 ```bash
 swift test -c release -Xswiftc -enable-testing --package-path macos --filter EditorTableLimitTests
 ```
+
+`PDFTextLimitTests` does the same for the largest page a PDF's text can
+make, 200 of its pages and 1 MB of text, and is run the same way with its
+name in place of the other.
 
 The limit is `PAGE_CELLS` in `core/src/doc/table.rs`. The sentence a page
 shows when a sheet is cut is made from it.

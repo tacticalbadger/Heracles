@@ -4,10 +4,12 @@ Updated 2026-12-12. What is built, the choices behind it, what is missing
 and what has not been checked.
 
 **Not published yet:** tables, and the import of Word, Excel and CSV
-files, built on 2026-12-12 on the branch `tables-and-files`, which is on
-this Mac only and has not been pushed. See
-[Tables and files](#tables-and-files). Everything else here is as
-published.
+files, built on 2026-12-12 on the branch `tables-and-files`; and PDFs,
+kept whole, built the same day on the branch `pdfs`, which is on top of
+it. Both branches are on this Mac only and have not been pushed. See
+[Tables and files](#tables-and-files) and [PDFs](#pdfs). Everything else
+here is as published. **PDFs change the library's format**: a library
+this build has opened is refused by every published version.
 
 Version 0.5.4, build 11, is the version this describes. It was published
 on 2026-12-11 from commit `a90d3b8`. The version before it, 0.5.3 (build
@@ -42,8 +44,8 @@ On 2026-12-12 the owner asked for two more things: files of other kinds
 brought in and worked with (HTML, Word, PDF, Excel, CSV), and a
 whiteboard to stand beside xTiles. That was agreed as three pieces in
 this order: tables with Word, Excel and CSV, which is built; PDFs, kept
-whole in the library and shown as they are; and the whiteboard. The
-second and third are not designed yet.
+whole in the library and shown as they are, which is built; and the
+whiteboard, which is not designed yet.
 
 New in 0.5.0: what the Windows app could do and this one could not (see
 [The Windows app](#the-windows-app) below), and a board for GitHub issues
@@ -56,7 +58,7 @@ across a library that it left behind.
 
 ## Built
 
-**The core** (`core/`, Rust, 504 tests via `cargo test`):
+**The core** (`core/`, Rust, 551 tests via `cargo test`):
 
 - SQLite schema with foreign keys, `ON DELETE CASCADE`, WAL, and one write
   transaction per user action. `CHECK` constraints hold the invariants:
@@ -89,7 +91,7 @@ across a library that it left behind.
   [Tables and files](#tables-and-files) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 721 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 761 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -173,6 +175,12 @@ design keeps it from happening.
 | An edit leaves half a table | A table is selected, moved, copied and removed whole, and no edit names a row or a cell. After every edit a table is made whole again. Tested. |
 | A big sheet makes a note slow to type in | A page takes 10,000 cells of tables and 1 MB of text in them, and a sheet past either is cut and says so. Measured: see [Tables and files](#tables-and-files). |
 | An HTML table made to do harm | A cell is not placed past a table's last column, whatever its spans say. Tested with a table whose every cell claims fifty columns and every row below, which was once as big as the square of its rows. |
+| A PDF made to do harm | The core never reads a PDF: it copies the file and keeps the text it is handed. The PDF is read and drawn by PDFKit, the system's reader, which runs no script a PDF carries and fetches nothing. A link is followed only to a web or a mail address, by the rule a note's links have, and a link to another file or one that prints does nothing. Tested for the links. What PDFKit does with a damaged PDF is Apple's, and is not tested here. |
+| A kept file is deleted while a note still shows it | A file is deleted in one place: the write that deletes a note for good, or empties the trash, and only when no note is left that shows it. The database refuses to forget a file a note still points at. Tested, with the same PDF imported twice and with a duplicate. |
+| Half a file is left under a name that promises all of it | A PDF is copied into a folder of its own under a name nothing knows, put on the disk, and only then moved to its place. An import that fails leaves nothing. Tested. |
+| A large PDF cannot be imported, or holds the window still | It is copied a piece at a time and never held in memory, and it is read and copied off the thread that draws. Tested that the import returns before the PDF is in. Not measured on a PDF of hundreds of megabytes. |
+| What is behind a PDF's password ends up in the library unlocked | A locked PDF's text is not read, at import or after it is unlocked in the view. Tested. |
+| A page made of a PDF's text is too big to type in | It holds 200 of the PDF's pages and 1 MB of text, and a PDF with more makes pages inside one. One page of a PDF keeps 256 KB of text and the whole 16 MB. Measured: see [PDFs](#pdfs). |
 
 ## The native editor
 
@@ -465,6 +473,124 @@ Where it stops short of the design, or went another way:
 - **A picture in a Word file that the Mac's pictures do not cover** (EMF,
   WMF) is left out.
 
+## PDFs
+
+Built from `docs/superpowers/specs/2026-12-12-pdfs-design.md` on
+2026-12-12, the second of the three pieces. The owner was shown it in
+four lines with the first piece and answered "proceed": a PDF is kept
+whole in the library as a note of its own kind, opens as its real pages
+in the system's own PDF view, is found by search, and a command makes an
+editable page of its text. Everything below that is the designer's call,
+there to be corrected. None of it is published.
+
+- **The file is kept**, in `files/` in the library's folder, named by
+  the hash of its bytes as a picture is, so the same PDF imported twice
+  is stored once (`core/src/store/files.rs`). It comes back out byte for
+  byte with File ▸ Export PDF….
+- **A PDF note is a page underneath.** What makes it a PDF is a row in a
+  table of its own, as the GitHub board is a to-do list with a row in
+  `github_board`. SQLite cannot add a kind to the list the `notes` table
+  checks, and this way no table is altered.
+- **The library has a third schema.** It adds `files` and `note_files`.
+  A library this build has opened is refused by 0.5.4 and everything
+  before it, with "this library was written by a newer version of
+  Heracles". That is how the second schema went too, and it means a
+  person who tries this build on their real library cannot go back to
+  the published app with it. Nothing that was in the library is altered,
+  which is tested against a library made by each earlier schema.
+- **The core never reads a PDF.** The app reads each page's text with
+  PDFKit and hands it over with the file (`PDFReading.swift`,
+  `Store::import_pdf`). That text is the note's document: a paragraph
+  for each page, a line of the page to a line, a divider between pages,
+  and nothing a reader would see that the PDF does not say. So search
+  finds a PDF with nothing changed in the search.
+- **The pages are shown by PDFKit's `PDFView`**, which is what Preview is
+  made of: native, no web view. The bar over it is the app's
+  (`PDFNoteView.swift`, `PDFPaneController.swift`): thumbnails, the page
+  and how many, zoom, Make a Page of Its Text, and Find.
+- **A PDF is imported off the thread that draws.** The foot of the
+  sidebar names what is coming in, and the note opens when it is whole.
+  Other kinds of file dropped with it come in at once, so the PDFs land
+  after them.
+- **A file leaves the library with the last note that shows it**, when
+  that note is deleted for good or the trash is emptied, and at no other
+  time.
+- **A PDF holds no notes**, as a to-do list holds none.
+
+**What a second reader asked, and what was decided.** The design was
+read by a reviewer that had not seen it written, as its builder would
+read it. It asked four things. None was put to the owner, and each is
+theirs to overturn:
+
+1. **Whether to add the sweep at launch that the first draft leaned
+   on.** There is none. The core has had `collect_unused_images` since
+   the image store was built, and the app has never called it, so
+   pictures cut from notes are never deleted from the library's folder.
+   That was found here and is left as it is: starting to delete
+   pictures in libraries that never were swept is not this piece's
+   call. A PDF's file goes with its note instead, as above.
+2. **A PDF that opens without a password and forbids copying**, as
+   statements and tickets often do. Its text is read and kept for the
+   search, as Spotlight does. It is not copied out: no page is made of
+   it and it is not exported as Markdown. The PDF view does not let it
+   be copied either. The other way would have been to leave such PDFs
+   unfindable.
+3. **How big the page made of the text may be.** 200 of the PDF's pages
+   and 1 MB of text, measured below. A PDF with more makes an empty page
+   with pages inside it, "Pages 1 to 200" and so on, as a workbook too
+   big for a page makes a page for each sheet.
+4. **Whether a long PDF may hold the window still.** No: it is imported
+   off to the side.
+
+**The limit, measured.** A page made of 200 pages of a PDF with 1 MB of
+text between them (1.6 MB as stored), on this Mac on 2026-12-12, built
+for release as the app is: 519 ms to open, 40 ms to save (18 for the
+editor to write the note, 22 for the core to keep it), 7 ms for a letter
+typed. 200 pages of one line each: 208 ms to open, under 2 ms to save.
+The aim is a save under 50 ms, as for tables, so the limits stand.
+`PDFTextLimitTests` prints these. Reading the text of a thousand plain
+pages took PDFKit 1.2 seconds, in a program made to try it and thrown
+away.
+
+Other calls made on the way:
+
+- **A PDF with a password is kept and shown, and its text is never
+  read**, not when it is imported and not after it is unlocked in the
+  view. Text in the library would be the PDF without its lock. So such a
+  PDF is not found by its words.
+- **One page of a PDF keeps 256 KB of text, and a whole PDF 16 MB.**
+  What is past either is shown and not searched. Nothing says so in the
+  app.
+- **A page's lines are kept as lines.** PDFKit gives a page's text a
+  line at a time, with no sign of where a paragraph ends, so the page
+  made of it has a line break at the end of every line. Joining lines
+  into paragraphs would be a guess that ruins lists and tables.
+- **The made page is named for the PDF with " (text)" after**, and goes
+  right after it. Made twice, there are two.
+- **Export PDF… is named for the note**, not for the file as it was
+  called when it came in. The file's old name is not kept.
+- **Find goes round** from the end of the PDF to its start, takes no
+  notice of capitals, and turns the field's text red for a word that is
+  nowhere.
+- **Where the reader was**, the page and the zoom, is kept for each PDF
+  in each window while the app runs, and not between runs.
+- **What a crash leaves half copied** is in `files/incoming/`, and is
+  cleared when the library is opened once it is a day old.
+- **Duplicating a PDF note** makes a second note showing the same file.
+
+Where it stops short of the design, or went another way:
+
+- **The menu bar's three items were not seen enabled.** Export PDF…,
+  Make a Page of Its Text and Find in PDF… follow the window in front.
+  The window check's copy of the app is never in front, so every such
+  item is greyed there, Move to Trash among them. The rule each item
+  reads is tested, and the items are checked to be in the menus.
+- **Command-F is new to the app**, and only does anything with a PDF
+  open.
+- **`page_from_pdf` is three writes**, not one: the page, the pages
+  inside it, and the move to its place. A failure between them leaves a
+  whole page at the end of its parent.
+
 ## Choices
 
 Each is easy to change now and harder later.
@@ -476,7 +602,11 @@ Each is easy to change now and harder later.
 - **A page takes 10,000 cells of tables, and 1 MB of text in them.** Each
   is one number in the core. Raising the first wants the editor's writing
   of a note made quicker first.
-- **A file that is imported is not kept.** PDFs, the next piece, are to be.
+- **A file that is imported is not kept, except a PDF.** A PDF is kept
+  whole and shown as it is. The store it is kept in would hold any file,
+  and attachments are meant to build on it.
+- **A page made of a PDF's text holds 200 of its pages and 1 MB of
+  text.** Each is one number in the core (`formats/pdf.rs`).
 
 - **Minimum macOS is 14.** Set in `macos/Package.swift` and
   `macos/build-core.sh`.
@@ -597,6 +727,11 @@ Left as they are, on purpose:
   taken the board's rules or the library's second schema, so the two cores
   are no longer alike. The rules were put in the core so that it can
   follow.
+- **The Windows app has no PDFs.** The core's half, the file store and
+  the library's third schema, depends on nothing of this app. To show
+  PDFs the Windows app needs a reader of its own for the text and a view
+  of its own for the pages. Until it takes the core, it cannot open a
+  library this app has opened, which has been so since the GitHub board.
 - **The two cores differ in one other place.** Across the binding, the Windows
   app's task patch is a flat record (a value and a `clear_…` flag for each
   field that can be emptied), because C# has no optional of an optional.
@@ -667,8 +802,14 @@ repository's notes.
 - Of files: `.doc` and `.xls`, `.odt`, `.ods`, `.rtf`, Numbers and Pages
   files, a file with a password, and writing Word, Excel or CSV. Fractions
   and conditions in Excel's number formats show the plain number.
-- PDFs, and the whiteboard: the second and third of the three pieces
-  agreed on 2026-12-12.
+- With PDFs: writing on one (highlights, notes, filling a form,
+  signing), reading the words of a scanned page, opening a PDF at the
+  place a search found, printing, the place in a PDF kept between runs,
+  a word broken across two lines being found whole, a sign that a PDF
+  had more text than is kept, and files of other kinds kept whole.
+- Deleting pictures that no note uses any longer. The core can
+  (`collect_unused_images`) and the app has never asked it to.
+- The whiteboard: the third of the three pieces agreed on 2026-12-12.
 
 Further off, from the app's first goals: sync between Macs, a calendar
 integration, notifications to chat, and a command palette for actions as
@@ -683,6 +824,40 @@ they had typed and underlined. So the app has been used by hand, by its
 owner. Which of the items below that covers was not said, and each is left
 as it was written.
 
+- **PDFs were checked by tests, by pictures and in the running app, and
+  not by hand, and no PDF but ones drawn here has been read.** The core's
+  half has 47 tests: the file store, the text as a document, the pages
+  made of it, deleting, and a library of each earlier schema coming
+  forward. It reads no PDF, so its files are a PDF's first bytes. The
+  app's half has 40, which read and show PDFs the app draws itself with
+  Core Graphics: three pages of plain text, one with a password, one
+  that forbids copying. The pane's tests drive the real `PDFView` in a
+  window nobody sees: a page typed in, zoom, find forwards, backwards and
+  round, a locked PDF and its unlocking, a file that is gone, which links
+  are opened. `--self-test` in the built app imports a PDF, finds it by a
+  word, shows it, finds a word in it, makes a page of its text, exports
+  it and deletes it (37 checks in all). `macos/window-check.sh` (106
+  checks) imports one through the window's own workspace, sees it open
+  in a pane with its three pages, finds a word, makes a page, and puts a
+  PDF to the sidebar as a drop. `--snapshot` drew a PDF note in light and
+  in dark (`pdf`, `pdf-dark`), and both were looked at: the pages in
+  those pictures are what the PDF view draws when asked to print, laid
+  over where it sits, because a picture of a window off the screen
+  leaves PDFKit's tiles blank. Never done: a real PDF of any kind (a
+  scan, a form, a paper in two columns, one from a printer, one of a
+  thousand pages or of a hundred megabytes); scrolling, zooming with a
+  pinch and selecting text under a pointer, which are PDFKit's and were
+  taken as working; typing a password into the view's own request, where
+  the tests unlock the document by the call; a click on a link in a PDF,
+  where the tests call what the click calls; the Find field taking the
+  keyboard on Command-F; the three menu items seen enabled; the spinner
+  at the foot of the sidebar seen during a slow import; a PDF dragged
+  out of the Finder; VoiceOver in the pane; macOS 14 or 15; an Intel
+  Mac; and a published version refusing a library this build has opened,
+  where the refusal is tested in this build's core and not by running
+  0.5.4. A form in a PDF can be typed in, in the view, and what is typed
+  is not kept: nothing stops it. These checks were run on a build for
+  this Mac's processor only, not a release build.
 - **Tables and the new imports were checked by tests, by pictures and in
   the running app, and not by hand, and no real Word or Excel file has
   been read.** The readers are tested against files the tests make
@@ -698,8 +873,7 @@ as it was written.
   column, a toggle, a callout and a list item, the menus, the two buttons
   by `performClick`, a column's edge by the call a drag makes.
   `--self-test` in the built app imports a CSV file, types in a cell and
-  finds the word by search (29 checks). `macos/window-check.sh` (87
-  checks) reads Format ▸ Table off the real menu bar, imports a CSV file
+  finds the word by search. `macos/window-check.sh` reads Format ▸ Table off the real menu bar, imports a CSV file
   through the window's own workspace, sees the window learn that the
   caret is in a table, types in a cell, adds a row, and puts a file to
   the sidebar as a drop. `--snapshot` drew a table in light with the

@@ -22,7 +22,11 @@
 # Table with every table command, that a CSV file is imported as a page
 # which opens showing a table, that a cell of it is typed in and a row
 # added, and that a file dropped on a section of the sidebar is imported
-# into it.
+# into it. Then PDFs: that File has Export PDF…, Note has Make a Page of
+# Its Text and Edit has Find in PDF…, that a PDF drawn for the purpose is
+# imported and opens showing its pages, that a word is found in it and a
+# page made of its text, and that a PDF dropped on a section of the sidebar
+# is imported into it.
 #
 # Needs build/Heracles.app (macos/build-app.sh, or a release build). The
 # copy's windows show on the screen for a few seconds. It does not take the

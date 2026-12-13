@@ -5,12 +5,23 @@ All notable changes to Heracles are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-13
 
-Tables, and Word, Excel and CSV files, on the branch `tables-and-files`.
-PDFs, kept whole, on the branch `pdfs`, which is on top of it. The
-whiteboard, on the branch `whiteboard`, on top of that. None is in a
-release yet.
+Whiteboards, tables, PDFs kept whole, and Word, Excel and CSV files
+brought in as pages. A screenshot can be pasted. Build 12.
+
+It arrives in the app: **Heracles ▸ Check for Updates…** in 0.4.0 and
+later finds it. To install it by hand, get `Heracles-0.6.0-mac.dmg` from
+the [release page](https://github.com/tacticalbadger/Heracles/releases/tag/v0.6.0).
+
+**The library's format moves forward.** The first time this version opens
+a library it adds what PDFs and whiteboards need. Nothing that was in it
+is changed, and a version before this one will no longer open it.
+
+Tables, the new imports, PDFs and whiteboards have passed their tests and
+have not had a day's use. No Word, Excel or PDF file but the ones the
+tests make has been read, and nobody has drawn on a whiteboard with a
+mouse.
 
 ### Added
 
@@ -74,6 +85,10 @@ release yet.
   card or shape by its handles. Things snap to each other's edges and
   middles. Group, ungroup, bring to front, send to back, cut, copy,
   paste, duplicate, and a hundred steps of undo.
+- **Whiteboard ▸ Arrowheads** sets an arrow's heads: at its end, at both
+  ends, or none.
+- **Blocks copied in a page are pasted on a board as a card holding
+  them**, and a card copied on a board is pasted in a page as its blocks.
 - **A Whiteboard menu**, a bar over the canvas with the tools, the colour
   and the zoom, and **View ▸ Zoom In, Zoom Out, Actual Size, Zoom to
   Fit**.
@@ -568,6 +583,7 @@ The original app, built on web technology: a local-first, hierarchical
 notebook with a block editor, split panes and kanban boards. It is no
 longer in this repository. The native app replaced it from 0.2.1 on.
 
+[0.6.0]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.6.0
 [0.5.4]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.4
 [0.5.3]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.3
 [0.5.2]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.2

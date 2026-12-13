@@ -26,7 +26,11 @@
 # Its Text and Edit has Find in PDF…, that a PDF drawn for the purpose is
 # imported and opens showing its pages, that a word is found in it and a
 # page made of its text, and that a PDF dropped on a section of the sidebar
-# is imported into it.
+# is imported into it. Then the whiteboard: that File has New Whiteboard
+# and its two exports, that there is a Whiteboard menu and View has the
+# four zooms, that a new whiteboard opens in a pane with its origin in the
+# middle, that a card made with the tool is typed in and saved, and that a
+# note dropped on the canvas becomes a link.
 #
 # Needs build/Heracles.app (macos/build-app.sh, or a release build). The
 # copy's windows show on the screen for a few seconds. It does not take the

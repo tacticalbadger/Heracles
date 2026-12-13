@@ -4,12 +4,16 @@ Updated 2026-12-12. What is built, the choices behind it, what is missing
 and what has not been checked.
 
 **Not published yet:** tables, and the import of Word, Excel and CSV
-files, built on 2026-12-12 on the branch `tables-and-files`; and PDFs,
-kept whole, built the same day on the branch `pdfs`, which is on top of
-it. Both branches are on this Mac only and have not been pushed. See
-[Tables and files](#tables-and-files) and [PDFs](#pdfs). Everything else
-here is as published. **PDFs change the library's format**: a library
-this build has opened is refused by every published version.
+files, built on 2026-12-12 on the branch `tables-and-files`; PDFs, kept
+whole, built the same day on the branch `pdfs`, which is on top of it;
+and the whiteboard, built the same day on the branch `whiteboard`, on
+top of that, with a fix for pasting a screenshot. The three branches are
+on this Mac only and have not been pushed. See
+[Tables and files](#tables-and-files), [PDFs](#pdfs),
+[The whiteboard](#the-whiteboard) and
+[Pasting a screenshot](#pasting-a-screenshot). Everything else here is
+as published. **PDFs and whiteboards change the library's format**: a
+library this build has opened is refused by every published version.
 
 Version 0.5.4, build 11, is the version this describes. It was published
 on 2026-12-11 from commit `a90d3b8`. The version before it, 0.5.3 (build
@@ -43,9 +47,11 @@ attachments, each to have a design of its own in
 On 2026-12-12 the owner asked for two more things: files of other kinds
 brought in and worked with (HTML, Word, PDF, Excel, CSV), and a
 whiteboard to stand beside xTiles. That was agreed as three pieces in
-this order: tables with Word, Excel and CSV, which is built; PDFs, kept
-whole in the library and shown as they are, which is built; and the
-whiteboard, which is not designed yet.
+this order: tables with Word, Excel and CSV; PDFs, kept whole in the
+library and shown as they are; and the whiteboard. All three were built
+that day. The same day the owner wrote that a screenshot could not be
+pasted into a note, which is put right, and asked for a release "once
+all of today's changes are finished".
 
 New in 0.5.0: what the Windows app could do and this one could not (see
 [The Windows app](#the-windows-app) below), and a board for GitHub issues
@@ -89,9 +95,15 @@ across a library that it left behind.
 - Readers of CSV, Excel and Word files, over a reader of the zip container
   the last two come in, and Excel's number formats. Not published. See
   [Tables and files](#tables-and-files) below.
+- A store of files kept whole, named by the hash of their bytes, and
+  PDF notes over it: the file, the text the app read from it, and pages
+  made of that text. Not published. See [PDFs](#pdfs) below.
+- Which notes are whiteboards. A board's things are its document, so
+  the core knows nothing else of one. Not published. See
+  [The whiteboard](#the-whiteboard) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 764 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 939 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -121,6 +133,13 @@ and `macos/window-check.sh`):
 - Tables in the editor, and import of Word, Excel and CSV files, also by
   dropping them on the sidebar. Not published. See
   [Tables and files](#tables-and-files) below.
+- PDFs kept whole and shown as their pages in the system's PDF view,
+  found by search, with a page made of a PDF's text. Not published. See
+  [PDFs](#pdfs) below.
+- Whiteboards: a canvas to pan and zoom, with cards that hold the
+  editor every page has, sticky notes, links to notes, shapes, arrows
+  that stay joined, and a pen. Not published. See
+  [The whiteboard](#the-whiteboard) below.
 - Quick Open (⌘K), and a menu bar with a Format menu.
 - A panel of every emoji the Mac can draw, for a note's icon, a callout's
   icon and the text. See [Emoji](#emoji) below.
@@ -182,6 +201,11 @@ design keeps it from happening.
 | What is behind a PDF's password ends up in the library unlocked | A locked PDF's text is not read, at import or after it is unlocked in the view. Tested. |
 | A page made of a PDF's text is too big to type in | It holds 200 of the PDF's pages, 400 blocks, and 1 MB of text counted as what it costs to keep (its letters, and a charge for every line and paragraph), and a PDF with more makes pages inside one. One page of a PDF keeps 256 KB counted that way and 100 paragraphs, and the whole 16 MB. Measured in seven shapes of text: see [PDFs](#pdfs). The first build counted letters only, and a file of 98 KB got past it: see what a second reader found there. |
 | Looking for a word in a long PDF holds the window still | The word is looked for off the thread that draws, and the first place found is shown as it is found. Tested on 600 pages: asking returns in under 150 ms. |
+| A card on a whiteboard that is not the real editor | A card holds the page of blocks a note's editor lays out, put straight into the card. There is no second editor to fall behind the first. Tested: a card's blocks go to an editor and come back the same, and a card is typed in at half size, true size and twice. No test types a table or a checklist into a card: that they work there rests on the editor being the one a page has. |
+| What is typed in a card is lost | The board's document takes a card's text at every change in it, the board is saved a third of a second after the last change, when its pane closes and when the app quits, and a board another window has saved is read in without the caret leaving its card. Tested, with two views of one board. |
+| An arrow is left pointing at nothing, or at the wrong thing | An end names the thing it is joined to, and where it meets that thing's edge is worked out each time it is drawn. Deleting a thing makes the ends joined to it points where they were. A copy of two joined things and their arrow is joined to the copies, and a copy of the arrow alone has points. Tested. |
+| A whiteboard an older version opens and harms | It cannot open the library: the schema has a fourth version, and 0.5.4 and earlier refuse it. Nothing that was in the library is altered, tested against a library made by each earlier schema. |
+| Something on a board this version does not know | It is kept as it is, drawn as nothing, and written back where it was in the order. Tested. |
 
 ## The native editor
 
@@ -698,6 +722,151 @@ Where it stops short of the design, or went another way:
   inside it, and the move to its place. A failure between them leaves a
   whole page at the end of its parent.
 
+## The whiteboard
+
+Built from `docs/superpowers/specs/2026-12-12-whiteboard-design.md` on
+2026-12-12, the third of the three pieces. The owner asked for "a
+feature rich whiteboard capability that rivals xtile", was shown it in
+four lines with the first piece, and answered "proceed": a new kind of
+note that is an endless canvas; cards placed and sized freely, each
+holding real note content edited in place, and a page on a board as a
+card that opens it; sticky notes, shapes, arrows that stay joined and a
+pen; snapping, grouping, front and back, undo, export, and search.
+xTiles was taken to mean cards of real content arranged freely, more
+than a drawing board. The owner was told that reading and did not
+correct it. Everything below it is the designer's
+call, there to be corrected. None of it is published.
+
+- **A whiteboard is a page underneath**, with a row in a table of its
+  own, `whiteboards`, as a PDF is. **The library has a fourth schema**,
+  which adds that table and alters nothing. A library this build has
+  opened is refused by 0.5.4 and everything before it.
+- **A board's things are its document.** Its top nodes are `boardCard`,
+  `boardLink`, `boardShape`, `boardArrow` and `boardInk`, in order from
+  the back to the front, and a card's children are ordinary blocks. So
+  saving, the revision that keeps two windows in step, search, the
+  record of pictures used, duplicating and the Markdown export are the
+  ones a page has, with nothing added to the core but which notes are
+  boards. A board is saved whole, as a page is.
+- **A card is the editor.** The page of blocks a note's editor lays out
+  is put straight into the card, one editor to a card, set up as "in a
+  card" when it is made: as tall as its text, margins of 12, no handle
+  beside a block, the slash menu shown above the canvas
+  (`EditorSetting` in `BlockEditorController.swift`). A page's editor
+  is as it was.
+- **The canvas is AppKit's**, a view in a scroll view that magnifies
+  (`Whiteboard/WhiteboardCanvasView.swift`), from a tenth of its size
+  to four times. Every thing on it is a view of its own, in the
+  document's order, so a stroke can lie over a card and Bring to Front
+  means what it says. The canvas answers what is under the pointer from
+  the document, and only the card being typed in takes clicks itself.
+- **The board is a value** (`BoardDocument.swift` and the files beside
+  it): reading and writing, every edit, the geometry, the snapping, the
+  pen's smoothing and the history are plain functions of it, tested
+  with no view.
+- **Undo is the board's**, a hundred steps. While the caret is in a
+  card, Command-Z undoes the typing there first and then goes on to the
+  board. All that was typed in one visit to a card is one step of the
+  board's.
+- **A note dragged from the sidebar is a link** on the board, which
+  shows the note's icon and name and opens it on a double-click. The
+  sidebar's drag had to allow a copy for this: in the sidebar a note is
+  still moved.
+- **A picture is in a card.** A picture file dropped on the board, or a
+  picture or text pasted from elsewhere, arrives in a new card.
+- **Export** as a PDF, which keeps a card's text as text, or a PNG at
+  twice the size and no more than 8,000 pixels a side. Both leave out
+  the selection and the dots.
+
+**What a second reader asked, and what was decided.** The design was
+read by a reviewer that had not seen it written. It asked five things.
+None was put to the owner, and each is theirs to overturn:
+
+1. **Must a stroke, a shape or an arrow be able to lie in front of a
+   card?** Yes. The first draft had the canvas draw them, which would
+   put them behind every card. Every thing is a view of its own.
+2. **Has the editor been tried in a canvas that magnifies?** It had not.
+   The trial was the build's fourth task, in tests, at half size, true
+   size and twice: it types, its height in its own points does not
+   change with the zoom, and putting the caret in a card in view does
+   not move the canvas. A click landing in the right place in magnified
+   text, and an input method's window there, are AppKit's and untried.
+3. **Command-D is taken**, by Note ▸ Duplicate. It duplicates what is
+   selected on a board while a board has the keyboard, and the note
+   everywhere else.
+4. **Is this pane's undo dropped when another window's save is read
+   in?** Yes, as a page's is.
+5. **Where would a card's height live if cards out of view had no
+   editor?** Nowhere, so every card has its editor from the moment the
+   board opens. That is what opening a big board costs: see below.
+
+**Measured**, on a build for release, on this Mac: a board of 200 cards
+(a heading, a paragraph and three checklist items each), 50 arrows and
+500 strokes of 30 points, 385 KB as stored. To open it, 1.7 seconds. To
+save it, 10 ms. A step of a drag, 4.6 ms. A letter typed in a card,
+0.2 ms. Zoom to fit, 11 ms. The design's aim was a save under 50 ms,
+which it meets five times over. Opening is the cost: 8.5 ms a card,
+which is 200 editors made at once. Nothing stops a board growing past
+that, and no bigger board was measured.
+`WhiteboardLimitTests` measures it again: `BUILDING.md` has the
+command.
+
+Other calls made on the way:
+
+- **A new card left with nothing typed in it stays**, empty. Undo takes
+  it away.
+- **Ungrouping one thing of a group takes the whole group apart**, and a
+  group left with one thing is no group. There are no groups in groups.
+- **An arrow joins things that have an inside**: cards, links and
+  shapes. It does not join an arrow or a stroke, or a thing to itself.
+- **Things catch on the edges and middles of cards, links and shapes**
+  in view or near it, and not on an arrow's or a stroke's box.
+- **A copy pasted again lands 16 points further on each time**, so that
+  two copies never lie exactly on each other.
+- **A link has two handles**, to set its width. A card and a shape have
+  eight. A card being typed in still shows its handles.
+- **A shape made by a click has its middle there**, and a card its top
+  left corner. A link made by a drop has its middle where the note was
+  let go.
+- **A link to a note in the trash still shows its name.** Only a note
+  that is gone for good is "Missing note".
+- **The colours are Grey, Red, Orange and so on in the menus**, and
+  `gray` and so on in the document.
+- **The dots are not drawn below 40% zoom**, and are left out of an
+  export.
+- **The canvas has a colour of the app's own**, a little off white in
+  the light and off black in the dark. The system's colour for the
+  space round a page looked heavy in the picture.
+- **A card's shadow is its layer's**, so an exported PDF shows cards
+  with their edge and no shadow.
+- **Where the reader was**, the scroll and the zoom, is kept for each
+  board in each window while the app runs, and not between runs.
+
+Found on the way:
+
+- **A board opened at a corner of its canvas.** The window check found
+  it and no test had: in the app a board is given its document before
+  its pane has a window, so there was nothing to scroll. The board now
+  waits to be placed until its canvas is in a window with a size, and
+  the tests load a board in the order the app does.
+- **Going into a card added a line to it each time.** The editor's own
+  way of putting the caret at the end begins a new paragraph in a page.
+  A card puts the caret after its last text.
+- **A picture dropped over a card went nowhere.** AppKit gives a drag to
+  the frontmost view that asked for its kind, and a card's page asks
+  for picture files. A card takes drags only while it is typed in, and
+  a picture let go over any other card makes a new card there.
+
+Where it stops short of the design:
+
+- **The bar and the menu items were not pressed.** What they call is
+  tested, and the menus are read off the menu bar by the window check,
+  whose copy of the app is never in front, so the items are greyed
+  there as the PDF's were.
+- **Command with the scroll wheel** is tested through the call the
+  wheel makes, and a pinch not at all: neither event can be made for a
+  window that is off the screen.
+
 ## Choices
 
 Each is easy to change now and harder later.
@@ -834,6 +1003,10 @@ Left as they are, on purpose:
   taken the board's rules or the library's second schema, so the two cores
   are no longer alike. The rules were put in the core so that it can
   follow.
+- **The Windows app has no whiteboards.** The core's half is one table,
+  one kind and the library's fourth schema. A board is its document,
+  which that app's core already keeps whole, so what it needs is a
+  canvas of its own. Until then a board is a note it cannot open.
 - **The Windows app has no PDFs.** The core's half, the file store and
   the library's third schema, depends on nothing of this app. To show
   PDFs the Windows app needs a reader of its own for the text and a view
@@ -916,7 +1089,16 @@ repository's notes.
   had more text than is kept, and files of other kinds kept whole.
 - Deleting pictures that no note uses any longer. The core can
   (`collect_unused_images`) and the app has never asked it to.
-- The whiteboard: the third of the three pieces agreed on 2026-12-12.
+- On a whiteboard: working on one with someone else or from another
+  device, text inside a shape and shapes beyond three, arrows that bend
+  and words on an arrow, a picture as a thing of its own, turning
+  things round, sizing several at once, commands to line things up or
+  space them out, an eraser, templates, frames, a small map of the
+  whole, locking a thing in place, showing a board as slides, opening a
+  board from a search at the card the words are on, the handle beside a
+  block in a card, the place on a board kept between runs, and cards
+  out of view going without an editor so that a big board opens
+  quickly.
 
 Further off, from the app's first goals: sync between Macs, a calendar
 integration, notifications to chat, and a command palette for actions as
@@ -931,6 +1113,44 @@ they had typed and underlined. So the app has been used by hand, by its
 owner. Which of the items below that covers was not said, and each is left
 as it was written.
 
+- **The whiteboard was checked by tests, by pictures and in the running
+  app, and not by hand. Nobody has drawn on one with a mouse.** The
+  core's half has 8 tests of its own and the schema's. The app's half
+  has 161. The board as a value is tested with no view: reading and
+  writing, every edit, arrows through a move, a copy and a delete,
+  snapping, the history. The canvas's tests drive the real views in a
+  window nobody sees: a press, a drag and a letting go put to the
+  controller as places on the board, one test that puts real mouse
+  events to the canvas to see that a place on the screen becomes the
+  right place on the board, keys put to the canvas, and typing put to a
+  card's real editor at three zooms. `--self-test` in the built app
+  makes a board, makes a card with the tool, types in it, sees the
+  board saved and found by search, moves the card and undoes the move,
+  and exports a PDF whose text holds what was typed (46 checks in all).
+  `macos/window-check.sh` (125 checks) reads the Whiteboard menu and
+  View's zooms off the real menu bar, makes a board through the
+  window's own workspace, sees it open with its origin in the middle,
+  makes and types in a card, duplicates it, and puts a note to the
+  canvas as a drop. `--snapshot` drew a board in the light, in the dark
+  with a card being typed in, and at twice its size (`whiteboard`,
+  `whiteboard-dark`, `whiteboard-zoomed`), and all three were looked
+  at. Never done: a real click, drag or double-click on a board; a
+  pinch, or Command with a real scroll wheel; Space held to pan; the
+  pen under a real pointer, and whether its line is pleasant; a click
+  landing in the right letter of a card magnified or shrunk; an input
+  method composing in a card at any zoom but true size; a note dragged
+  out of the real sidebar, or a picture out of the Finder, onto a
+  board; a screenshot pasted onto a board from the system's clipboard;
+  the bar's buttons and the menu's items pressed, or seen enabled; the
+  slash menu seen above a card near the window's edge; a board in two
+  windows side by side, by hand; an exported PDF or picture opened in
+  Preview; VoiceOver on a board, which was given no thought beyond
+  what the views have by default; macOS 14 or 15; an Intel Mac; and a
+  board bigger than the one measured. Whether it rivals xTiles is the
+  owner's to say: xTiles has templates, sharing and working together, a
+  phone and a web app, and views of a page as a table or a timeline,
+  and this has none of them. These checks were run on a build for this
+  Mac's processor only, not a release build.
 - **PDFs were checked by tests, by pictures and in the running app, and
   not by hand, and no PDF but ones drawn here has been read.** The core's
   half has 54 tests: the file store, the text as a document, the pages

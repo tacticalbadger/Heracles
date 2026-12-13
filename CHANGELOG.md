@@ -8,8 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 Tables, and Word, Excel and CSV files, on the branch `tables-and-files`.
-PDFs, kept whole, on the branch `pdfs`, which is on top of it. Neither is
-in a release yet.
+PDFs, kept whole, on the branch `pdfs`, which is on top of it. The
+whiteboard, on the branch `whiteboard`, on top of that. None is in a
+release yet.
 
 ### Added
 
@@ -58,6 +59,32 @@ in a release yet.
   of the sidebar says what is coming in.
 - `--snapshot` also draws a PDF note (`pdf`, `pdf-dark`), and the
   self-test and the window check each import a PDF drawn for the purpose.
+- **Whiteboards.** A new kind of note, **File ▸ New Whiteboard**: an
+  endless canvas to pan and zoom, from a tenth of its size to four times.
+- **Cards.** A card is put anywhere on a board and made any width, and
+  holds real note content, typed in place with the editor a page has:
+  headings, lists, checklists, tables, pictures, the slash menu and the
+  Format menu. A sticky note is a card with a colour.
+- **Links, shapes, arrows and a pen.** A note dragged from the sidebar
+  becomes a link that opens it. Rectangles, ellipses and diamonds in nine
+  colours. An arrow drawn from one thing to another stays joined to both
+  as they move. A pen draws strokes, which are smoothed.
+- **Working on a board.** Select with a click, Shift-click or a box.
+  Move with a drag or the arrow keys, and Option-drag a copy. Size one
+  card or shape by its handles. Things snap to each other's edges and
+  middles. Group, ungroup, bring to front, send to back, cut, copy,
+  paste, duplicate, and a hundred steps of undo.
+- **A Whiteboard menu**, a bar over the canvas with the tools, the colour
+  and the zoom, and **View ▸ Zoom In, Zoom Out, Actual Size, Zoom to
+  Fit**.
+- **File ▸ Export Whiteboard as PDF…** and **as PNG…**. The PDF keeps a
+  card's text as text.
+- **Search finds a whiteboard by the words on it**, and a picture or text
+  pasted onto a board, or a picture file dropped on one, arrives in a
+  card.
+- `--snapshot` also draws a whiteboard (`whiteboard`, `whiteboard-dark`,
+  `whiteboard-zoomed`), and the self-test and the window check each make
+  one and type in a card on it.
 
 ### Fixed
 
@@ -78,12 +105,17 @@ in a release yet.
   sheets together are more becomes a page for each sheet.
 - The core has two more crates, `miniz_oxide` and `roxmltree`, and reads
   the zip container of a Word or Excel file itself.
-- **The library's format, with PDFs.** It gains a folder, `files/`, and
-  two tables, and nothing that was in it is altered. Once this version
+- **The library's format, with PDFs and whiteboards.** It gains a
+  folder, `files/`, and three tables, and nothing that was in it is
+  altered. Once this version
   has opened a library, a version before it will not: it says the library
   was written by a newer version of Heracles. Tables alone do not change
   the library: a version before them shows a table as a block it does not
   know, which it keeps.
+- **Command-D duplicates what is selected on a whiteboard** while one
+  has the keyboard. Everywhere else it duplicates the note, as before.
+- **A note dragged in the sidebar can also be dropped on a whiteboard.**
+  In the sidebar it is still moved.
 - **A PDF with a password is kept and shown, and its text is not read**
   into the library, so search does not find it by its words. A PDF that
   forbids copying is found by its words, and no page is made of its text.

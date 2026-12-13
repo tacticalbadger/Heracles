@@ -56,7 +56,10 @@ opens a note, types into it, and checks that the edit reaches the core, is
 searchable, and survives a save from elsewhere. Then it imports a CSV file
 and types in a cell of the table that makes, and imports a PDF it draws
 itself: it finds it by a word, shows it in the PDF view, makes a page of
-its text, exports it and deletes it. It prints one line per check and
+its text, exports it and deletes it. Last it makes a whiteboard, makes a
+card on it with the tool, types in the card, sees the board saved and
+found by search, moves the card and undoes the move, and exports a PDF
+whose text holds what was typed. It prints one line per check and
 exits 0 if all pass.
 
 `Heracles --snapshot <folder>` draws the app's window and the editor, filled
@@ -64,7 +67,9 @@ with a sample note that has one of every kind of block, into PNG files. It is
 a way to look at the interface from a script. It draws the GitHub board too,
 from invented issues answered by a stand-in for GitHub, the panel emoji
 are chosen from, a note with a table in it (`table`, `table-dark`), and a
-PDF note (`pdf`, `pdf-dark`). PDFKit draws a PDF's pages in tiles that a
+PDF note (`pdf`, `pdf-dark`), and a whiteboard in the light, in the dark
+with a card being typed in, and at twice its size (`whiteboard`,
+`whiteboard-dark`, `whiteboard-zoomed`). PDFKit draws a PDF's pages in tiles that a
 picture of a window off the screen does not reach, so the pages in those
 two pictures are what the PDF view draws when asked to print, laid over
 where it sits.
@@ -86,7 +91,12 @@ from the same panel. Then it reads Format ▸ Table off the menu bar, imports
 a CSV file and types in a cell of the table that opens, and puts a file to
 the sidebar as a drop. Last, PDFs: it reads their three commands off the
 menu bar, imports a PDF, finds a word in it, makes a page of its text, and
-drops another on the sidebar. Whether a menu item can be chosen is not
+drops another on the sidebar. Then the whiteboard: it reads its menus
+off the menu bar, makes one, makes a card with the tool and types in it,
+duplicates the card, and puts a note to the canvas as a drop. This check
+found that a new board opened at a corner of its canvas, which no test
+had: in the app a board is given its document before its pane has a
+window. Whether a menu item can be chosen is not
 asked of the menu bar: the copy is never the app in front, so every item
 that follows the front window is greyed in it. The copy's windows show on
 the screen for a few seconds. It does not take the keyboard, and the app refuses
@@ -108,6 +118,10 @@ what the app does, run it built for release:
 ```bash
 swift test -c release -Xswiftc -enable-testing --package-path macos --filter EditorTableLimitTests
 ```
+
+`WhiteboardLimitTests` does it for a whiteboard of 200 cards, 50 arrows
+and 500 strokes: how long it takes to open, to save, to follow a dragged
+card and to answer a key in a card.
 
 `PDFTextLimitTests` does the same for the largest page a PDF's text can
 make, 200 of its pages and 1 MB as stored, in seven shapes of text from a

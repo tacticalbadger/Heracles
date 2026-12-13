@@ -2,7 +2,7 @@
 
 <img src="macos/Icon/Heracles.png" width="128" alt="The Heracles app icon: a notebook page with a heading, a checklist and lines of text">
 
-A local-first, hierarchical notebook for macOS: pages in notebooks, a block editor with tables, PDFs kept beside your notes, split panes and kanban boards. Everything is stored on your Mac, in one SQLite database and a folder beside it.
+A local-first, hierarchical notebook for macOS: pages in notebooks, a block editor with tables, whiteboards of cards that hold real notes, PDFs kept beside your notes, split panes and kanban boards. Everything is stored on your Mac, in one SQLite database and a folder beside it.
 
 Heracles is a native Mac app, written in Swift over a Rust core.
 
@@ -24,6 +24,7 @@ What is built, what is missing and what has not been checked is recorded in [`do
 - **Panes and tabs.** Split a window right or down, drag the dividers, and drag tabs between panes. Drag a pane by the grip in its row of tabs, or a tab, to any side of any pane or group of panes: two side by side over one across the bottom, or any other arrangement. Each window remembers its layout, and any number of windows can be open on the same library (**File ▸ New Window**).
 - **Block editor.** Headings, lists, task lists, quotes, callouts, toggles, code blocks, images, tables and column layouts. Each block's text is a system text view, so typing, selection, spelling and dictation work as they do across the Mac.
 - **Tables.** Type `/table`, or choose **Format ▸ Table ▸ Insert Table**. Tab goes from cell to cell and adds a row after the last, Return is a new line in a cell, and the arrow keys go up and down a column. Rows and columns are added, moved and removed from **Format ▸ Table** or a right-click, a column's edge is dragged to size it, and a table has a header row, a header column and columns aligned left, centre or right. A cell holds text, with every mark and links. Not yet in a release.
+- **Whiteboards.** A whiteboard is a note that is an endless canvas, to pan and zoom. Cards go anywhere on it and are any size, and each holds real note content, typed in place with the same editor a page has: headings, checklists, tables, pictures. A sticky note is a card with a colour. A note dragged from the sidebar sits on a board as a link that opens it. There are shapes, arrows that stay joined to what they connect, and a pen. Things are moved, sized, snapped into line, grouped, put in front and behind, copied and undone, a board is exported as a PDF or a picture, and search finds a board by the words on it. **File ▸ New Whiteboard.** Not yet in a release. See [Whiteboards](#whiteboards).
 - **PDFs, kept whole.** A PDF is imported as a note that shows the PDF itself: its pages as laid out, in the Mac's own PDF view, to scroll, zoom, select and copy from, with thumbnails and a field to find a word. Search finds a PDF by the words in it. **Note ▸ Make a Page of Its Text** makes an ordinary page of its text to edit, and **File ▸ Export PDF…** gives the file back exactly as it came in. Not yet in a release. See [Importing files](#importing-files).
 - **Markdown as you type**, a slash menu of blocks, and a Format menu with the usual shortcuts.
 - **Every emoji.** A note's icon, a callout's icon and the text itself take any emoji in Unicode's list, from one panel: find one by a word, choose a skin tone, and see what you chose lately first. In the text it is **Insert Emoji…** on a right-click, or **Format ▸ Emoji…**. Emoji your Mac has no picture for are left out.
@@ -94,6 +95,31 @@ About PDFs:
 - **The file leaves the library when its note is deleted for good,** and no other note shows the same file.
 - **Left out:** writing on a PDF (highlights, notes, filling a form, signing), printing, and opening a PDF at the word a search found.
 
+## Whiteboards
+
+**File ▸ New Whiteboard**, or New Whiteboard in the sidebar's menus, makes one. It is a note like any other: it is named, moved, duplicated, linked to and trashed, and opens in a pane or two.
+
+| To | Do this |
+|---|---|
+| Move about | Scroll to pan. Pinch, or hold Command and scroll, to zoom. Hold Space and drag to pan with the mouse. **View ▸ Zoom to Fit** (⌘9) shows the whole board, and ⌘0 its true size |
+| Make a card | Double-click empty canvas, or choose Card (C) or Sticky Note (S) in the bar and click. Drag with Card to set its width |
+| Type in a card | Double-click it, or select it and press Return. Escape, or a click elsewhere, ends the typing |
+| Make a shape | Rectangle (R), Ellipse (O) or Diamond (D), then drag, or click for one of the usual size |
+| Join things | Arrow (A), then drag from one thing to another. An end on a thing follows it. An end let go on empty canvas stays where it is |
+| Draw | Pen (P), then drag. Escape puts the pen down |
+| Select | Click, Shift-click to add or take away, or drag a box on empty canvas. ⌘A selects everything |
+| Move and size | Drag what is selected, or use the arrow keys. Option-drag moves a copy. One card or shape selected alone has handles to size it by. Things catch on each other's edges and middles as they move: hold Command to stop that |
+| Arrange | **Whiteboard ▸ Group** (⌘G), **Ungroup** (⇧⌘G), **Bring to Front** (`]`), **Send to Back** (`[`), **Duplicate** (⌘D) |
+| Colour | The swatch in the bar, or **Whiteboard ▸ Colour**: nine colours, and none for a card |
+| Link to a note | Drag it from the sidebar onto the board. A double-click on the link opens the note, and with Command held, in a pane beside the board |
+| Add a picture | Drag a picture file onto the board, or paste one: it arrives in a card. Text pasted from elsewhere arrives in a card too |
+| Export | **File ▸ Export Whiteboard as PDF…** or **as PNG…** |
+
+- **A card is the real editor.** Markdown as you type, the slash menu and the Format menu work in a card as in a page. The handle beside a block does not: a card is too narrow for it.
+- **Undo is in two steps.** While the caret is in a card, ⌘Z undoes the typing there, and then goes on to the board. Once the caret has left, all that was typed is one step of the board's.
+- **A board is saved whole, like a page.** One of 200 cards, 50 arrows and 500 strokes opens in under two seconds and saves in a hundredth of one. Nothing stops a board growing past that.
+- **Left out:** text inside a shape (lay a card over it), arrows that bend, turning things round, sizing several things at once, an eraser (select a stroke and delete it), templates, and working on a board with someone else.
+
 ## How it is built
 
 | Layer | Choice |
@@ -158,6 +184,7 @@ macos/                     The Mac app (Swift)
 ├── Icon/                  The app icon: its source and its compiled forms
 ├── Sources/HeraclesCore/  Generated bindings to the core
 ├── Sources/HeraclesApp/   Model, sidebar, panes, board, the PDF pane
+│   ├── Whiteboard/        The whiteboard: the board as a value, its canvas, its cards
 │   ├── Editor/            The block editor: document model, text views, page
 │   ├── Emoji/             The panel emoji are chosen from
 │   └── GitHub/            The GitHub board: sign-in, client, model, views
@@ -177,7 +204,7 @@ The app keeps everything in `~/Library/Application Support/Heracles/`:
 | `files/` | PDFs, kept whole, one file each, named by their content |
 | `backups/` | The copy made of the original app's library before it was imported |
 
-A version of Heracles with PDFs brings the library's format forward the first time it opens it. Nothing in it is altered, and a version from before will no longer open it: it says the library was written by a newer version.
+A version of Heracles with PDFs and whiteboards brings the library's format forward the first time it opens it. Nothing in it is altered, and a version from before will no longer open it: it says the library was written by a newer version.
 
 The original Heracles app (version 0.1) kept its library in the same folder, in `heracles.sqlite`. The first time the app starts and finds that file, it backs it up, reads the backup, and copies the library into `heracles.db`. The old file is never changed.
 

@@ -339,6 +339,8 @@ impl Store {
             };
             // Foreign keys remove the subtree, its documents, and its board.
             tx.execute("DELETE FROM notes WHERE id = ?1", [id])?;
+            // A PDF's file goes with the last note that showed it.
+            self.forget_unshown_files(tx, changes)?;
             changes.deleted(&deleted);
             Ok(deleted)
         })
@@ -359,6 +361,7 @@ impl Store {
                 [],
             )?;
             tx.execute("DELETE FROM notes WHERE trashed = 1", [])?;
+            self.forget_unshown_files(tx, changes)?;
             ensure_notebook(tx, changes)?;
             changes.deleted(&deleted);
             Ok(deleted)
@@ -406,6 +409,12 @@ impl Store {
             tx.execute(
                 "INSERT INTO document_images (note_id, hash)
                  SELECT ?2, hash FROM document_images WHERE note_id = ?1",
+                params![id, copy_id],
+            )?;
+            // A copy of a PDF shows the same file.
+            tx.execute(
+                "INSERT INTO note_files (note_id, hash, copyable)
+                 SELECT ?2, hash, copyable FROM note_files WHERE note_id = ?1",
                 params![id, copy_id],
             )?;
             if note.kind == NoteKind::TodoList {

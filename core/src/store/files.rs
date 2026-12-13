@@ -9,7 +9,7 @@
 //! `files/incoming`, hashed as it goes, and moved to its place when whole.
 
 use super::notes::{NoteRow, first_notebook, insert_note, next_position, require_note};
-use super::{Store, new_id, now, query_optional};
+use super::{Changes, Store, new_id, now, query_ids, query_optional};
 use crate::doc::Document;
 use crate::error::{CoreError, Result};
 use crate::formats::{MAX_FILE_BYTES, ReadError};
@@ -18,12 +18,17 @@ use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The folder inside the data directory that holds the kept files.
 const FILES_DIR: &str = "files";
 
 /// The folder inside that one where a file is copied before it has a name.
 const INCOMING_DIR: &str = "incoming";
+
+/// How long a half-copied file is left in that folder before it is taken
+/// for what a crash left behind.
+pub(super) const INCOMING_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(crate) const PDF_MIME: &str = "application/pdf";
 
@@ -177,6 +182,35 @@ impl Store {
         })
     }
 
+    /// Forget every file that no note shows any longer, and have it deleted
+    /// when this write is committed. For the writes that delete notes for
+    /// good: nothing else lets go of a file.
+    pub(super) fn forget_unshown_files(&self, connection: &Connection, changes: &mut Changes) -> Result<()> {
+        let unshown = query_ids(
+            connection,
+            "SELECT hash FROM files WHERE hash NOT IN (SELECT hash FROM note_files) ORDER BY hash",
+            [],
+        )?;
+        for hash in unshown {
+            connection.execute("DELETE FROM files WHERE hash = ?1", [&hash])?;
+            changes.unlink(self.file_path(&hash));
+        }
+        Ok(())
+    }
+
+    /// Remove what is in `files/incoming` and was last written longer ago
+    /// than `kept`: a copy that a crash, or a quit, left half made. Nothing
+    /// there has a name anything knows it by.
+    pub(super) fn clear_incoming(&self, kept: Duration) {
+        let Ok(entries) = std::fs::read_dir(self.incoming_dir()) else { return };
+        for entry in entries.flatten() {
+            let age = entry.metadata().and_then(|meta| meta.modified()).ok().and_then(|written| written.elapsed().ok());
+            if age.is_some_and(|age| age >= kept) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
     fn find_note_file(&self, connection: &Connection, note_id: &str) -> Result<Option<NoteFile>> {
         let found = query_optional(
             connection,
@@ -244,5 +278,25 @@ mod tests {
         assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&source).unwrap());
         drop(taken);
         assert!(!copy.exists());
+    }
+
+    #[test]
+    fn what_a_crash_left_in_incoming_is_cleared_once_it_is_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let left = store.incoming_dir().join("half-a-copy");
+        std::fs::create_dir_all(store.incoming_dir()).unwrap();
+        std::fs::write(&left, b"%PDF-1.4 and then the power went").unwrap();
+
+        // Fresh, it may be a copy still being made.
+        store.clear_incoming(INCOMING_KEPT);
+        assert!(left.exists());
+        // Opening the library leaves it for the same reason.
+        drop(store);
+        let store = Store::open(dir.path()).unwrap();
+        assert!(left.exists());
+
+        store.clear_incoming(Duration::ZERO);
+        assert!(!left.exists());
     }
 }

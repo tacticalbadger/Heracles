@@ -257,3 +257,127 @@ fn a_file_gone_from_the_folder_has_no_path() {
     let out = setup.outside.path().join("copy.pdf");
     assert!(setup.store.export_note_file(&note.id, &out.to_string_lossy()).is_err());
 }
+
+// A file goes with the last note that shows it.
+
+impl Setup {
+    fn path_of(&self, note: &Note) -> Option<String> {
+        self.store.note_file(&note.id).unwrap().and_then(|file| file.path)
+    }
+}
+
+#[test]
+fn deleting_the_note_for_good_deletes_its_file() {
+    let setup = setup();
+    let note = setup.import("a.pdf", "x", &["one"]);
+    let path = setup.path_of(&note).unwrap();
+    setup.store.delete_note(&note.id).unwrap();
+    assert!(!Path::new(&path).exists());
+    assert_eq!(setup.count("files"), 0);
+    assert_eq!(setup.count("note_files"), 0);
+    assert_eq!(setup.kept_files(), Vec::<String>::new());
+}
+
+#[test]
+fn emptying_the_trash_deletes_the_files_of_what_was_in_it() {
+    let setup = setup();
+    let gone = setup.import("gone.pdf", "one", &["one"]);
+    let kept = setup.import("kept.pdf", "two", &["two"]);
+    let gone_path = setup.path_of(&gone).unwrap();
+    setup.store.trash_note(&gone.id).unwrap();
+    setup.store.empty_trash().unwrap();
+    assert!(!Path::new(&gone_path).exists());
+    assert!(Path::new(&setup.path_of(&kept).unwrap()).exists());
+    assert_eq!(setup.count("files"), 1);
+}
+
+#[test]
+fn a_file_two_notes_show_stays_until_the_second_goes() {
+    let setup = setup();
+    let first = setup.import("a.pdf", "same bytes", &["one"]);
+    let second = setup.import("b.pdf", "same bytes", &["one"]);
+    let path = setup.path_of(&first).unwrap();
+
+    setup.store.delete_note(&first.id).unwrap();
+    assert!(Path::new(&path).exists(), "the other note still shows it");
+    assert_eq!(setup.path_of(&second).as_deref(), Some(path.as_str()));
+    assert_eq!(setup.count("files"), 1);
+
+    setup.store.delete_note(&second.id).unwrap();
+    assert!(!Path::new(&path).exists());
+    assert_eq!(setup.count("files"), 0);
+}
+
+#[test]
+fn a_duplicate_shows_the_same_file() {
+    let setup = setup();
+    let source = setup.pdf("statement.pdf", "x");
+    let mut read = text(&["Winter sailings"]);
+    read.copyable = false;
+    let original = setup.store.import_pdf(&source, None, read).unwrap();
+    let copy = setup.store.duplicate_note(&original.id).unwrap();
+
+    assert_eq!(copy.kind, NoteKind::Pdf);
+    assert_eq!(copy.title, "statement (copy)");
+    let (first, second) = (
+        setup.store.note_file(&original.id).unwrap().unwrap(),
+        setup.store.note_file(&copy.id).unwrap().unwrap(),
+    );
+    assert_eq!(first.hash, second.hash);
+    assert!(!second.copyable, "what the file says about copying goes with it");
+    assert!(second.has_text);
+    assert_eq!(setup.store.search_notes("winter", 10).unwrap().len(), 2);
+
+    setup.store.delete_note(&original.id).unwrap();
+    assert!(Path::new(&setup.path_of(&copy).unwrap()).exists());
+}
+
+#[test]
+fn deleting_a_section_takes_the_files_of_the_pdfs_in_it() {
+    let setup = setup();
+    let section = setup
+        .store
+        .create_note(NewNote { kind: Some(NoteKind::Section), title: Some("Papers".into()), ..NewNote::default() })
+        .unwrap();
+    let inside = setup.store.import_pdf(&setup.pdf("in.pdf", "one"), Some(&section.id), text(&["one"])).unwrap();
+    let outside = setup.import("out.pdf", "two", &["two"]);
+    let inside_path = setup.path_of(&inside).unwrap();
+
+    setup.store.delete_note(&section.id).unwrap();
+    assert!(!Path::new(&inside_path).exists());
+    assert!(Path::new(&setup.path_of(&outside).unwrap()).exists());
+    assert_eq!(setup.count("files"), 1);
+}
+
+#[test]
+fn trashing_a_note_keeps_its_file() {
+    let setup = setup();
+    let note = setup.import("a.pdf", "x", &["one"]);
+    setup.store.trash_note(&note.id).unwrap();
+    assert!(Path::new(&setup.path_of(&note).unwrap()).exists());
+    setup.store.restore_note(&note.id).unwrap();
+    assert!(Path::new(&setup.path_of(&note).unwrap()).exists());
+    assert_eq!(setup.store.get_note(&note.id).unwrap().unwrap().kind, NoteKind::Pdf);
+}
+
+#[test]
+fn deleting_a_page_deletes_no_file() {
+    let setup = setup();
+    let pdf = setup.import("a.pdf", "x", &["one"]);
+    let page = setup.store.create_note(NewNote::default()).unwrap();
+    setup.store.delete_note(&page.id).unwrap();
+    setup.store.trash_note(&setup.store.create_note(NewNote::default()).unwrap().id).unwrap();
+    setup.store.empty_trash().unwrap();
+    assert!(Path::new(&setup.path_of(&pdf).unwrap()).exists());
+    assert_eq!(setup.count("files"), 1);
+}
+
+#[test]
+fn a_file_already_gone_does_not_stop_its_note_being_deleted() {
+    let setup = setup();
+    let note = setup.import("a.pdf", "x", &["one"]);
+    std::fs::remove_file(setup.path_of(&note).unwrap()).unwrap();
+    setup.store.delete_note(&note.id).unwrap();
+    assert_eq!(setup.count("files"), 0);
+    assert_eq!(setup.store.get_note(&note.id).unwrap(), None);
+}

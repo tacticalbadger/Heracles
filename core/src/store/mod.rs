@@ -46,6 +46,9 @@ impl Store {
 
         let store = Store { connection: Mutex::new(connection), data_dir, feed: Feed::default() };
         store.write(|tx, changes| notes::ensure_notebook(tx, changes))?;
+        // What a crash left half copied, long enough ago that nothing is
+        // still copying it.
+        store.clear_incoming(files::INCOMING_KEPT);
         Ok(store)
     }
 
@@ -85,6 +88,13 @@ impl Store {
             let mut changes = Changes::default();
             let value = work(&tx, &mut changes)?;
             tx.commit()?;
+            // Files go only once the rows that named them are gone for
+            // good, and before the lock is let go: a write that keeps the
+            // same file again comes after, finds it gone, and puts it back.
+            // A file left behind by a failure here is harmless.
+            for file in std::mem::take(&mut changes.unlinked) {
+                let _ = std::fs::remove_file(file);
+            }
             // Queued while the database lock is still held, so batches line
             // up in commit order.
             self.feed.enqueue(changes.into_batch());
@@ -110,6 +120,8 @@ pub(crate) struct Changes {
     deleted: Vec<String>,
     documents: Vec<(String, i64, Option<String>)>,
     boards: Vec<String>,
+    /// Files of the library to delete once the write is committed.
+    unlinked: Vec<PathBuf>,
 }
 
 impl Changes {
@@ -137,6 +149,11 @@ impl Changes {
         self.documents.push((note_id.to_string(), revision, origin.map(String::from)));
     }
 
+    /// Delete a file when this write is committed, and not if it fails.
+    pub(crate) fn unlink(&mut self, file: PathBuf) {
+        self.unlinked.push(file);
+    }
+
     pub(crate) fn board(&mut self, todo_list_id: &str) {
         if !self.boards.iter().any(|known| known == todo_list_id) {
             self.boards.push(todo_list_id.to_string());
@@ -144,7 +161,7 @@ impl Changes {
     }
 
     fn into_batch(self) -> Vec<Change> {
-        let Changes { mut notes, deleted, documents, mut boards } = self;
+        let Changes { mut notes, deleted, documents, mut boards, unlinked: _ } = self;
         // A note deleted in this write has nothing left to refresh.
         notes.retain(|id| !deleted.contains(id));
         boards.retain(|id| !deleted.contains(id));

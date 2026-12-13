@@ -104,6 +104,8 @@ struct HeraclesCommands: Commands {
             Button("Toggle") { format(.block(.toggle)) }
             Button("Code Block") { format(.block(.code)) }
             Button("Divider") { format(.block(.divider)) }
+            Divider()
+            Menu("Table") { tableItems(BlockEditorController.tableMenu) }
         }
         CommandGroup(after: .sidebar) {
             Button("Split Right") { workspace?.splitFocused(.right) }
@@ -111,6 +113,42 @@ struct HeraclesCommands: Commands {
             Button("Split Down") { workspace?.splitFocused(.down) }
                 .keyboardShortcut("\\", modifiers: [.command, .shift])
             Divider()
+        }
+    }
+}
+
+extension HeraclesCommands {
+    /// The table menu, as the editor lists it. Its items act on the table
+    /// the caret is in, and are greyed out when it is in none. Insert Table
+    /// is the other way about.
+    @ViewBuilder
+    func tableItems(_ entries: [TableMenuEntry]) -> some View {
+        let context = workspace?.tableContext
+        ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+            if entry.isSeparator {
+                Divider()
+            } else if let command = entry.command {
+                if let isOn = Self.isOn(command, in: context) {
+                    Toggle(entry.title, isOn: Binding(get: { isOn }, set: { _ in format(.table(command)) }))
+                        .disabled(context == nil)
+                } else {
+                    Button(entry.title) { format(.table(command)) }
+                        .disabled(command == .insertTable ? context != nil : context == nil)
+                }
+            } else {
+                Menu(entry.title) { AnyView(tableItems(entry.children)) }
+                    .disabled(context == nil)
+            }
+        }
+    }
+
+    /// Whether an item that can be ticked is, or `nil` for one that cannot.
+    static func isOn(_ command: TableCommand, in context: TableContext?) -> Bool? {
+        switch command {
+        case .headerRow: context?.headerRow ?? false
+        case .headerColumn: context?.headerColumn ?? false
+        case .align(let align): (context?.align ?? .left) == align && context != nil
+        default: nil
         }
     }
 }

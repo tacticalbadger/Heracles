@@ -14,12 +14,75 @@ final class TableBlockView: BlockView {
     /// Scrolls a table wider than the page sideways, and nothing else.
     let scroll = SidewaysScrollView()
     let grid = TableGridView()
+    /// Under the table: adds a row at its end. At its right: adds a
+    /// column. Both show while the pointer is over the table or the caret
+    /// is in it.
+    let addRow = TableBlockView.addButton("Add a row")
+    let addColumn = TableBlockView.addButton("Add a column")
+    private var isPointerInside = false
+    private var isCaretInside = false
 
     required init(block: Block, editor: BlockEditorController) {
         super.init(block: block, editor: editor)
         grid.table = self
         scroll.documentView = grid
         addSubview(scroll)
+        for (button, action) in [(addRow, #selector(addRowPressed)), (addColumn, #selector(addColumnPressed))] {
+            button.target = self
+            button.action = action
+            button.isHidden = true
+            addSubview(button)
+        }
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    private static func addButton(_ says: String) -> NSButton {
+        let button = NSButton(title: "", target: nil, action: nil)
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: "plus", accessibilityDescription: says)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+        button.imagePosition = .imageOnly
+        button.contentTintColor = .secondaryLabelColor
+        button.toolTip = says
+        button.setAccessibilityLabel(says)
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 4
+        return button
+    }
+
+    @objc private func addRowPressed() {
+        editor?.addRow(to: block.id)
+    }
+
+    @objc private func addColumnPressed() {
+        editor?.addColumn(to: block.id)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isPointerInside = true
+        updateControls()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isPointerInside = false
+        updateControls()
+    }
+
+    /// The keyboard went to a text view, or to none.
+    func caretMoved(to textView: BlockTextView?) {
+        isCaretInside = textView != nil && textView === grid.editingView
+        updateControls()
+    }
+
+    private func updateControls() {
+        let shown = isEditable && (isPointerInside || isCaretInside)
+        for button in [addRow, addColumn] where button.isHidden == shown {
+            button.isHidden = !shown
+            // A colour that follows the appearance has to be read again
+            // each time it is given to a layer.
+            button.layer?.backgroundColor = EditorTheme.panelColor.cgColor
+        }
     }
 
     /// The width of each column as it is laid out.
@@ -43,6 +106,7 @@ final class TableBlockView: BlockView {
             grid.show(block, editable: isEditable)
             typedInSinceShown = false
         }
+        updateControls()
     }
 
     override func layout(width: CGFloat) -> CGFloat {
@@ -55,6 +119,9 @@ final class TableBlockView: BlockView {
         let needsBar = size.width > room + 1 && scroll.scrollerStyle == .legacy
         let bar = needsBar ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
         scroll.frame = NSRect(x: 0, y: 0, width: min(size.width, room + 1), height: size.height + bar)
+        let control = EditorTheme.tableControl - 5
+        addRow.frame = NSRect(x: 0, y: scroll.frame.maxY + 3, width: scroll.frame.width, height: control)
+        addColumn.frame = NSRect(x: scroll.frame.maxX + 3, y: 0, width: control, height: size.height)
         return size.height + bar + EditorTheme.tableControl
     }
 
@@ -89,6 +156,25 @@ final class TableBlockView: BlockView {
     func noteShown(_ cell: Block) {
         typedInSinceShown = true
         grid.noteShown(cell)
+    }
+
+    // MARK: The edges of the columns
+
+    /// The column whose right edge is within three points of a point in
+    /// this view's coordinates: the one a drag there makes wider or
+    /// narrower. `nil` anywhere else, and in a note that cannot be edited.
+    func columnEdge(at point: NSPoint) -> Int? {
+        isEditable ? grid.columnEdge(at: convert(point, to: grid).x) : nil
+    }
+
+    /// Make a column wider or narrower by a distance, from the widths
+    /// there were when the drag began. Every column's width is stored as
+    /// it then is, so that the table stops sizing itself.
+    func resizeColumn(_ index: Int, by distance: CGFloat, from start: [CGFloat]) {
+        guard start.indices.contains(index) else { return }
+        var widths = start
+        widths[index] = max((start[index] + distance).rounded(), TableGeometry.leastStored)
+        editor?.setTableWidths(block.id, widths.map(Double.init))
     }
 
     /// Scroll sideways until a cell is in sight.
@@ -166,6 +252,7 @@ final class TableGridView: NSView {
     /// The text view, once a cell has been chosen, and the cell it is over.
     private var editing: BlockTextView?
     private(set) var editingCell: String?
+    var editingView: BlockTextView? { editing }
     private(set) var isEditable = true
     /// True until a table has been shown.
     private(set) var isUnset = true
@@ -275,7 +362,10 @@ final class TableGridView: NSView {
             heights.append(tallest + padding.height * 2)
         }
 
-        if widths != columnWidths || heights != rowHeights { needsDisplay = true }
+        if widths != columnWidths || heights != rowHeights {
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
         columnWidths = widths
         rowHeights = heights
         columnEdges = widths.reduce(into: [0]) { $0.append($0[$0.count - 1] + $1) }
@@ -347,6 +437,18 @@ final class TableGridView: NSView {
     }
 
     func column(at x: CGFloat) -> Int { index(at: x, in: columnEdges) }
+
+    /// The column whose right edge is within three points of a place across.
+    func columnEdge(at x: CGFloat) -> Int? {
+        columnEdges.dropFirst().firstIndex { abs($0 - x) <= 3 }.map { $0 - 1 }
+    }
+
+    override func resetCursorRects() {
+        guard isEditable else { return }
+        for edge in columnEdges.dropFirst() {
+            addCursorRect(NSRect(x: edge - 3, y: 0, width: 6, height: bounds.height), cursor: .resizeLeftRight)
+        }
+    }
 
     /// The cell nearest a point in this view's coordinates.
     func cellID(at point: NSPoint) -> String? {
@@ -425,7 +527,20 @@ final class TableGridView: NSView {
     /// so that placing the caret and dragging out a selection are the text
     /// view's own.
     override func mouseDown(with event: NSEvent) {
-        guard let view = cellID(at: convert(event.locationInWindow, from: nil)).flatMap(textView(forCell:)) else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        if isEditable, let column = columnEdge(at: point.x), let table, let window {
+            // On the edge of a column: drag it. The whole drag is one step
+            // to undo.
+            let start = columnWidths
+            let origin = event.locationInWindow.x
+            table.editor?.beginUndoGroup()
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                if next.type == .leftMouseUp { break }
+                table.resizeColumn(column, by: next.locationInWindow.x - origin, from: start)
+            }
+            return
+        }
+        guard let view = cellID(at: point).flatMap(textView(forCell:)) else { return }
         window?.makeFirstResponder(view)
         view.mouseDown(with: event)
     }

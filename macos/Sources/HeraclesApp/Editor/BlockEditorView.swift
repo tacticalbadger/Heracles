@@ -208,6 +208,12 @@ final class BlockEditorView: NSView {
         return search(rootViews)
     }
 
+    /// The keyboard went to a text view, or with `nil` to the page itself.
+    /// A table shows its two buttons while the caret is in it.
+    func focusMoved(to textView: BlockTextView?) {
+        for case let table as TableBlockView in views.values { table.caretMoved(to: textView) }
+    }
+
     /// The caret's stop at a point: the block there, or where that is a
     /// table, the cell there.
     func stop(at point: NSPoint, nearest: Bool) -> String? {
@@ -616,6 +622,9 @@ struct SlashCommand: Equatable {
                 title: "Toggle", detail: "Blocks you can fold away", symbol: "chevron.right.square", target: .toggle,
                 otherNames: ["collapsible", "collapse", "fold", "expand", "details"]),
         ] + toggleHeadings + [
+            SlashCommand(
+                title: "Table", detail: "Rows and columns", symbol: "tablecells", target: .table,
+                otherNames: ["grid", "rows", "columns", "spreadsheet"]),
             SlashCommand(
                 title: "Divider", detail: "A line across the page", symbol: "minus", target: .divider,
                 otherNames: ["separator", "line", "rule", "hr"]),

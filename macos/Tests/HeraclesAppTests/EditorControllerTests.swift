@@ -34,6 +34,10 @@ final class TestHost: BlockEditorHost {
     }
 
     func editor(_ editor: BlockEditorController, copyLinkToBlock id: String) { copiedLinks.append(id) }
+
+    /// Every time the editor said whether the caret is in a table, and how that table is set.
+    var tableContexts: [TableContext?] = []
+    func editor(_ editor: BlockEditorController, tableContextChanged context: TableContext?) { tableContexts.append(context) }
 }
 
 /// An editor in a window nobody sees, with the real text views in it.

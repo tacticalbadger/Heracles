@@ -18,6 +18,9 @@ final class EditorCoordinator: NSObject, BlockEditorHost {
     let editorID = UUID().uuidString
     /// Called when the editor takes the keyboard focus.
     var onFocus: (() -> Void)?
+    /// Called when the caret goes into a table or out of one, or its table
+    /// is changed.
+    var onTableContext: ((TableContext?) -> Void)?
 
     private let model: AppModel
     private var shown: (noteID: String, editable: Bool, revision: Int64)?
@@ -143,6 +146,12 @@ final class EditorCoordinator: NSObject, BlockEditorHost {
         onFocus?()
     }
 
+    func editor(_ editor: BlockEditorController, tableContextChanged context: TableContext?) {
+        // Not now: the editor may be saying so from inside a view update,
+        // where what the menus read must not be changed.
+        DispatchQueue.main.async { [weak self] in self?.onTableContext?(context) }
+    }
+
     func editor(_ editor: BlockEditorController, openLink href: String) {
         guard let url = URL(string: href) else { return }
         switch NavigationPolicy.decide(url) {
@@ -221,6 +230,8 @@ struct NoteEditor: NSViewRepresentable {
     var focusRequest = 0
     /// Called when the user clicks into this editor.
     var onFocus: () -> Void = {}
+    /// Called when the caret goes into a table or out of one.
+    var onTableContext: (TableContext?) -> Void = { _ in }
 
     func makeCoordinator() -> EditorCoordinator {
         EditorCoordinator(model: model)
@@ -232,6 +243,7 @@ struct NoteEditor: NSViewRepresentable {
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         context.coordinator.onFocus = onFocus
+        context.coordinator.onTableContext = onTableContext
         context.coordinator.show(noteID: noteID, editable: editable, change: change)
         context.coordinator.reveal(reveal, then: onRevealed)
         context.coordinator.focusStart(request: focusRequest)

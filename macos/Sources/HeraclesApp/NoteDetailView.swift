@@ -72,7 +72,13 @@ struct NoteDetailView: View {
                     reveal: workspace.blockToReveal(in: note.id),
                     onRevealed: { workspace.didReveal(in: note.id) },
                     focusRequest: intoTheNote,
-                    onFocus: { workspace.tree.focus(leafID) })
+                    onFocus: { workspace.tree.focus(leafID) },
+                    onTableContext: { context in
+                        // The menu bar is about the pane with the keyboard.
+                        if workspace.tree.focusedLeafID == leafID, workspace.tableContext != context {
+                            workspace.tableContext = context
+                        }
+                    })
             }
         }
         .onAppear { title = note.title }

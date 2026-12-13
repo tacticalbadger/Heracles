@@ -21,6 +21,10 @@ public final class Workspace {
         public var leafID: String
         public var noteID: String
     }
+    /// What the menu bar ticks under Format ▸ Table: the switches of the
+    /// table the caret is in, in the pane that has the keyboard. `nil`
+    /// when the caret is not in a table.
+    public var tableContext: TableContext?
     /// For each note opened by a link to one of its blocks, the block to
     /// bring into view once the note is showing.
     private var reveals: [String: String] = [:]

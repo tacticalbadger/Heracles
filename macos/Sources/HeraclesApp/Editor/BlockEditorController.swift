@@ -13,6 +13,8 @@ public protocol BlockEditorHost: AnyObject {
     /// Convert rich text from elsewhere into a document, as JSON.
     func editor(_ editor: BlockEditorController, documentFromHTML html: String) -> String?
     func editor(_ editor: BlockEditorController, copyLinkToBlock id: String)
+    /// The caret went into a table or out of one, or its table was changed.
+    func editor(_ editor: BlockEditorController, tableContextChanged context: TableContext?)
 }
 
 /// One open note's editor: the document, the selection, and the views that
@@ -64,6 +66,9 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     private var blockAnchor: String?
     private var blockHead: String?
     private var slash: (block: String, start: Int)?
+    /// What the host was last told of the table the caret is in. `nil`
+    /// until it has been told anything.
+    var saidTableContext: TableContext??
     private var popover: NSPopover?
     /// Shows a small panel beside part of a view: a popover, which goes
     /// away at a click anywhere else. A test puts its own in its place.
@@ -125,6 +130,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         if hadFocus, case .text(let id, let range) = previous, document.block(id)?.hasText == true {
             select(.text(block: id, range: range))
         }
+        noteTableContext()
         return true
     }
 
@@ -174,7 +180,10 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         }
         typing = nil
         if let chosen { select(chosen) }
-        if changed { host?.editorDidChange(self) }
+        if changed {
+            host?.editorDidChange(self)
+            noteTableContext()
+        }
         return true
     }
 
@@ -213,6 +222,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         refresh()
         select(snapshot.selection)
         host?.editorDidChange(self)
+        noteTableContext()
     }
 
     // MARK: Selection
@@ -254,6 +264,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
             textView.scrollRangeToVisible(NSRange(location: upper, length: 0))
         }
         if !isMovingVertically { goalX = nil }
+        noteTableContext()
     }
 
     /// The caret's stops inside some blocks, in order.
@@ -278,12 +289,17 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         let range = textView.selectedRange()
         selection = .text(block: textView.blockID, range: range.location..<range.upperBound)
         host?.editorDidFocus(self)
+        // This editor is now the one the menu bar is about.
+        noteTableContext(always: true)
+        page.focusMoved(to: textView)
     }
 
     func pageDidFocus() {
         collapseFocusedText()
         closeSlashMenu()
         host?.editorDidFocus(self)
+        noteTableContext(always: true)
+        page.focusMoved(to: nil)
     }
 
     /// Select whole blocks. With `extending`, from where the selection
@@ -477,6 +493,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         if !isMovingVertically { goalX = nil }
         updateTypingAttributes(textView)
         updateSlashMenu(for: textView)
+        noteTableContext()
     }
 
     public func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -809,6 +826,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
             // are no place for one.
             if case .text(let id, let range) = selection { chooseEmoji(in: id, replacing: range) }
         case .block(let target): turnCurrentBlock(into: target)
+        case .table(let command): perform(command)
         }
     }
 
@@ -1116,6 +1134,11 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
                 self.host?.editor(self, copyLinkToBlock: id)
             })
         }
+        if document.cellPlace(of: id) != nil {
+            let table = NSMenuItem(title: "Table", action: nil, keyEquivalent: "")
+            table.submenu = tableContextMenu()
+            items.append(table)
+        }
         items.append(.separator())
         for item in items.reversed() { menu.insertItem(item, at: 0) }
         return menu
@@ -1197,6 +1220,10 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         let command = page.slashMenu.items[index]
         let caret = textView.selectedRange().location
         closeSlashMenu()
+        if command.target == .table {
+            makeTable(at: slash.block, clearing: slash.start..<max(caret, slash.start))
+            return
+        }
         edit { document, ids in
             document.update(slash.block) { $0.text.replace(slash.start..<max(caret, slash.start), with: RichText()) }
             let chosen = document.turn(slash.block, into: command.target, ids: &ids)
@@ -1532,6 +1559,7 @@ enum EditorFormat {
     case link
     case emoji
     case block(BlockTarget)
+    case table(TableCommand)
 }
 
 /// A Format menu command on its way to the editor that has the keyboard.

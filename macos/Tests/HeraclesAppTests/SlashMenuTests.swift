@@ -16,7 +16,8 @@ struct SlashCommandTests {
     @Test func theCommandsInOrder() {
         #expect(SlashCommand.all.map(\.title) == [
             "Text", "Heading 1", "Heading 2", "Heading 3", "Heading 4", "Bullet list", "Numbered list", "Task list",
-            "Quote", "Callout", "Toggle", "Toggle heading 1", "Toggle heading 2", "Toggle heading 3", "Divider", "Code",
+            "Quote", "Callout", "Toggle", "Toggle heading 1", "Toggle heading 2", "Toggle heading 3", "Table", "Divider",
+            "Code",
         ])
     }
 
@@ -27,6 +28,9 @@ struct SlashCommandTests {
         #expect(titles("line") == ["Divider"])
         #expect(titles("header") == headings + Array(toggles.dropFirst()))
         #expect(titles("H1") == ["Heading 1"])
+        for name in ["grid", "rows", "columns", "spreadsheet", "tab"] {
+            #expect(titles(name) == ["Table"], "\(name)")
+        }
         #expect(titles("zzz").isEmpty)
     }
 
@@ -147,7 +151,8 @@ struct SlashMenuScrollingTests {
         // To the end of the list, then a letter that leaves fewer rows.
         harness.press(#selector(NSResponder.moveUp(_:)))
         harness.type("c")
-        #expect(menu.items.count == 8)
+        // Table is among them: it is found by "columns".
+        #expect(menu.items.count == 9)
         #expect(!menu.showsScrollBar)
         #expect(menu.visibleTitles.first == "Callout")
         #expect(menu.items.indices.contains(menu.selected) && menu.visibleTitles.contains(menu.items[menu.selected].title))

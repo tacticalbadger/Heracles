@@ -6,6 +6,7 @@
 //! reader takes from its format is listed at the top of its file, and what
 //! it leaves out is a kind of thing, never an odd case.
 
+pub mod csv;
 pub mod zip;
 
 use crate::doc::Document;

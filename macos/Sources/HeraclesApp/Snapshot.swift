@@ -53,6 +53,7 @@ public enum Snapshot {
             try await drawEditor(model: model, page: page, to: file)
             try await drawTables(model: model, to: file)
             try await drawPDF(model: model, to: file)
+            try await drawWhiteboard(model: model, to: file)
             try await drawEmoji(to: file)
             try await drawGitHub(model: model, to: file)
             return true
@@ -111,6 +112,7 @@ public enum Snapshot {
         _ = try store.createNote(new: NewNote(parentId: page.id, title: "Packing list"))
         _ = try store.createNote(new: NewNote(parentId: section.id, title: "Ferry times", content: tableDocument()))
         try importSamplePDF(into: section.id, store: store)
+        try makeSampleWhiteboard(in: section.id, linkingTo: page.id, store: store)
         _ = try store.setNoteFavorited(id: page.id, favorited: true)
         let archived = try store.createNote(new: NewNote(parentId: notebook.id, title: "Last year"))
         _ = try store.setNoteArchived(id: archived.id, archived: true)
@@ -179,6 +181,63 @@ public enum Snapshot {
                     editor.select(.blocks([table.id]))
                 } else if let cell = editor.document.cell(in: table.id, row: 2, column: 0) {
                     editor.select(.caret(cell.id, cell.text.length))
+                }
+            }
+        }
+    }
+
+    /// A whiteboard with one of everything on it: a shape behind two cards
+    /// (one a sticky note), an arrow between them, a link to a page, and a
+    /// stroke of the pen.
+    private static func makeSampleWhiteboard(in parent: String, linkingTo page: String, store: Store) throws {
+        func text(_ string: String) -> String { #"[{"type":"text","text":"\#(string)"}]"# }
+        func task(_ string: String, _ done: Bool) -> String {
+            #"{"type":"taskItem","attrs":{"checked":\#(done)},"content":[{"type":"paragraph","content":\#(text(string))}]}"#
+        }
+        let friday = [
+            #"{"type":"heading","attrs":{"level":3},"content":\#(text("Friday"))}"#,
+            #"{"type":"paragraph","content":\#(text("First ferry out, back on the last one."))}"#,
+            #"{"type":"taskList","content":[\#(task("Book the ferry", true)),\#(task("Water the plants", false)),\#(task("Pack the lantern", false))]}"#,
+        ]
+        let sticky = [#"{"type":"paragraph","content":\#(text("Last ferry back is 17:40. No later one in winter."))}"#]
+        let points = stride(from: 0, to: 260, by: 10).flatMap { x -> [Double] in [Double(120 + x), 470 + 14 * sin(Double(x) / 22)] }
+        let things = [
+            #"{"type":"boardShape","attrs":{"id":"plan","x":40,"y":40,"width":760,"height":400,"shape":"rectangle","color":"blue"}}"#,
+            #"{"type":"boardCard","attrs":{"id":"friday","x":80,"y":90,"width":320,"height":0,"color":null},"content":[\#(friday.joined(separator: ","))]}"#,
+            #"{"type":"boardCard","attrs":{"id":"ferry","x":540,"y":110,"width":200,"height":200,"color":"yellow"},"content":[\#(sticky.joined(separator: ","))]}"#,
+            #"{"type":"boardShape","attrs":{"id":"gem","x":560,"y":480,"width":150,"height":110,"shape":"diamond","color":"green"}}"#,
+            #"{"type":"boardShape","attrs":{"id":"oval","x":860,"y":120,"width":170,"height":110,"shape":"ellipse","color":"orange"}}"#,
+            #"{"type":"boardLink","attrs":{"id":"link","x":80,"y":360,"width":260,"noteId":"\#(page)"}}"#,
+            #"{"type":"boardArrow","attrs":{"id":"arrow","from":{"item":"friday"},"to":{"item":"ferry"},"ends":"end","color":"gray"}}"#,
+            #"{"type":"boardArrow","attrs":{"id":"arrow2","from":{"item":"ferry"},"to":{"item":"oval"},"ends":"both","color":"purple"}}"#,
+            #"{"type":"boardInk","attrs":{"id":"ink","points":[\#(points.map { String(format: "%.1f", $0) }.joined(separator: ","))],"width":3,"color":"red"}}"#,
+        ]
+        let board = try store.createNote(new: NewNote(kind: .whiteboard, parentId: parent, title: "Trip board", icon: "🗺️"))
+        _ = try store.saveDocument(noteId: board.id, content: #"{"type":"doc","content":[\#(things.joined(separator: ","))]}"#, origin: nil)
+    }
+
+    /// A whiteboard in a pane: at its true size with a card selected, in
+    /// the dark at a smaller size with a card being typed in, and close up.
+    private static func drawWhiteboard(model: AppModel, to file: (String) -> URL) async throws {
+        guard let note = try model.store.listNotes().first(where: { $0.kind == .whiteboard }) else { return }
+        for (name, dark, zoom) in [("whiteboard", false, 1.0), ("whiteboard-dark", true, 0.75), ("whiteboard-zoomed", false, 2.0)] {
+            let workspace = Workspace(model: model)
+            workspace.open(note.id)
+            try await draw(
+                PaneNodeView(node: workspace.tree.root, workspace: workspace).environment(model).frame(width: 1100, height: 700),
+                to: file(name), appearance: NSAppearance(named: dark ? .darkAqua : .aqua)
+            ) {
+                guard let board = workspace.focusedBoard else { return }
+                board.zoom(to: zoom, around: nil)
+                if dark {
+                    board.center(on: CGPoint(x: 520, y: 320))
+                    board.beginEditing("friday")
+                } else if zoom > 1 {
+                    board.center(on: CGPoint(x: 420, y: 230))
+                    board.select(["ferry"])
+                } else {
+                    board.center(on: CGPoint(x: 540, y: 320))
+                    board.select(["friday"])
                 }
             }
         }

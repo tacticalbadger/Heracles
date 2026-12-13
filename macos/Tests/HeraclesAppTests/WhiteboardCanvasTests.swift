@@ -189,6 +189,59 @@ struct WhiteboardCanvasTests {
         #expect(abs(harness.visible.midX) < 1 && abs(harness.visible.midY) < 1, "\(harness.visible)")
     }
 
+    /// As the app does it: the board is given its document before its view
+    /// is in a window, or has a size.
+    private func loadedBeforeItIsShown(_ json: String) -> (WhiteboardController, NSWindow) {
+        _ = NSApplication.shared
+        let board = WhiteboardController()
+        board.load(json: json)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        // Inside another view, as a pane has it. It is given its size
+        // first and put in the window after: nothing tells it of a new
+        // size once it is there.
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+        board.scrollView.frame = holder.bounds
+        holder.addSubview(board.scrollView)
+        window.contentView = holder
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderBack(nil)
+        window.layoutIfNeeded()
+        return (board, window)
+    }
+
+    @Test func aBoardLoadedBeforeItsPaneHasAWindowIsPlacedWhenItHasOne() async {
+        let (empty, emptyWindow) = loadedBeforeItIsShown(#"{"type":"doc"}"#)
+        // Placing waits for the pane to have its size.
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(emptyWindow.contentView != nil)
+        #expect(abs(empty.visibleBoard.midX) < 2 && abs(empty.visibleBoard.midY) < 2, "a new board's origin is in the middle: \(empty.visibleBoard)")
+        #expect(empty.zoom == 1)
+
+        let wide = BoardDocument(items: [boardCard("a", 0, 0, text: "A"), boardCard("b", 3_000, 0, text: "B")])
+        let (old, oldWindow) = loadedBeforeItIsShown(wide.json)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(oldWindow.contentView != nil)
+        #expect(old.zoom < 1, "an old board is fitted to the pane")
+        let frames = ["a", "b"].compactMap { old.document.frame(of: $0, old.layout) }
+        #expect(frames.count == 2 && frames.allSatisfy { old.visibleBoard.contains($0) }, "\(old.visibleBoard)")
+    }
+
+    @Test func aPaneResizedLaterDoesNotMoveTheReader() async {
+        let (board, window) = loadedBeforeItIsShown(#"{"type":"doc"}"#)
+        try? await Task.sleep(for: .milliseconds(50))
+        board.center(on: CGPoint(x: 500, y: 400))
+        let before = board.visibleBoard.origin
+        // The window is made bigger, and the pane with it.
+        board.scrollView.autoresizingMask = [.width, .height]
+        window.setContentSize(NSSize(width: 1_100, height: 800))
+        window.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(board.scrollView.frame.width == 1_100)
+        #expect(board.visibleBoard.origin == before, "placing happens once: \(board.visibleBoard) was at \(before)")
+        #expect(board.visibleBoard.width > 1_000, "and more of the board is in view")
+    }
+
     @Test func anOldBoardOpensFittedAndNoCloserThanItsTrueSize() {
         let wide = BoardHarness([boardCard("a", 0, 0, text: "A"), boardCard("b", 3_000, 0, text: "B")])
         #expect(wide.board.zoom < 1)

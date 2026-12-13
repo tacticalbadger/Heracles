@@ -294,6 +294,13 @@ final class WhiteboardCanvasView: NSView {
         controller?.takeDrop(from: sender.draggingPasteboard, at: convert(sender.draggingLocation, from: nil)) ?? false
     }
 
+    /// The colour of the canvas: a little off the white of a card, so that
+    /// a card stands out on it, and near black in the dark.
+    static let paper = NSColor(name: "whiteboard paper") { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(white: 0.11, alpha: 1) : NSColor(white: 0.955, alpha: 1)
+    }
+
     /// How far apart the dots are.
     static let grid: CGFloat = 24
     /// True while the board is drawn to be written out: the dots are the
@@ -308,7 +315,7 @@ final class WhiteboardCanvasView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.underPageBackgroundColor.setFill()
+        Self.paper.setFill()
         dirtyRect.fill()
         // A faint grid of dots, to show which way the canvas is moving.
         // Too small to be worth drawing when the board is far away.
@@ -329,6 +336,11 @@ final class WhiteboardCanvasView: NSView {
     override func becomeFirstResponder() -> Bool {
         controller?.canvasDidFocus()
         return true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { controller?.canvasDidMoveToWindow() }
     }
 
     // MARK: The mouse

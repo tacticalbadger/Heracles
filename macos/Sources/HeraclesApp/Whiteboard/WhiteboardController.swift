@@ -93,7 +93,18 @@ final class WhiteboardController: NSObject {
     /// The part of the board the canvas has room for.
     @ObservationIgnored private var extent = CGRect.zero
     @ObservationIgnored private var isLayingOut = false
-    @ObservationIgnored private var isPlaced = false
+    /// Where the board is still to be put in view, once its pane has a
+    /// window and a size: a board is given its document before either.
+    private enum Placing {
+        case done
+        /// A board just loaded: a new one with its origin in the middle,
+        /// an old one fitted to the pane.
+        case fresh
+        /// Back where the reader was.
+        case back(origin: CGPoint, zoom: CGFloat)
+    }
+    @ObservationIgnored private var placing = Placing.done
+    @ObservationIgnored private var isFitScheduled = false
 
     static let zoomRange: ClosedRange<CGFloat> = 0.1...4
     static let zoomStep: CGFloat = 1.25
@@ -122,6 +133,8 @@ final class WhiteboardController: NSObject {
         center.addObserver(self, selector: #selector(magnified), name: NSScrollView.didEndLiveMagnifyNotification, object: scrollView)
         center.addObserver(self, selector: #selector(scrolled), name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
         center.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scrollView)
+        scrollView.contentView.postsFrameChangedNotifications = true
+        center.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
         fitExtent()
     }
 
@@ -138,7 +151,7 @@ final class WhiteboardController: NSObject {
         history.clear()
         selection = selection.filter { loaded.item($0) != nil }
         syncViews()
-        isPlaced = false
+        placing = .fresh
         placeIfPossible()
         return true
     }
@@ -464,33 +477,57 @@ final class WhiteboardController: NSObject {
     var place: (origin: CGPoint, zoom: CGFloat) { (visibleBoard.origin, zoom) }
 
     func restore(origin: CGPoint, zoom scale: CGFloat) {
-        isPlaced = true
-        setZoom(scale)
-        let screen = screen
-        fitExtent(covering: CGRect(origin: origin, size: screen))
-        canvas.scroll(origin)
-        scrollView.reflectScrolledClipView(scrollView.contentView)
+        placing = .back(origin: origin, zoom: scale)
+        placeIfPossible()
     }
 
-    /// A board that has just been loaded is put in view: a new one with
-    /// its origin in the middle, an old one fitted to the pane and no
-    /// closer than its true size. Not before the pane has a size.
-    private func placeIfPossible() {
-        guard !isPlaced, scrollView.contentView.bounds.width > 1, scrollView.window != nil else { return }
-        isPlaced = true
-        if document.bounds(layout) == nil {
-            setZoom(1)
-            center(on: .zero)
-        } else {
-            zoomToFit()
+    /// Put the board in view, if that is still to be done and can be: a
+    /// board just loaded, a new one with its origin in the middle and an
+    /// old one fitted to the pane and no closer than its true size, or
+    /// back where the reader was. Not before the pane has a window and a
+    /// size, which come after the board has its document. Once.
+    func placeIfPossible() {
+        guard scrollView.contentView.bounds.width > 1, scrollView.contentView.bounds.height > 1, scrollView.window != nil else { return }
+        let wanted = placing
+        placing = .done
+        switch wanted {
+        case .done:
+            break
+        case .fresh:
+            if document.bounds(layout) == nil {
+                setZoom(1)
+                center(on: .zero)
+            } else {
+                zoomToFit()
+            }
+        case .back(let origin, let scale):
+            setZoom(scale)
+            fitExtent(covering: CGRect(origin: origin, size: screen))
+            canvas.scroll(origin)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
         }
+    }
+
+    /// The canvas was put in a window: its pane is on the screen.
+    func canvasDidMoveToWindow() {
+        placeIfPossible()
+        // And once more when the window has laid its views out.
+        DispatchQueue.main.async { [weak self] in self?.placeIfPossible() }
     }
 
     @objc private func resized() {
         // A scroll view lays out only the views it knows as its own.
         if floatingView.frame != scrollView.bounds { floatingView.frame = scrollView.bounds }
         placeIfPossible()
-        fitExtent()
+        // The canvas's room is seen to when the scroll view has finished
+        // with its new size, not in the middle of it: changing the canvas
+        // then moves what is in view.
+        guard !isFitScheduled else { return }
+        isFitScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.isFitScheduled = false
+            self?.fitExtent()
+        }
     }
 
     @objc private func scrolled() {

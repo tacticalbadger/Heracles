@@ -606,6 +606,86 @@ public enum WindowCheck {
             check("PDFs could be checked (\(error))", false)
         }
 
+        // The whiteboard. Its menus are read as the menu bar has them, one
+        // is made the way File ▸ New Whiteboard makes one, a card is made
+        // and typed in through the board its pane shows, and a note is put
+        // to its canvas as a drop by the calls AppKit makes during a drag.
+        do {
+            check("File has New Whiteboard", menuItem("New Whiteboard", in: "File") != nil)
+            check(
+                "File has the two exports of a whiteboard",
+                menuItem("Export Whiteboard as PDF…", in: "File") != nil && menuItem("Export Whiteboard as PNG…", in: "File") != nil)
+            let boardMenu = NSApp.mainMenu?.items.first { $0.title == "Whiteboard" }?.submenu
+            boardMenu?.delegate?.menuNeedsUpdate?(boardMenu ?? NSMenu())
+            boardMenu?.update()
+            let wanted = HeraclesCommands.boardTools.map(\.title) + ["Duplicate", "Group", "Ungroup", "Bring to Front", "Send to Back", "Colour"]
+            check(
+                "there is a Whiteboard menu, with the tools and what is done to what is selected",
+                boardMenu.map { $0.items.filter { !$0.isSeparatorItem }.map(\.title) } == wanted)
+            check(
+                "View has the four zooms",
+                ["Zoom In", "Zoom Out", "Actual Size", "Zoom to Fit"].allSatisfy { menuItem($0, in: "View") != nil })
+            check("Group is Command-G", menuItem("Group", in: "Whiteboard").map { $0.1.keyEquivalent == "g" && $0.1.keyEquivalentModifierMask == .command } == true)
+
+            let workspace = try require(anchors().first?.workspace, "no window says whose panes it has")
+            let made = try require(workspace.createNote(.whiteboard), "a whiteboard could not be made")
+            check("a new whiteboard is a note of its own kind, and is opened", made.kind == .whiteboard && workspace.activeNote?.id == made.id)
+            var found: WhiteboardController?
+            let shown = await waitUntil {
+                found = workspace.focusedBoard
+                return found?.canvas.window != nil
+            }
+            check("it opens in a pane that holds a canvas, in a window", shown)
+            let board = try require(found, "no pane shows the whiteboard")
+            // The pane is given its size a moment after it is put up.
+            let placed = await waitUntil { board.visibleBoard.width > 100 && board.visibleBoard.contains(CGPoint.zero) }
+            print("NOTE: a new board's view is \(board.visibleBoard) at zoom \(board.zoom)")
+            check("with nothing on it, and its origin in view", board.document.items.isEmpty && placed)
+            check(
+                "in the middle of the pane, at its true size",
+                abs(board.visibleBoard.midX) < 2 && abs(board.visibleBoard.midY) < 2 && board.zoom == 1)
+            check("the window knows the board with the keyboard, and its tool", workspace.whiteboardState?.tool == .select)
+
+            // A card, made with the tool and typed in.
+            workspace.send(.tool(.card))
+            let place = CGPoint(x: board.visibleBoard.midX - 200, y: board.visibleBoard.midY - 120)
+            board.pointerDown(at: place, modifiers: [], clicks: 1)
+            board.pointerUp(at: place, modifiers: [])
+            let card = try require(board.document.items.first, "the tool made no card")
+            let typing = board.canvas.window?.firstResponder as? BlockTextView
+            check("the card tool makes a card and puts the keyboard in it", card.kind.isCard && board.editingCard == card.id && typing != nil)
+            for letter in "Book the ferry" { typing?.insertText(String(letter), replacementRange: typing?.selectedRange() ?? NSRange()) }
+            let saved = await waitUntil {
+                ((try? model.store.getDocument(noteId: made.id))??.content ?? "").contains("Book the ferry")
+            }
+            check("what is typed in it is saved without being asked", saved)
+            check("and the board is found by it", (try? model.store.searchNotes(query: "ferry", limit: 20).contains { $0.note.id == made.id }) == true)
+            board.endEditingIfNeeded()
+            check("ending the typing leaves the card selected, and its commands to be chosen", workspace.whiteboardState?.can.contains("duplicate") == true)
+            workspace.send(.duplicate)
+            check("Duplicate makes a second card", board.document.items.count == 2)
+
+            // A note put to the canvas as a drop.
+            let notebook = model.library.notebooks[0].note
+            let page = try model.store.createNote(new: NewNote(parentId: notebook.id, title: "Linked page"))
+            let pasteboard = NSPasteboard(name: NSPasteboard.Name("heracles-window-check-\(UUID().uuidString)"))
+            pasteboard.clearContents()
+            pasteboard.setString(page.id, forType: .sidebarNote)
+            let drag = DragStandIn(pasteboard)
+            check("a note held over the canvas may be left there", board.canvas.draggingEntered(drag) == .copy)
+            let taken = board.canvas.performDragOperation(drag)
+            let link = board.document.items.last
+            let named = await waitUntil { (link.flatMap { board.view(of: $0.id) } as? BoardLinkView)?.title == "Linked page" }
+            check("let go there, it becomes a link that shows the note's name", taken && named)
+            let all = await waitUntil {
+                ((try? model.store.getDocument(noteId: made.id))??.content ?? "").contains("boardLink")
+            }
+            check("and the board is saved with it", all)
+            check("nothing went wrong with the whiteboard", model.lastError == nil)
+        } catch {
+            check("the whiteboard could be checked (\(error))", false)
+        }
+
         print(failures == 0 ? "\nWINDOW CHECK PASSED" : "\nWINDOW CHECK FAILED (\(failures))")
         return failures == 0
     }

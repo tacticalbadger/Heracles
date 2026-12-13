@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HeraclesCore
+import PDFKit
 
 /// An end-to-end check of the parts no unit test reaches: the editor in a
 /// window, in the built app, loading a document from the core and saving
@@ -226,6 +227,54 @@ public enum SelfTest {
             } else {
                 check("the PDF's file is in the library", false)
             }
+            // A whiteboard: made through the core, shown by its coordinator
+            // in a window, a card made with the tool and typed in, saved,
+            // found by search, moved and put back, and exported.
+            let boardNote = try store.createNote(new: NewNote(kind: .whiteboard, title: "Self-test board"))
+            let boards = WhiteboardCoordinator(model: model)
+            let boardWindow = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+            boardWindow.isReleasedWhenClosed = false
+            boardWindow.contentView = boards.board.scrollView
+            boardWindow.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+            boardWindow.orderBack(nil)
+            boardWindow.layoutIfNeeded()
+            boards.show(noteID: boardNote.id, editable: true, change: nil)
+            let canvas = boards.board
+            check("a new whiteboard is a note of its own kind with nothing on it", boardNote.kind == .whiteboard && canvas.document.items.isEmpty)
+
+            canvas.tool = .card
+            canvas.pointerDown(at: CGPoint(x: 40, y: 40), modifiers: [], clicks: 1)
+            canvas.pointerUp(at: CGPoint(x: 40, y: 40), modifiers: [])
+            let made = canvas.document.items.first
+            let cardView = made.flatMap { canvas.view(of: $0.id) as? WhiteboardCardView }
+            check(
+                "the card tool makes a card, which holds a real editor's page and takes the keyboard",
+                made?.kind.isCard == true && cardView?.editor.page.superview === cardView && canvas.editingCard == made?.id
+                    && (boardWindow.firstResponder as? BlockTextView)?.isDescendant(of: cardView ?? NSView()) == true)
+            if let typing = boardWindow.firstResponder as? BlockTextView {
+                for letter in "Friday zzboardtyped" { typing.insertText(String(letter), replacementRange: typing.selectedRange()) }
+            }
+            canvas.endEditingIfNeeded()
+            await boards.flush()
+            let savedBoard = try store.getDocument(noteId: boardNote.id)?.content ?? ""
+            check("what is typed in a card is saved to the core as a card of the board", savedBoard.contains("boardCard") && savedBoard.contains("zzboardtyped"))
+            check("and the board is found by it", try store.searchNotes(query: "zzboardtyped", limit: 5).map(\.note.kind) == [.whiteboard])
+
+            if let made {
+                let before = canvas.document.frame(of: made.id, canvas.layout)?.origin
+                canvas.select([made.id])
+                canvas.change { $0.move([made.id], by: CGSize(width: 300, height: 120)) }
+                let movedView = canvas.view(of: made.id)?.frame.origin == CGPoint(x: 340, y: 160)
+                canvas.undo()
+                check("a card is moved, its view with it, and Undo puts it back", movedView && canvas.document.frame(of: made.id, canvas.layout)?.origin == before)
+            }
+            let boardPDF = canvas.pdfData().flatMap { PDFDocument(data: $0) }
+            check(
+                "the board is exported as one page of PDF whose text is text",
+                boardPDF?.pageCount == 1 && boardPDF?.page(at: 0)?.string?.contains("zzboardtyped") == true)
+            boardWindow.close()
+
             check("nothing went wrong along the way", model.lastError == nil)
         } catch {
             check("self-test ran to completion (\(error))", false)

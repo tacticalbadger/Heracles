@@ -11,6 +11,7 @@ pub mod doc;
 pub mod emoji;
 pub mod error;
 mod ffi;
+pub mod formats;
 pub mod github;
 mod legacy;
 pub mod model;

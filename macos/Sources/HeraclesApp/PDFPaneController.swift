@@ -153,7 +153,9 @@ final class PDFPaneController: NSObject {
     /// end goes to that end, and what is not a number changes nothing.
     func goToPage(_ typed: String) {
         guard canBeRead, let number = Int(typed.trimmingCharacters(in: .whitespaces)) else { return }
-        go(toPageAt: number - 1)
+        // Held to the pages there are before anything is done with it: the
+        // smallest number there is has nothing one less than it.
+        go(toPageAt: min(max(number, 1), pageCount) - 1)
     }
 
     private func go(toPageAt index: Int) {

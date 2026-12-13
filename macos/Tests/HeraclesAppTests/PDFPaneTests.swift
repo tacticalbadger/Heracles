@@ -84,6 +84,11 @@ struct PDFPaneTests {
         }
         controller.goToPage("-4")
         #expect(controller.pageIndex == 0)
+        // The largest and the smallest numbers there are, which no page has.
+        controller.goToPage("9223372036854775807")
+        #expect(controller.pageIndex == 2)
+        controller.goToPage("-9223372036854775808")
+        #expect(controller.pageIndex == 0)
     }
 
     @Test func zoomingStepsAndFitComesBack() throws {

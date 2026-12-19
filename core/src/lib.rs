@@ -19,6 +19,7 @@ pub mod store;
 mod transfer;
 
 pub use changes::{Change, ChangeObserver};
+pub use doc::mindmap::MindMap;
 pub use emoji::{Emoji, EmojiGroup, emoji_library, emoji_search, emoji_sequence_count, emoji_version};
 pub use error::{CoreError, Result};
 pub use github::*;

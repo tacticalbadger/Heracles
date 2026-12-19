@@ -3,6 +3,7 @@
 use super::images::referenced_images;
 use super::tasks::{copy_board, seed_default_columns};
 use super::{Changes, Store, new_id, now, query_ids, query_optional};
+use crate::doc::mindmap::MindMap;
 use crate::doc::{Document, Node};
 use crate::error::{CoreError, Result};
 use crate::model::{NewNote, Note, NoteKind, StoredDocument};
@@ -220,13 +221,7 @@ impl Store {
                 // A board with nothing on it yet.
                 (None, NoteKind::Whiteboard) => Some(Document { root: Node::new("doc") }),
                 // A map of its centre alone, ready to be typed into.
-                (None, NoteKind::MindMap) => {
-                    let mut centre = Node::new("mindTopic");
-                    centre.attrs.insert("id".into(), new_id().into());
-                    let mut root = Node::new("doc");
-                    root.content.push(centre);
-                    Some(Document { root })
-                }
+                (None, NoteKind::MindMap) => Some(MindMap::default().to_document()),
                 (None, _) => None,
             };
 

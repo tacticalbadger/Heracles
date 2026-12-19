@@ -83,17 +83,18 @@ extension MindMapDocument {
     /// than the left, counting the children before it. A summary's topic is
     /// on the side of what it sums up. `nil` for every other topic.
     ///
-    /// The layout asks this too: it is the one place the rule lives.
+    /// The layout asks this too: it is the one place the rule lives. Each
+    /// call counts the centre's children, so something that asks for many
+    /// topics takes `mainSides` once instead.
     func side(of id: String) -> MapSide? {
-        guard let topic = topics[id], topic.parent == rootID else { return nil }
-        let sides = mainSides()
-        if let summary = topic.summary { return summary.first.flatMap { sides[$0] } }
-        return sides[id]
+        guard topics[id]?.parent == rootID else { return nil }
+        return mainSides[id]
     }
 
-    /// The side of each of the centre's children, empty when the centre is
-    /// not laid out on two sides.
-    private func mainSides() -> [String: MapSide] {
+    /// The side of every child of the centre, as `side(of:)` gives it,
+    /// worked out in one pass. Empty when the centre's shape in effect is
+    /// not `map`.
+    var mainSides: [String: MapSide] {
         guard structure(of: rootID) == .map else { return [:] }
         var sides: [String: MapSide] = [:]
         var right = 0, left = 0
@@ -102,6 +103,9 @@ extension MindMapDocument {
             sides[child] = side
             if side == .right { right += 1 } else { left += 1 }
         }
+        for summary in summaries(of: rootID) {
+            sides[summary] = topics[summary]?.summary?.first.flatMap { sides[$0] }
+        }
         return sides
     }
 
@@ -109,12 +113,16 @@ extension MindMapDocument {
     /// its parent's children, and for a topic with a side, those on its
     /// side. The centre, a floating topic and a summary's topic are stacked
     /// alone.
+    ///
+    /// Each call goes through its parent's children, and for a main topic
+    /// counts the sides, so something that asks for many topics takes
+    /// `mainSides` once and the children of each parent once instead.
     func run(of id: String) -> [String] {
         guard let topic = topics[id] else { return [] }
         guard let parent = topic.parent, topic.summary == nil else { return [id] }
         let siblings = children(of: parent)
         guard parent == rootID else { return siblings }
-        let sides = mainSides()
+        let sides = mainSides
         guard let side = sides[id] else { return siblings }
         return siblings.filter { sides[$0] == side }
     }

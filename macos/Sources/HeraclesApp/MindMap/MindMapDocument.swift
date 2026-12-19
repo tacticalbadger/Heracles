@@ -387,28 +387,15 @@ struct MindMapDocument: Equatable, Sendable {
 
         // A summary that stops being one becomes an ordinary child, which may
         // move the sides of the centre's children and so the runs of the
-        // others. A round either ends no summary, and then a second would
-        // change nothing, or ends at least one, so this ends.
+        // others. A second round ends none, because every name a round keeps
+        // is an ordinary child of the summary's parent, and so this ends
+        // after at most two.
         while true {
-            let summaries = topics.values.filter { $0.summary != nil }.map(\.id)
-            let made: [(String, [String]?)] = summaries.map { id in
-                guard let topic = topics[id], let parent = topic.parent else { return (id, nil) }
-                let siblings = (topic.summary ?? []).filter { isOrdinaryChild($0, of: parent) }
-                return (id, run(through: siblings))
-            }
+            let made = wholeSummaries()
             for (id, names) in made { topics[id]?.summary = names }
             if !made.contains(where: { $0.1 == nil }) { break }
         }
-
-        boundaries = boundaries.compactMap { boundary in
-            let first = boundary.topics.first { topics[$0]?.parent != nil && topics[$0]?.summary == nil }
-            guard let first, let parent = topics[first]?.parent else { return nil }
-            let siblings = boundary.topics.filter { isOrdinaryChild($0, of: parent) }
-            guard let names = run(through: siblings) else { return nil }
-            var boundary = boundary
-            boundary.topics = names
-            return boundary
-        }
+        boundaries = wholeBoundaries()
 
         for (parent, order) in childOrder {
             if order.isEmpty {
@@ -417,10 +404,11 @@ struct MindMapDocument: Equatable, Sendable {
             }
             let ordinary = order.filter { topics[$0]?.summary == nil }
             guard ordinary.count < order.count else { continue }
+            let isOrdinary = Set(ordinary)
             var after: [String: [String]] = [:]
             var loose: [String] = []
             for id in order where topics[id]?.summary != nil {
-                if let last = topics[id]?.summary?.last, ordinary.contains(last) {
+                if let last = topics[id]?.summary?.last, isOrdinary.contains(last) {
                     after[last, default: []].append(id)
                 } else {
                     loose.append(id)
@@ -430,21 +418,69 @@ struct MindMapDocument: Equatable, Sendable {
         }
     }
 
+    /// Each summary's names made whole, or `nil` for one with none left,
+    /// from the map as it is. Worked out apart from `makeWhole` so that the
+    /// runs it holds are let go before the map is changed.
+    private func wholeSummaries() -> [(String, [String]?)] {
+        var runs = Runs(self)
+        return topics.values.compactMap { topic in
+            guard let names = topic.summary else { return nil }
+            guard let parent = topic.parent else { return (topic.id, nil) }
+            return (topic.id, runs.through(names.filter { isOrdinaryChild($0, of: parent) }))
+        }
+    }
+
+    /// The boundaries made whole, without those with none left.
+    private func wholeBoundaries() -> [MapBoundary] {
+        var runs = Runs(self)
+        return boundaries.compactMap { boundary in
+            let first = boundary.topics.first { topics[$0]?.parent != nil && topics[$0]?.summary == nil }
+            guard let first, let parent = topics[first]?.parent else { return nil }
+            guard let names = runs.through(boundary.topics.filter { isOrdinaryChild($0, of: parent) }) else { return nil }
+            var boundary = boundary
+            boundary.topics = names
+            return boundary
+        }
+    }
+
     private func isOrdinaryChild(_ id: String, of parent: String) -> Bool {
         guard let topic = topics[id] else { return false }
         return topic.parent == parent && topic.summary == nil
     }
 
-    /// The run from the first of some siblings to the last of them, along
-    /// the run of the first, without those not on it. `nil` for none.
-    private func run(through siblings: [String]) -> [String]? {
-        guard let first = siblings.first else { return nil }
-        let line = run(of: first)
-        var place: [String: Int] = [:]
-        for (at, id) in line.enumerated() { place[id] = at }
-        let places = siblings.compactMap { place[$0] }
-        guard let low = places.min(), let high = places.max() else { return nil }
-        return Array(line[low...high])
+    /// The runs of a map, each worked out once when first asked for, so that
+    /// making many summaries and boundaries whole goes through each parent's
+    /// children once and not once for each of them.
+    private struct Runs {
+        let map: MindMapDocument
+        let sides: [String: MapSide]
+        /// Each run, by its parent and its side, with where each topic lies
+        /// in it.
+        var lines: [String: (line: [String], place: [String: Int])] = [:]
+
+        init(_ map: MindMapDocument) {
+            self.map = map
+            sides = map.mainSides
+        }
+
+        /// The run from the first of some siblings to the last of them, along
+        /// the run of the first, without those not on it. `nil` for none.
+        mutating func through(_ siblings: [String]) -> [String]? {
+            guard let first = siblings.first, let parent = map.topics[first]?.parent else { return nil }
+            let side = parent == map.rootID ? sides[first] : nil
+            let key = "\(side?.rawValue ?? "")/\(parent)"
+            if lines[key] == nil {
+                var line = map.children(of: parent)
+                if let side { line = line.filter { sides[$0] == side } }
+                var place: [String: Int] = [:]
+                for (at, id) in line.enumerated() { place[id] = at }
+                lines[key] = (line, place)
+            }
+            guard let entry = lines[key] else { return nil }
+            let places = siblings.compactMap { entry.place[$0] }
+            guard let low = places.min(), let high = places.max() else { return nil }
+            return Array(entry.line[low...high])
+        }
     }
 
     // MARK: Writing

@@ -359,4 +359,37 @@ struct MindMapDocumentTests {
         #expect(map.children(of: "c") == ["a", "s"])
         #expect(MindMapDocument(json: map.json) == map)
     }
+
+    @Test func aWideMapWithManySummariesIsMadeWholeQuickly() throws {
+        var topics = [#""id": "c""#]
+        for index in 0..<10_000 { topics.append(#""id": "t\#(index)", "parent": "c""#) }
+        var summed = topics
+        for index in 0..<10_000 { summed.append(#""id": "s\#(index)", "parent": "c", "summary": ["t\#(index)"]"#) }
+        let map = try read(mapJSON(summed))
+        #expect(map.children(of: "c").count == 10_000)
+        #expect(map.summaries(of: "c").count == 10_000)
+        #expect(map.topic("s0")?.summary == ["t0"])
+        #expect(map.topic("s9999")?.summary == ["t9999"])
+
+        let boundaries = (0..<10_000).map { #"{"type": "mindBoundary", "attrs": {"id": "g\#($0)", "topics": ["t\#($0)"]}}"# }
+        let framed = try read(mapJSON(topics, boundaries))
+        #expect(framed.boundaries.count == 10_000)
+        #expect(framed.boundaries.first?.topics == ["t0"])
+        #expect(framed.boundaries.last?.topics == ["t9999"])
+    }
+
+    @Test func mainSidesAnswersForEveryMainTopicAtOnce() throws {
+        let map = try read(mapJSON([
+            #""id": "c""#, #""id": "a", "parent": "c""#, #""id": "b", "parent": "c", "side": "right""#,
+            #""id": "d", "parent": "c""#, #""id": "e", "parent": "c", "side": "left""#,
+            #""id": "g", "parent": "c""#, #""id": "a1", "parent": "a""#, #""id": "f", "x": 0, "y": 0"#,
+        ]))
+        let sides = map.mainSides
+        #expect(sides == ["a": .right, "b": .right, "d": .left, "e": .left, "g": .right])
+        for id in map.allTopics { #expect(sides[id] == map.side(of: id), "\(id)") }
+
+        var oneSided = map
+        oneSided.topics["c"]?.structure = .org
+        #expect(oneSided.mainSides.isEmpty)
+    }
 }

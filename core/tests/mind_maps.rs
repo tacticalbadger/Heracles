@@ -4,7 +4,9 @@
 //! is on the map is nodes it keeps without knowing them, and it saves,
 //! searches and copies their document as it does a page's.
 
-use heracles_core::{NewNote, Note, NoteKind, Store};
+use heracles_core::doc::Document;
+use heracles_core::doc::mindmap::{MindMap, Topic};
+use heracles_core::{CoreError, NewNote, Note, NoteKind, Store};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -144,4 +146,145 @@ fn a_mind_map_is_not_a_whiteboard_and_not_a_pdf() {
     let note = mind_map(&store, "Trip map");
     assert_ne!(note.kind, board.kind);
     assert_eq!(store.note_file(&note.id).unwrap(), None);
+}
+
+// A page into a map and a map into a page, beside the note they are made of.
+
+fn page(store: &Store, title: &str, content: Option<Value>) -> Note {
+    let content = content.map(|content| content.to_string());
+    store.create_note(NewNote { title: Some(title.into()), content, ..NewNote::default() }).unwrap()
+}
+
+/// The titles of the notes under `parent`, in their order.
+fn children(store: &Store, parent: &str) -> Vec<String> {
+    let mut notes: Vec<Note> =
+        store.list_notes().unwrap().into_iter().filter(|note| note.parent_id.as_deref() == Some(parent)).collect();
+    notes.sort_by_key(|note| note.position);
+    notes.into_iter().map(|note| note.title).collect()
+}
+
+fn refusal<T: std::fmt::Debug>(result: Result<T, CoreError>) -> String {
+    match result {
+        Err(CoreError::Invalid(why)) => why,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+fn stored_map(store: &Store, note: &Note) -> MindMap {
+    MindMap::from_document(&Document::from_json(&store.get_document(&note.id).unwrap().unwrap().content).unwrap())
+}
+
+fn stored_text(store: &Store, note: &Note) -> String {
+    Document::from_json(&store.get_document(&note.id).unwrap().unwrap().content).unwrap().plain_text()
+}
+
+fn save_map(store: &Store, note: &Note, map: &MindMap) {
+    store.save_document(&note.id, &map.to_document().to_json(), None).unwrap();
+}
+
+fn weekend() -> Value {
+    json!({"type": "doc", "content": [
+        {"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "Friday"}]},
+        {"type": "bulletList", "content": [{"type": "listItem", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Ferry"}]}]}]}]})
+}
+
+#[test]
+fn a_map_is_made_of_a_page_beside_it() {
+    let (_dir, store) = open();
+    let source = page(&store, "Weekend", Some(weekend()));
+    page(&store, "After", None);
+    let before = store.get_document(&source.id).unwrap();
+
+    let made = store.mind_map_from_page(&source.id).unwrap();
+    assert_eq!(made.kind, NoteKind::MindMap);
+    assert_eq!(made.title, "Weekend");
+    assert_eq!(made.parent_id, source.parent_id);
+    let parent = source.parent_id.clone().unwrap();
+    assert_eq!(children(&store, &parent), ["Weekend", "Weekend", "After"]);
+    assert_eq!(store.get_document(&source.id).unwrap(), before, "the page is as it was");
+
+    let map = stored_map(&store, &made);
+    assert_eq!(map.centre.plain_title(), "Weekend");
+    assert_eq!(map.centre.children[0].plain_title(), "Friday");
+    assert_eq!(map.centre.children[0].children[0].plain_title(), "Ferry");
+
+    let board = store.create_note(NewNote { kind: Some(NoteKind::Whiteboard), ..NewNote::default() }).unwrap();
+    assert_eq!(refusal(store.mind_map_from_page(&board.id)), "this note is not a page");
+    assert_eq!(refusal(store.mind_map_from_page(&made.id)), "this note is not a page");
+    store.trash_note(&source.id).unwrap();
+    assert_eq!(refusal(store.mind_map_from_page(&source.id)), "this page is in the trash");
+}
+
+#[test]
+fn a_page_is_made_of_a_map_beside_it() {
+    let (_dir, store) = open();
+    let note = mind_map(&store, "Trip map");
+    store.save_document(&note.id, &map().to_string(), None).unwrap();
+    page(&store, "After", None);
+    let before = store.get_document(&note.id).unwrap();
+
+    let made = store.page_from_mind_map(&note.id).unwrap();
+    assert_eq!(made.kind, NoteKind::Page);
+    assert_eq!(made.title, "Trip map");
+    assert_eq!(made.parent_id, note.parent_id);
+    assert_eq!(children(&store, note.parent_id.as_deref().unwrap()), ["Trip map", "Trip map", "After"]);
+    assert_eq!(store.get_document(&note.id).unwrap(), before, "the map is as it was");
+
+    let content: Value = serde_json::from_str(&store.get_document(&made.id).unwrap().unwrap().content).unwrap();
+    let blocks = content["content"].as_array().unwrap();
+    assert_eq!(blocks[0]["type"], "heading");
+    assert!(blocks[0]["attrs"]["blockId"].is_string(), "its blocks have ids: {content}");
+    assert_eq!(stored_text(&store, &made), "☐ flag Friday  booked\nFerry at 07:40\nFriday → Trip");
+
+    let other = page(&store, "Plain", None);
+    assert_eq!(refusal(store.page_from_mind_map(&other.id)), "this note is not a mind map");
+    store.trash_note(&note.id).unwrap();
+    assert_eq!(refusal(store.page_from_mind_map(&note.id)), "this mind map is in the trash");
+}
+
+#[test]
+fn markdown_export_writes_headings_and_lists() {
+    let (dir, store) = open();
+    let mut boat = Topic::titled("Boat");
+    boat.children.push(Topic::titled("Ferry"));
+    let mut morning = Topic::titled("Morning");
+    morning.children.push(boat);
+    let mut friday = Topic::titled("Friday");
+    friday.children.push(morning);
+    let mut centre = Topic::titled("Trip");
+    centre.children.push(friday);
+    let note = mind_map(&store, "Trip");
+    save_map(&store, &note, &MindMap { centre, ..MindMap::default() });
+
+    let out = dir.path().join("out").join("Trip.md");
+    store.export_markdown(&note.id, &out.to_string_lossy()).unwrap();
+    let written = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(written, "# Friday\n\n## Morning\n\n### Boat\n\n- Ferry\n");
+}
+
+#[test]
+fn a_topic_that_stands_for_a_note_is_written_with_the_notes_name() {
+    let (dir, store) = open();
+    let target = page(&store, "Ferry times", None);
+    let standing = |href: String| Topic { href: Some(href), ..Topic::default() };
+    let mut centre = Topic::titled("Trip");
+    centre.children = vec![
+        standing(format!("heracles://note/{}", target.id)),
+        standing(format!("heracles://note/{}#block=b1", target.id)),
+        standing("heracles://note/gone".into()),
+        Topic { href: Some(format!("heracles://note/{}", target.id)), ..Topic::titled("Own words") },
+    ];
+    let note = mind_map(&store, "Trip");
+    save_map(&store, &note, &MindMap { centre, ..MindMap::default() });
+
+    let made = store.page_from_mind_map(&note.id).unwrap();
+    assert_eq!(stored_text(&store, &made), "Ferry times\nFerry times\nMissing note\nOwn words");
+
+    let out = dir.path().join("Trip.md");
+    store.export_markdown(&note.id, &out.to_string_lossy()).unwrap();
+    let written = std::fs::read_to_string(&out).unwrap();
+    assert!(written.starts_with(&format!("# [Ferry times](heracles://note/{})\n", target.id)), "{written}");
+    assert!(written.contains("# [Missing note](heracles://note/gone)"), "{written}");
+    assert!(stored_map(&store, &note).centre.children[0].title.is_empty(), "the map itself is not changed");
 }

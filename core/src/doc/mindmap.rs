@@ -7,11 +7,15 @@
 //! keeps its own model of the same document, and the two agree through the
 //! stored JSON alone.
 //!
+//! A page is made into a map, a map into a page, and lines of text into
+//! topics here too.
+//!
 //! Nothing here recurses over a map's own nesting. Both directions walk with
 //! a stack of their own, and a map is at most `MAX_TOPIC_DEPTH` deep, so that
-//! a map written by something else cannot run the stack out.
+//! a map written by something else cannot run the stack out. The same holds
+//! for a page's lists and a text's indents when they are made into topics.
 
-use super::{Document, Node};
+use super::{Document, Mark, Node};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -699,4 +703,376 @@ fn limit_depth(
         children[index].extend(below);
     }
     moved
+}
+
+// A page into a map, a map into a page, and text into topics.
+
+/// Topics as they are made, side by side, each naming its parent, and put
+/// into one another only at the end, so that nothing recurses over the
+/// nesting of what they were made from.
+struct Grower {
+    topics: Vec<Topic>,
+    parent: Vec<usize>,
+    depth: Vec<usize>,
+}
+
+impl Grower {
+    /// A tree of `root` alone, which is index 0.
+    fn new(root: Topic) -> Grower {
+        Grower { topics: vec![root], parent: vec![0], depth: vec![0] }
+    }
+
+    /// Add a topic under `parent`. One that would lie deeper than a map may
+    /// is hung from its ancestor at the limit's edge instead, after what is
+    /// there, as a document deeper than the limit is read.
+    fn add(&mut self, parent: usize, topic: Topic) -> usize {
+        let mut parent = parent;
+        while self.depth[parent] >= MAX_TOPIC_DEPTH {
+            parent = self.parent[parent];
+        }
+        self.topics.push(topic);
+        self.parent.push(parent);
+        self.depth.push(self.depth[parent] + 1);
+        self.topics.len() - 1
+    }
+
+    /// The root, with every topic in its parent in the order it was added.
+    fn finish(mut self) -> Topic {
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); self.topics.len()];
+        for index in 1..self.topics.len() {
+            children[self.parent[index]].push(index);
+        }
+        // A child is always added after its parent, so going from the last
+        // topic to the first puts each into its parent once it is whole.
+        for index in (0..self.topics.len()).rev() {
+            for &child in &children[index] {
+                let topic = std::mem::take(&mut self.topics[child]);
+                self.topics[index].children.push(topic);
+            }
+        }
+        std::mem::take(&mut self.topics[0])
+    }
+}
+
+fn is_list(kind: &str) -> bool {
+    matches!(kind, "bulletList" | "orderedList" | "taskList")
+}
+
+/// The map of a page, named `title`. Headings are topics under the nearest
+/// heading above of a lower level, the items of lists are topics under what
+/// they follow, and every other block is the note of the topic made last.
+pub fn map_from_page(title: &str, document: &Document) -> MindMap {
+    let mut grower = Grower::new(Topic::titled(title));
+    let mut headings: Vec<(u64, usize)> = Vec::new();
+    let mut last = 0;
+    let under_heading = |headings: &[(u64, usize)]| headings.last().map_or(0, |&(_, index)| index);
+    for block in &document.root.content {
+        match block.kind.as_str() {
+            "heading" => {
+                let level = block.attrs.get("level").and_then(Value::as_u64).unwrap_or(1).clamp(1, 6);
+                while headings.last().is_some_and(|&(above, _)| above >= level) {
+                    headings.pop();
+                }
+                let topic = Topic { title: block.content.clone(), ..Topic::default() };
+                last = grower.add(under_heading(&headings), topic);
+                headings.push((level, last));
+            }
+            kind if is_list(kind) => {
+                last = add_list_items(&mut grower, block, under_heading(&headings)).unwrap_or(last);
+            }
+            _ => grower.topics[last].note.push(block.clone()),
+        }
+    }
+    MindMap { centre: grower.finish(), ..MindMap::default() }
+}
+
+/// Each item of `list`, and of the lists inside its items, as a topic under
+/// the one whose list it is. Returns the last topic made.
+fn add_list_items(grower: &mut Grower, list: &Node, parent: usize) -> Option<usize> {
+    let mut last = None;
+    // The lists being read, innermost last, each with the topic it is under.
+    let mut open: Vec<(std::slice::Iter<'_, Node>, usize)> = vec![(list.content.iter(), parent)];
+    while let Some((items, parent)) = open.last_mut() {
+        let parent = *parent;
+        let Some(item) = items.next() else {
+            open.pop();
+            continue;
+        };
+        let checked = item.attrs.get("checked").and_then(Value::as_bool).unwrap_or(false);
+        let mut topic = Topic { check: (item.kind == "taskItem").then_some(checked), ..Topic::default() };
+        let mut titled = false;
+        let mut lists = Vec::new();
+        for block in &item.content {
+            if !titled && block.kind == "paragraph" {
+                topic.title = block.content.clone();
+                titled = true;
+            } else if is_list(&block.kind) {
+                lists.push(block);
+            } else {
+                topic.note.push(block.clone());
+            }
+        }
+        let index = grower.add(parent, topic);
+        last = Some(index);
+        open.extend(lists.into_iter().rev().map(|list| (list.content.iter(), index)));
+    }
+    last
+}
+
+/// The page a map makes. Topics down to `heading_levels` deep (at most six)
+/// are headings of their depth, followed by their picture and note; deeper
+/// ones are lists inside lists. Floating topics follow a rule, and the
+/// relationships are a last list.
+pub fn page_from_map(map: &MindMap, heading_levels: usize) -> Document {
+    let mut page = PageWriter { levels: heading_levels.min(6), content: Vec::new(), lists: Vec::new() };
+    page.content.extend(map.centre.image.clone());
+    page.content.extend(map.centre.note.iter().cloned());
+    page.topics(written_order(&map.centre));
+    if !map.floating.is_empty() {
+        page.close_lists();
+        page.content.push(Node::new("horizontalRule"));
+        page.topics(map.floating.iter().map(|topic| (topic, Place::Loose)).collect());
+    }
+    page.close_lists();
+    page.relations(map);
+
+    let mut document = Document { root: Node::new("doc").with_content(page.content) };
+    // A map holds topics deeper than a page holds lists: those keep their
+    // words as paragraphs, as they do in a page converted from a file.
+    document.limit_depth();
+    document
+}
+
+struct PageWriter {
+    levels: usize,
+    content: Vec<Node>,
+    /// The lists open, outermost first. The last item of each holds the
+    /// list after it once that is closed.
+    lists: Vec<Node>,
+}
+
+impl PageWriter {
+    /// Write each topic and everything under it, one deep each, in order.
+    fn topics(&mut self, roots: Vec<(&Topic, Place)>) {
+        let mut stack: Vec<(&Topic, usize, Place)> =
+            roots.into_iter().rev().map(|(topic, place)| (topic, 1, place)).collect();
+        while let Some((topic, depth, place)) = stack.pop() {
+            self.topic(topic, depth, matches!(place, Place::Summary(..)));
+            let order = written_order(topic);
+            stack.extend(order.into_iter().rev().map(|(child, place)| (child, depth + 1, place)));
+        }
+    }
+
+    fn topic(&mut self, topic: &Topic, depth: usize, summary: bool) {
+        let heading = depth <= self.levels;
+        let line = title_line(topic, heading, summary);
+        if heading {
+            self.close_lists();
+            self.content.push(Node::new("heading").with_attr("level", depth as u64).with_content(line));
+            self.content.extend(topic.image.clone());
+            self.content.extend(topic.note.iter().cloned());
+            return;
+        }
+        let mut item = match topic.check {
+            Some(checked) => Node::new("taskItem").with_attr("checked", checked),
+            None => Node::new("listItem"),
+        };
+        item.content.push(Node::new("paragraph").with_content(line));
+        item.content.extend(topic.image.clone());
+        item.content.extend(topic.note.iter().cloned());
+        self.item(depth - self.levels, item);
+    }
+
+    /// Put an item in the list `level` deep, opening one, or another kind
+    /// of list where the kind changes.
+    fn item(&mut self, level: usize, item: Node) {
+        let kind = if item.kind == "taskItem" { "taskList" } else { "bulletList" };
+        while self.lists.len() > level {
+            self.close_list();
+        }
+        if self.lists.len() == level && self.lists.last().is_some_and(|list| list.kind != kind) {
+            self.close_list();
+        }
+        // A topic is written right after its parent, so one list opens at most.
+        if self.lists.len() < level {
+            self.lists.push(Node::new(kind));
+        }
+        if let Some(list) = self.lists.last_mut() {
+            list.content.push(item);
+        }
+    }
+
+    fn close_list(&mut self) {
+        let Some(list) = self.lists.pop() else { return };
+        match self.lists.last_mut().and_then(|outer| outer.content.last_mut()) {
+            Some(item) => item.content.push(list),
+            None => self.content.push(list),
+        }
+    }
+
+    fn close_lists(&mut self) {
+        while !self.lists.is_empty() {
+            self.close_list();
+        }
+    }
+
+    /// Each relationship between two topics that are there, as an item of a
+    /// last list: `From → To`, and its words after a colon.
+    fn relations(&mut self, map: &MindMap) {
+        let mut titles: HashMap<&str, String> = HashMap::new();
+        let mut stack: Vec<&Topic> = vec![&map.centre];
+        stack.extend(&map.floating);
+        while let Some(topic) = stack.pop() {
+            titles.entry(topic.id.as_str()).or_insert_with(|| topic.plain_title());
+            stack.extend(&topic.children);
+            stack.extend(topic.summaries.iter().map(|summary| &summary.topic));
+        }
+        let items: Vec<Node> = map
+            .relations
+            .iter()
+            .filter_map(|relation| {
+                let (from, to) = (titles.get(relation.from.as_str())?, titles.get(relation.to.as_str())?);
+                let mut line = format!("{from} → {to}");
+                if !relation.title.is_empty() {
+                    line.push_str(": ");
+                    line.push_str(&relation.title);
+                }
+                let paragraph = Node::new("paragraph").with_content(vec![Node::text(line, Vec::new())]);
+                Some(Node::new("listItem").with_content(vec![paragraph]))
+            })
+            .collect();
+        if !items.is_empty() {
+            self.content.push(Node::new("bulletList").with_content(items));
+        }
+    }
+}
+
+/// A topic's line on a page: a summary's word, a heading's checkbox and the
+/// markers before the title, the labels in italics after it, and the link
+/// over the title where it has none of its own.
+fn title_line(topic: &Topic, heading: bool, summary: bool) -> Vec<Node> {
+    let mut before = String::new();
+    if summary {
+        before.push_str("Summary: ");
+    }
+    match topic.check {
+        Some(true) if heading => before.push_str("☑ "),
+        Some(false) if heading => before.push_str("☐ "),
+        _ => {}
+    }
+    for marker in &topic.markers {
+        before.push_str(marker);
+        before.push(' ');
+    }
+    let mut line = Vec::new();
+    if !before.is_empty() {
+        line.push(Node::text(before, Vec::new()));
+    }
+    let href = topic.href.as_deref().filter(|href| !href.is_empty());
+    for node in &topic.title {
+        let mut node = node.clone();
+        if let Some(href) = href
+            && node.is_text()
+            && !node.marks.iter().any(|mark| mark.kind == "link")
+        {
+            node.marks.push(Mark::new("link").with_attr("href", href));
+        }
+        line.push(node);
+    }
+    let labels: Vec<&str> = topic.labels.iter().map(String::as_str).filter(|label| !label.is_empty()).collect();
+    if !labels.is_empty() {
+        line.push(Node::text("  ", Vec::new()));
+        line.push(Node::text(labels.join(", "), vec![Mark::new("italic")]));
+    }
+    line
+}
+
+/// Topics from lines of text, each nested under the line it is indented
+/// under. A line of `#`s is a heading, holding the lines after it; list
+/// marks and checkboxes are taken off, a checkbox giving the topic one.
+pub fn topics_from_text(text: &str) -> Vec<Topic> {
+    let mut grower = Grower::new(Topic::default());
+    let mut headings: Vec<(usize, usize)> = Vec::new();
+    // What the lines since the last heading hang from.
+    let mut base = 0;
+    // The indent and topic of each line that a later one may be a sibling
+    // or a child of, since the last heading, outermost first.
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let (indent, rest) = indent_of(line);
+        if let Some((level, words)) = heading_of(rest) {
+            while headings.last().is_some_and(|&(above, _)| above >= level) {
+                headings.pop();
+            }
+            let parent = headings.last().map_or(0, |&(_, index)| index);
+            base = grower.add(parent, Topic::titled(words));
+            headings.push((level, base));
+            lines.clear();
+            continue;
+        }
+
+        let (check, words) = without_marks(rest);
+        let parent = match lines.last() {
+            Some(&(above, index)) if above < indent => index,
+            _ => {
+                while lines.last().is_some_and(|&(above, _)| above > indent) {
+                    lines.pop();
+                }
+                match lines.pop() {
+                    Some((_, sibling)) => grower.parent[sibling],
+                    None => base,
+                }
+            }
+        };
+        let index = grower.add(parent, Topic { check, ..Topic::titled(words) });
+        lines.push((indent, index));
+    }
+    grower.finish().children
+}
+
+/// How far a line is indented, a tab counting four, and the rest of it.
+fn indent_of(line: &str) -> (usize, &str) {
+    let mut width = 0;
+    for (at, character) in line.char_indices() {
+        match character {
+            ' ' => width += 1,
+            '\t' => width += 4,
+            _ => return (width, &line[at..]),
+        }
+    }
+    (width, "")
+}
+
+/// The level and words of a Markdown heading.
+fn heading_of(line: &str) -> Option<(usize, &str)> {
+    let level = line.bytes().take_while(|&byte| byte == b'#').count();
+    let words = after_gap(&line[level..])?;
+    (level > 0).then(|| (level, words.trim()))
+}
+
+/// What follows a mark: a space, or the end of the line.
+fn after_gap(rest: &str) -> Option<&str> {
+    if rest.is_empty() { Some(rest) } else { rest.strip_prefix([' ', '\t']) }
+}
+
+/// A line without its list mark and checkbox, and the checkbox.
+fn without_marks(line: &str) -> (Option<bool>, &str) {
+    let mut rest = line;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let mark = if digits > 0 { rest[digits..].strip_prefix(['.', ')']) } else { rest.strip_prefix(['-', '*', '+']) };
+    if let Some(words) = mark.and_then(after_gap) {
+        rest = words;
+    }
+    let mut check = None;
+    for (mark, ticked) in [("[ ]", false), ("[x]", true), ("[X]", true)] {
+        if let Some(words) = rest.strip_prefix(mark).and_then(after_gap) {
+            check = Some(ticked);
+            rest = words;
+            break;
+        }
+    }
+    (check, rest.trim())
 }

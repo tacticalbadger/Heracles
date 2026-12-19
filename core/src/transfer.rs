@@ -2,6 +2,7 @@
 
 use crate::doc::html::{HtmlOptions, html_to_doc, url_scheme};
 use crate::doc::markdown::{doc_to_markdown, markdown_to_doc};
+use crate::doc::mindmap::{MindMap, Topic, map_from_page, page_from_map, topics_from_text};
 use crate::doc::{Document, Node};
 use crate::error::{CoreError, Result};
 use crate::formats::csv::csv_to_doc;
@@ -39,6 +40,13 @@ const HTML_EXTENSIONS: &[&str] = &["html", "htm"];
 const OTHER_EXTENSIONS: &[&str] = &["docx", "xlsx", "xlsm", "csv", "tsv", "tab"];
 /// Read by `import_pdf`, which is given the text with the file.
 const PDF_EXTENSIONS: &[&str] = &["pdf"];
+
+/// How many levels of a map are headings on the page made of it, or in the
+/// Markdown written of it: the rest are lists.
+const MAP_HEADING_LEVELS: usize = 3;
+
+/// What a topic that stands for a note is called when the note is gone.
+const MISSING_NOTE: &str = "Missing note";
 
 /// Why a PDF's text is not made into a page or written out as Markdown,
 /// when the PDF itself says it may not be copied.
@@ -79,6 +87,43 @@ fn read_within_limit(path: &Path) -> Result<Vec<u8>> {
 #[uniffi::export]
 pub fn html_to_document(html: &str) -> String {
     html_to_doc(html, HtmlOptions { collapse_deep_headings: true }).to_json()
+}
+
+/// The document of a map made of a page's document, the map's centre named
+/// `title`. Empty when `content` is no document.
+#[uniffi::export]
+pub fn mind_map_from_document(title: &str, content: &str) -> String {
+    match Document::from_json(content) {
+        Ok(document) => map_from_page(title, &document).to_document().to_json(),
+        Err(_) => String::new(),
+    }
+}
+
+/// The document of a map whose untitled centre holds the topics of `text`,
+/// one a line, nested by indent.
+#[uniffi::export]
+pub fn mind_map_from_text(text: &str) -> String {
+    let centre = Topic { children: topics_from_text(text), ..Topic::default() };
+    MindMap { centre, ..MindMap::default() }.to_document().to_json()
+}
+
+/// The document of a page made of a map's document, its topics down to
+/// `heading_levels` deep being headings. Empty when `content` is no
+/// document. A topic that stands for a note is given no name here: the
+/// store's own conversion does that.
+#[uniffi::export]
+pub fn document_from_mind_map(content: &str, heading_levels: u32) -> String {
+    match Document::from_json(content) {
+        Ok(document) => page_from_map(&MindMap::from_document(&document), heading_levels as usize).to_json(),
+        Err(_) => String::new(),
+    }
+}
+
+/// The note a `heracles://note/<id>` link names, with or without a block.
+fn linked_note_id(href: &str) -> Option<&str> {
+    let (scheme, rest) = href.split_once("://")?;
+    let rest = rest.strip_prefix("note/").filter(|_| scheme.eq_ignore_ascii_case("heracles"))?;
+    rest.split(['/', '#', '?']).next().filter(|id| !id.is_empty())
 }
 
 /// The file a document's image `src` names, if it names a local one.
@@ -234,6 +279,11 @@ impl Store {
             return Err(CoreError::invalid(NOT_COPYABLE));
         }
         let mut document = Document::from_json(&stored.content)?;
+        if self.get_note(note_id)?.is_some_and(|note| note.kind == NoteKind::MindMap) {
+            // A map is written as the page it would make.
+            let map = self.with_note_titles(MindMap::from_document(&document))?;
+            document = page_from_map(&map, MAP_HEADING_LEVELS);
+        }
 
         let destination = Path::new(destination);
         let folder = destination.parent().unwrap_or(Path::new("."));
@@ -242,6 +292,27 @@ impl Store {
         self.copy_images_out(&mut document.root, &assets)?;
         std::fs::write(destination, doc_to_markdown(&document))?;
         Ok(())
+    }
+
+    /// A map whose topics that stand for a note, those with no title and a
+    /// link to one, are named for it as it is now, so that a page or a file
+    /// made of the map says what each is.
+    fn with_note_titles(&self, mut map: MindMap) -> Result<MindMap> {
+        let mut stack: Vec<&mut Topic> = vec![&mut map.centre];
+        stack.extend(map.floating.iter_mut());
+        while let Some(topic) = stack.pop() {
+            let linked = topic.href.as_deref().and_then(linked_note_id);
+            if let Some(id) = linked
+                && topic.plain_title().trim().is_empty()
+            {
+                let title = self.get_note(id)?.map_or_else(|| MISSING_NOTE.to_string(), |note| note.title);
+                topic.title = Topic::titled(&title).title;
+            }
+            let Topic { children, summaries, .. } = topic;
+            stack.extend(children.iter_mut());
+            stack.extend(summaries.iter_mut().map(|summary| &mut summary.topic));
+        }
+        Ok(map)
     }
 
     /// Copy each stored image a document shows into `assets`, and point the
@@ -295,6 +366,52 @@ impl Store {
         let after = self.next_sibling(&note)?;
         let title = format!("{} (text)", note.title);
         let page = self.create_pages(note.parent_id.as_deref(), Some(&title), pages)?;
+        self.move_note(&page.id, note.parent_id.as_deref(), after.as_deref())
+    }
+
+    /// Make a mind map of a page: right after the page in the tree, and
+    /// named for it. The page's name is the centre. The page is left as it
+    /// was.
+    pub fn mind_map_from_page(&self, note_id: &str) -> Result<Note> {
+        let note = self.get_note(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
+        if note.kind != NoteKind::Page {
+            return Err(CoreError::invalid("this note is not a page"));
+        }
+        if note.trashed {
+            return Err(CoreError::invalid("this page is in the trash"));
+        }
+        let stored = self.get_document(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
+        let map = map_from_page(&note.title, &Document::from_json(&stored.content)?);
+
+        let after = self.next_sibling(&note)?;
+        let made = self.create_note(NewNote {
+            kind: Some(NoteKind::MindMap),
+            parent_id: note.parent_id.clone(),
+            title: Some(note.title.clone()),
+            icon: None,
+            content: Some(map.to_document().to_json()),
+        })?;
+        self.move_note(&made.id, note.parent_id.as_deref(), after.as_deref())
+    }
+
+    /// Make a page of a mind map: right after the map in the tree, and named
+    /// for it. Topics three deep and less are headings, deeper ones lists.
+    /// The map is left as it was.
+    pub fn page_from_mind_map(&self, note_id: &str) -> Result<Note> {
+        let note = self.get_note(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
+        if note.kind != NoteKind::MindMap {
+            return Err(CoreError::invalid("this note is not a mind map"));
+        }
+        if note.trashed {
+            return Err(CoreError::invalid("this mind map is in the trash"));
+        }
+        let stored = self.get_document(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
+        let map = self.with_note_titles(MindMap::from_document(&Document::from_json(&stored.content)?))?;
+        let document = page_from_map(&map, MAP_HEADING_LEVELS);
+
+        let after = self.next_sibling(&note)?;
+        let pages = Pages { document, children: Vec::new() };
+        let page = self.create_pages(note.parent_id.as_deref(), Some(&note.title), pages)?;
         self.move_note(&page.id, note.parent_id.as_deref(), after.as_deref())
     }
 }

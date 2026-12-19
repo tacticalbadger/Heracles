@@ -83,30 +83,22 @@ extension MapLayout.Stacking {
 
 extension MapLayout {
     /// The line that leaves the side of a parent growing right or left and
-    /// reaches the near side of the child, both at their middle height: a
-    /// curve. When the child's block sticks out toward the parent beyond the
-    /// child itself, as an org chart's row does, or the child stands further
-    /// off than the gap, as it does inside a boundary, a curve would cut
-    /// through its row or a sibling on the column's edge, so the line is an
-    /// elbow through the gap instead: out to the
-    /// middle of the gap, along it to the child's middle height, and across
-    /// to the child. The run along the gap lies outside every block, and
-    /// the last run lies at the child's middle height, clear of what sticks
-    /// out below or above it.
-    fileprivate static func sideLine(from parent: CGRect, to child: CGRect, in block: CGRect, child id: String,
-                                     growth: MapGrowth, _ context: ShapeContext) -> MapLine {
+    /// reaches the near side of the child, always a curve. It bends inside
+    /// the gap, from the middle of the parent's facing edge to `turn`, at
+    /// the far side of the gap level with the child, and then runs level to
+    /// the child's leading edge. The gap lies outside every block, and the
+    /// level run lies at the child's middle height, which only the child's
+    /// own block and a boundary's padding share: so a line to a child inside
+    /// a boundary, or to an org chart whose row sticks out toward the
+    /// parent, crosses nothing.
+    fileprivate static func sideLine(from parent: CGRect, to child: CGRect, child id: String, growth: MapGrowth,
+                                     _ context: ShapeContext) -> MapLine {
         let left = growth == .left
+        let gap = context.isCentre ? context.metrics.centreGap : context.metrics.childGap
         let start = CGPoint(x: left ? parent.minX : parent.maxX, y: parent.midY)
         let end = CGPoint(x: left ? child.maxX : child.minX, y: child.midY)
-        let gap = context.isCentre ? context.metrics.centreGap : context.metrics.childGap
-        let sticksOut = left ? block.maxX > child.maxX + 0.001 : block.minX < child.minX - 0.001
-        let standsOff = left ? end.x < start.x - gap - 0.001 : end.x > start.x + gap + 0.001
-        guard sticksOut || standsOff else {
-            return MapLine(topic: id, kind: .curve, points: [start, end], growth: growth)
-        }
-        let x = left ? start.x - gap / 2 : start.x + gap / 2
-        return MapLine(topic: id, kind: .elbow, points: [start, CGPoint(x: x, y: start.y), CGPoint(x: x, y: end.y), end],
-                       growth: growth)
+        let turn = CGPoint(x: left ? start.x - gap : start.x + gap, y: end.y)
+        return MapLine(topic: id, kind: .curve, points: [start, turn, end], growth: growth)
     }
 
     /// Children in a column beside the topic, which stands at the middle of
@@ -140,9 +132,8 @@ extension MapLayout {
                                frame: CGRect(origin: CGPoint(x: topicX, y: topicY), size: own), places: [places])
         }
 
-        func line(from parent: CGRect, to child: CGRect, in block: CGRect, child id: String, lane: Int,
-                  _ context: ShapeContext) -> MapLine {
-            MapLayout.sideLine(from: parent, to: child, in: block, child: id, growth: growth, context)
+        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine {
+            MapLayout.sideLine(from: parent, to: child, child: id, growth: growth, context)
         }
     }
 
@@ -178,10 +169,8 @@ extension MapLayout {
                          left.places.map { CGPoint(x: $0.x, y: $0.y + leftY) }])
         }
 
-        func line(from parent: CGRect, to child: CGRect, in block: CGRect, child id: String, lane: Int,
-                  _ context: ShapeContext) -> MapLine {
-            MapLayout.sideLine(from: parent, to: child, in: block, child: id, growth: direction(ofLane: lane).growth,
-                               context)
+        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine {
+            MapLayout.sideLine(from: parent, to: child, child: id, growth: direction(ofLane: lane).growth, context)
         }
     }
 
@@ -214,8 +203,7 @@ extension MapLayout {
                                places: [row.places.map { CGPoint(x: $0.x + rowX, y: $0.y + rowY) }])
         }
 
-        func line(from parent: CGRect, to child: CGRect, in block: CGRect, child id: String, lane: Int,
-                  _ context: ShapeContext) -> MapLine {
+        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine {
             let across = parent.maxY + context.metrics.orgLevelGap / 2
             return MapLine(topic: id, kind: .elbow, points: [
                 CGPoint(x: parent.midX, y: parent.maxY), CGPoint(x: parent.midX, y: across),
@@ -254,8 +242,7 @@ extension MapLayout {
                                places: [column.places.map { CGPoint(x: $0.x + columnX, y: $0.y + columnY) }])
         }
 
-        func line(from parent: CGRect, to child: CGRect, in block: CGRect, child id: String, lane: Int,
-                  _ context: ShapeContext) -> MapLine {
+        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine {
             // Half the indent in, or the middle of a topic narrower than
             // the indent, so that the line always leaves the topic itself.
             let inset = min(context.metrics.listIndent / 2, parent.width / 2)

@@ -87,7 +87,8 @@ struct MapLayoutTests {
         #expect(under.order == ["c", "a", "a1", "a2", "a3"])
         let line = try #require(under.lines.first { $0.topic == "a1" })
         #expect(line.kind == .curve && line.growth == .right)
-        #expect(line.points == [CGPoint(x: 176, y: 0), CGPoint(x: 216, y: -40)])
+        // The child stands at the column's edge, so the turn is the end.
+        #expect(line.points == [CGPoint(x: 176, y: 0), CGPoint(x: 216, y: -40), CGPoint(x: 216, y: -40)])
         #expect(under.toggles["a"] == CGPoint(x: 189, y: 0))
         #expect(under.toggles["a1"] == nil)
     }
@@ -200,8 +201,7 @@ struct MapLayoutTests {
         #expect(near(a.midX, (a1.minX + a2.maxX) / 2))
         #expect(layout.growth["a"] == .down)
         #expect(layout.lines.first { $0.topic == "a1" }?.kind == .elbow)
-        // Its row sticks out toward the centre, so the line goes round it.
-        #expect(layout.lines.first { $0.topic == "a" }?.kind == .elbow)
+        #expect(layout.lines.first { $0.topic == "a" }?.kind == .curve)
         #expect((layout.frames["b"]?.maxX ?? 0) < 0)
     }
 
@@ -288,18 +288,15 @@ struct MapLayoutTests {
         #expect(layout.frames["o1"] == CGRect(x: 192, y: -133, width: 80, height: 30))
         #expect(layout.frames["m"] == CGRect(x: 96, y: -15, width: 80, height: 30))
         #expect(layout.frames["o2"] == CGRect(x: 192, y: 33, width: 80, height: 30))
-        // Out to the middle of the 56 from the centre, along it, and across
-        // at the topic's middle height, above its row.
+        // A curve that bends inside the 56 from the centre and turns at the
+        // column's edge level with the topic, then runs level, above its row.
         let above = try #require(layout.lines.first { $0.topic == "o1" })
-        #expect(above.kind == .elbow && above.growth == .right)
-        #expect(above.points == [CGPoint(x: 40, y: 0), CGPoint(x: 68, y: 0), CGPoint(x: 68, y: -118),
-                                 CGPoint(x: 192, y: -118)])
+        #expect(above.kind == .curve && above.growth == .right)
+        #expect(above.points == [CGPoint(x: 40, y: 0), CGPoint(x: 96, y: -118), CGPoint(x: 192, y: -118)])
         let below = try #require(layout.lines.first { $0.topic == "o2" })
-        #expect(below.points == [CGPoint(x: 40, y: 0), CGPoint(x: 68, y: 0), CGPoint(x: 68, y: 48),
-                                 CGPoint(x: 192, y: 48)])
-        // A topic that reaches its block's near edge keeps its curve.
-        let straight = try #require(layout.lines.first { $0.topic == "m" })
-        #expect(straight.kind == .curve && straight.points == [CGPoint(x: 40, y: 0), CGPoint(x: 96, y: 0)])
+        #expect(below.points == [CGPoint(x: 40, y: 0), CGPoint(x: 96, y: 48), CGPoint(x: 192, y: 48)])
+        let level = try #require(layout.lines.first { $0.topic == "m" })
+        #expect(level.kind == .curve && level.points == [CGPoint(x: 40, y: 0), CGPoint(x: 96, y: 0), CGPoint(x: 96, y: 0)])
         try Self.expectClear(above, of: ["o11", "o12", "o13", "m", "o2", "o21", "o22", "o23"], in: layout)
         try Self.expectClear(below, of: ["o11", "o12", "o13", "m", "o1", "o21", "o22", "o23"], in: layout)
 
@@ -315,6 +312,34 @@ struct MapLayoutTests {
         let down = try #require(listed.lines.first { $0.topic == "a" })
         #expect(down.points == [CGPoint(x: -29, y: 15), CGPoint(x: -29, y: 36), CGPoint(x: 78, y: 36)])
         try Self.expectClear(down, of: ["a1", "a2", "a3"], in: listed)
+    }
+
+    @Test func aCurveBendsWhollyInsideTheGap() throws {
+        let map = try read(mapJSON([
+            #""id": "c""#, #""id": "a", "parent": "c", "side": "right""#, #""id": "a1", "parent": "a""#,
+            #""id": "a2", "parent": "a""#, #""id": "a3", "parent": "a""#, #""id": "b", "parent": "c", "side": "left""#,
+            #""id": "b1", "parent": "b""#, #""id": "b2", "parent": "b""#, #""id": "d", "parent": "c", "side": "right""#,
+        ]))
+        let layout = layOut(map)
+        let curves = layout.lines.filter { $0.kind == .curve }
+        #expect(curves.count == 8)
+        for line in curves {
+            let start = line.points[0], turn = line.points[1], end = line.points[2]
+            #expect(turn.y == end.y)
+            let path = line.path()
+            #expect(path.first == start && path.last == end)
+            let bend = path.prefix { $0 != turn } + [turn]
+            for point in bend {
+                #expect(point.x >= min(start.x, turn.x) - 0.001 && point.x <= max(start.x, turn.x) + 0.001,
+                        "\(line.topic ?? ""): \(point) is outside the gap")
+                #expect(point.y >= min(start.y, turn.y) - 0.001 && point.y <= max(start.y, turn.y) + 0.001)
+            }
+        }
+        // The gap is 56 from the centre, 40 from any other topic.
+        let toA = try #require(layout.lines.first { $0.topic == "a" })
+        #expect(toA.points[1].x - toA.points[0].x == 56)
+        let toB1 = try #require(layout.lines.first { $0.topic == "b1" })
+        #expect(toB1.points[0].x - toB1.points[1].x == 40)
     }
 
     // MARK: Fold dots
@@ -398,13 +423,14 @@ struct MapLayoutTests {
         #expect(a.minX == 106 && d.minX == 96)
         #expect(d.minY == frame.maxY + 18)
         #expect(b.minY == a.maxY + 18)
-        // Inside the boundary `a` stands 10 further off than `d`, so the
-        // line goes round by the gap rather than across the column's edge.
+        // Inside the boundary `a` stands 10 further off than `d`: its line
+        // turns at the column's edge, 10 short of its end, and runs level.
         let toA = try #require(layout.lines.first { $0.topic == "a" })
-        #expect(toA.kind == .elbow)
-        #expect(toA.points == [CGPoint(x: 40, y: 0), CGPoint(x: 68, y: 0), CGPoint(x: 68, y: a.midY),
-                               CGPoint(x: 106, y: a.midY)])
-        #expect(layout.lines.first { $0.topic == "d" }?.kind == .curve)
+        #expect(toA.kind == .curve)
+        #expect(toA.points == [CGPoint(x: 40, y: 0), CGPoint(x: 96, y: a.midY), CGPoint(x: 106, y: a.midY)])
+        let toD = try #require(layout.lines.first { $0.topic == "d" })
+        #expect(toD.points[1] == toD.points[2])
+        try Self.expectClear(toA, of: ["b", "d"], in: layout)
 
         map.setTitle(id, MindMapDocument.inline("Group"))
         let titled = layOut(map)
@@ -632,7 +658,8 @@ struct MapLayoutTests {
     private static func expectClear(_ line: MapLine, of ids: [String], in layout: MapLayout) throws {
         for id in ids {
             let frame = try #require(layout.frames[id])
-            for (from, to) in zip(line.points, line.points.dropFirst()) {
+            let path = line.path()
+            for (from, to) in zip(path, path.dropFirst()) {
                 for step in 0...100 {
                     let t = CGFloat(step) / 100
                     let point = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
@@ -690,8 +717,9 @@ struct MapLayoutTests {
             // No line passes through any topic's frame, those it joins
             // included: it may only touch them at its ends.
             let root = Self.tree(of: topic, in: map)
+            let path = line.path()
             for (other, frame) in layout.frames where Self.tree(of: other, in: map) == root {
-                let crosses = zip(line.points, line.points.dropFirst()).contains { Self.crosses($0, $1, frame) }
+                let crosses = zip(path, path.dropFirst()).contains { Self.crosses($0, $1, frame) }
                 #expect(!crosses, "seed \(seed): the line to \(topic) crosses \(other)")
             }
         }

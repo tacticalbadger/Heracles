@@ -55,12 +55,40 @@ struct MapLine: Equatable, Sendable {
     /// spine.
     var topic: String?
     var kind: Kind
-    /// In the layout's coordinates: a curve's two ends (the drawer bends
-    /// it), an elbow's corners in order from the parent, a straight line's
-    /// two ends.
+    /// In the layout's coordinates. A curve has three: `start`, the middle
+    /// of the parent's facing edge; `turn`, at the far side of the gap
+    /// between the parent and its children's column, level with the child;
+    /// and `end`, the middle of the child's leading edge. It is a cubic from
+    /// `start` to `turn`, its two controls at the gap's middle level with
+    /// each, so that it leaves and arrives flat and bends wholly inside the
+    /// gap, and then a level run from `turn` to `end`, which is nothing
+    /// when the child stands at the column's edge. An elbow's points are its
+    /// corners in order from the parent; a straight line's, its two ends.
     var points: [CGPoint]
     /// Which way it leaves its parent.
     var growth: MapGrowth
+
+    /// The line as a run of points: a curve's cubic sampled in `steps` and
+    /// then its level run, an elbow's and a straight line's corners as they
+    /// are. The drawer strokes a real cubic from the same points; this is
+    /// for hit-testing and tests.
+    func path(steps: Int = 24) -> [CGPoint] {
+        guard kind == .curve, let start = points.first, points.count >= 2 else { return points }
+        let turn = points[1]
+        let middle = (start.x + turn.x) / 2
+        let one = CGPoint(x: middle, y: start.y), two = CGPoint(x: middle, y: turn.y)
+        let count = max(1, steps)
+        var path: [CGPoint] = []
+        path.reserveCapacity(count + 2)
+        for step in 0...count {
+            let t = CGFloat(step) / CGFloat(count), u = 1 - t
+            let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+            path.append(CGPoint(x: a * start.x + b * one.x + c * two.x + d * turn.x,
+                                y: a * start.y + b * one.y + c * two.y + d * turn.y))
+        }
+        if let end = points.dropFirst(2).first, end != turn { path.append(end) }
+        return path
+    }
 }
 
 /// A summary's bracket. `from` and `to` are its two ends along the run, on
@@ -226,11 +254,8 @@ struct MapLayout: Equatable, Sendable {
         /// The topic's own frame and its children's blocks, lane by lane,
         /// arranged into one block.
         func arrange(own: CGSize, lanes: [[CGSize]], _ context: ShapeContext) -> Arrangement
-        /// The line from the topic to a child in a lane. `block` is the
-        /// child's own block, everything under it, so that a line can go
-        /// round what sticks out toward the parent.
-        func line(from parent: CGRect, to child: CGRect, in block: CGRect, child id: String, lane: Int,
-                  _ context: ShapeContext) -> MapLine
+        /// The line from the topic to a child in a lane.
+        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine
     }
 
     /// The shape a topic lays its children out in, from the shape in effect
@@ -658,8 +683,7 @@ extension MapLayout {
                     layout.growth[node.id] = node.shape.growth
                     if node.hasToggle { layout.toggles[node.id] = toggle(of: frame, growth: node.shape.growth) }
                     if let owner, joined {
-                        let area = CGRect(origin: origin, size: block.size)
-                        layout.lines.append(nodes[owner].shape.line(from: placed[owner], to: frame, in: area, child: node.id,
+                        layout.lines.append(nodes[owner].shape.line(from: placed[owner], to: frame, child: node.id,
                                                                     lane: lane, context(owner)))
                     }
                     inside = at

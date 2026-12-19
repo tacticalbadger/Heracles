@@ -589,7 +589,7 @@ What comes across from a file:
 | From | Kept | Not kept |
 |---|---|---|
 | XMind, both its current files (`content.json`) and XMind 8's (`content.xml`) | Topics in their order, titles, notes, labels, links to the web, pictures, folding, floating topics and where they float, summaries, boundaries, relationships and their words, the shape, and how many main topics are on the right | Styles and themes, links to another topic or to a file, attachments, comments, callouts (which become children), equations and audio. A map XMind drew clockwise has its left side read from the top here, where XMind read it from the bottom |
-| FreeMind and Freeplane (`.mm`) | Topics, titles, notes, links, folding, which side, arrows between topics as relationships, clouds as boundaries. The names HTML has for characters and XML has not (`&nbsp;` and the like) are read | Icons other than the common ones, fonts and colours |
+| FreeMind and Freeplane (`.mm`) | Topics, titles, notes, and Freeplane's details as the first part of the note, links, folding, which side, arrows between topics as relationships, clouds as boundaries. The names HTML has for characters and XML has not (`&nbsp;` and the like) are read | Icons other than the common ones, fonts and colours, links to another topic, an arrow from a topic to itself, and Freeplane's summary nodes, which come in as ordinary topics |
 | OPML | Topics, titles, and `_note` as the note | Everything else |
 
 - **XMind's markers become emoji** where there is one that says the
@@ -733,10 +733,12 @@ code does not do. Each changes the build and not what is built:
   have. The XMind reader's shape was taken from three real files, from
   2018, 2019 and 2026: the samples in the tests of `xmindparser`, an
   open-source reader, fetched on 2026-12-18. It is tried on those by
-  hand, and the other two readers on public samples fetched the same
-  way. None is kept in the repository, because they are someone else's.
-  If a sample cannot be fetched, the record says that reader was tried
-  on no real file.
+  hand. The other two readers were tried on 2026-12-19 on three of the
+  examples the OPML 2.0 specification gives and on three of Freeplane's
+  own maps, the largest of 1,466 topics seventeen deep, and what came
+  in was read against the files. None is kept in the repository,
+  because they are someone else's. No file written by FreeMind itself
+  was tried.
 - Whether it is more intuitive than XMind is the owner's to judge.
 
 ## Left to the builder

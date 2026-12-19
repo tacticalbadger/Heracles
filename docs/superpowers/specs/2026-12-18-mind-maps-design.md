@@ -263,8 +263,8 @@ whole:
 | Topics that are each other's ancestors, in a ring | The first of them in the document hangs from the centre, which breaks the ring. The others keep the parents they name |
 | Two things with one id, or one with none | The later one gets a new id |
 | A topic more than 100 deep | It hangs from its ancestor at the limit |
-| A boundary naming topics that are not siblings under one parent, or not on one side | It keeps the ones that share the parent and the side of the first it names that is there, and takes in the siblings lying between them. With none left it is gone |
-| A summary naming topics that are not children of its own parent, or not on one side | It keeps the ones that are, on the side of the first of them, and takes in the siblings lying between them. It is never moved to another parent. With none left it is an ordinary topic |
+| A boundary naming topics that are not siblings under one parent, or not on one side | It keeps the ones that share the parent and the side of the first it names that is there, and takes in the siblings on that side lying between them. With none left it is gone |
+| A summary naming topics that are not children of its own parent, or not on one side | It keeps the ones that are, on the side of the first of them, and takes in the siblings on that side lying between them. It is never moved to another parent. With none left it is an ordinary topic |
 | A relationship with an end that is not there, or both ends one topic | It is gone |
 | A number that is no number, or past ten million | 0, or the limit |
 

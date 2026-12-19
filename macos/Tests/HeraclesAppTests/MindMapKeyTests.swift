@@ -277,11 +277,14 @@ struct MindMapKeyTests {
         #expect(!harness.map.isSpaceDown)
     }
 
-    @Test func aSlashWithNoCaretDoesNothingYet() throws {
+    @Test func aSlashWithNoCaretBeginsNoTitle() throws {
         let harness = MapHarness(treeMap)
+        // With nothing selected it does nothing.
+        #expect(!harness.key(44, "/"))
+        // With a topic selected it opens the menu (MindMapMenuTests), and types nothing.
         harness.map.select(["b"])
         let used = harness.key(44, "/")
-        #expect(!used)
+        #expect(used && harness.map.menuItems != nil)
         #expect(harness.map.typing == nil && harness.title("b") == "b")
     }
 

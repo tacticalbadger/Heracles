@@ -236,6 +236,8 @@ extension MindMapController {
         typingBefore = nil
         typedCharacter = nil
         typingUndoManager.removeAllActions()
+        // The menu in the title goes with the caret.
+        closeMenu()
         // Given back before the view is hidden, which would leave the
         // window with no one to type to. Only taken from the text view:
         // the keyboard somewhere else stays there.
@@ -356,6 +358,10 @@ extension MindMapController {
         }
         placeTextView(restyling: false)
         if textView.frame.origin != anchor { viewport.keep(textView.frame.origin, at: screen) }
+        // The menu opened with `/`: opened by the slash just typed, and
+        // narrowed, moved or closed by every other change.
+        if typed == "/", caret == nil, !textView.hasMarkedText() { openMenuInTitle() }
+        updateMenuInTitle()
     }
 
     /// Turn a mark on or off for the selected words, or for what is typed
@@ -505,10 +511,14 @@ extension MindMapController: NSTextViewDelegate {
     func textViewDidChangeSelection(_ notification: Notification) {
         guard notification.object as AnyObject? === textView else { return }
         updateTypingAttributes()
+        // The caret leaving the run after the slash closes the menu.
+        updateMenuInTitle()
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard textView === self.textView else { return false }
+        // While the menu is open, the arrows, Return, Tab and Escape are its own.
+        if menu != nil, handleMenuCommand(commandSelector) { return true }
         return command(commandSelector)
     }
 

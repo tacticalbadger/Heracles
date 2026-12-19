@@ -126,6 +126,12 @@ final class MindMapCanvasView: NSView {
         controller?.hovered = nil
     }
 
+    /// The right-click menu: what a topic can carry, or, on empty canvas,
+    /// what can be put there. Worked out from the layout, as a click is.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        controller?.context(at: mapPoint(event))
+    }
+
     /// A crosshair while a relationship is being drawn.
     override func resetCursorRects() {
         super.resetCursorRects()

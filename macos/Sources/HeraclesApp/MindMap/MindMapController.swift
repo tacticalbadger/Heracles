@@ -81,7 +81,13 @@ final class MindMapController: NSObject {
     var isEditable = true {
         // Ended while the map can still be changed, so that a topic just
         // made and left empty is taken away as it always is.
-        willSet { if !newValue { endTyping() } }
+        willSet {
+            if !newValue {
+                endTyping()
+                closeMenu()
+                closePanel()
+            }
+        }
     }
     /// The clipboard that Copy, Cut and Paste use: the system's, unless a
     /// test says otherwise.
@@ -92,6 +98,10 @@ final class MindMapController: NSObject {
     private(set) var layout = MapLayout()
     /// Topics, boundaries and relationships.
     private(set) var selection: Set<String> = []
+    /// The selection in the order it was made: what stays selected keeps
+    /// its place, and what is added comes after, in reading order. A
+    /// relationship between two goes from the one selected first.
+    @ObservationIgnored private var selectionOrder: [String] = []
     /// The topic under the pointer, whose fold dot shows while it is.
     var hovered: String? {
         // Only the two topics are drawn again: on a large map, drawing the
@@ -160,6 +170,24 @@ final class MindMapController: NSObject {
     /// Space is held: a drag moves the canvas.
     @ObservationIgnored var isSpaceDown = false
 
+    // MARK: The menu and the panels (`MindMapController+Menu.swift`)
+
+    /// The menu opened with `/`, while it is open.
+    @ObservationIgnored var menu: MapMenuState?
+    /// The menu's rows, in `floatingView`, at their own size whatever the zoom.
+    @ObservationIgnored let menuView = SlashMenuView()
+    /// Shows a panel beside a rectangle of a view: a popover, which goes
+    /// away at a click anywhere else. Tests put their own in its place.
+    @ObservationIgnored var showPanel: (NSViewController, NSRect, NSView) -> Void = { _, _, _ in }
+    @ObservationIgnored var popover: NSPopover?
+    /// Where the emoji chosen lately and the skin tone are kept, and the
+    /// emoji there are: the app's own, unless a test says otherwise.
+    @ObservationIgnored var emojiMemory = EmojiMemory.standard
+    @ObservationIgnored var emojiCatalog = EmojiCatalog.system
+    /// Asks for a picture file and hands over what was chosen, or `nil`.
+    /// An open panel, unless a test says otherwise.
+    @ObservationIgnored var choosePictureFile: (@escaping @MainActor (URL?) -> Void) -> Void = { _ in }
+
     @ObservationIgnored private var history = History<MindMapDocument>()
     /// The last step kept is one `beginStep` kept, and nothing has been
     /// kept or undone since.
@@ -191,6 +219,7 @@ final class MindMapController: NSObject {
         canvas.addSubview(textView)
         floatingView.frame = scrollView.bounds
         scrollView.addSubview(floatingView)
+        setUpMenuAndPanels()
 
         measurer.noteNamed = { [weak self] noteID in
             guard let self, let note = host?.mindMap(self, titleAndIconOf: noteID) else { return nil }
@@ -200,6 +229,7 @@ final class MindMapController: NSObject {
         viewport.zoomChanged = { [weak self] scale in
             self?.zoom = scale
             self?.canvas.needsDisplay = true
+            self?.placeMenu()
         }
         viewport.resized = { [weak self] in
             guard let self else { return }
@@ -220,6 +250,7 @@ final class MindMapController: NSObject {
         // Another map, or the same one read again: what was typed is in
         // the map that is going, which has been saved with it.
         stopTyping()
+        closeMenu()
         document = loaded
         history.clear()
         hasBegunStep = false
@@ -408,6 +439,7 @@ final class MindMapController: NSObject {
         // selected while it comes or goes.
         if selection.count == 1 { changed.formUnion(selection) }
         if present.count == 1 { changed.formUnion(present) }
+        selectionOrder = inReadingOrder(present, after: selectionOrder)
         selection = present
         // What was and what is selected, and nothing else, is drawn again,
         // unless there is so much of it that the whole canvas is as cheap.
@@ -416,6 +448,22 @@ final class MindMapController: NSObject {
         } else {
             canvas.needsDisplay = true
         }
+    }
+
+    /// What is selected, in the order it was selected.
+    var selectionInOrder: [String] {
+        inReadingOrder(selection, after: selectionOrder)
+    }
+
+    /// `ids` with those in `earlier` first, as they are there, and the rest
+    /// after them in the order the map is read in.
+    private func inReadingOrder(_ ids: Set<String>, after earlier: [String]) -> [String] {
+        let kept = earlier.filter(ids.contains)
+        let rest = ids.subtracting(kept)
+        guard !rest.isEmpty else { return kept }
+        var place: [String: Int] = [:]
+        for (at, id) in layout.order.enumerated() where rest.contains(id) { place[id] = at }
+        return kept + rest.sorted { (place[$0] ?? .max, $0) < (place[$1] ?? .max, $1) }
     }
 
     // MARK: Drawing again
@@ -478,6 +526,8 @@ final class MindMapController: NSObject {
         canvas.needsDisplay = true
         // The text view goes where its title now is, and grows with it.
         if typing != nil { placeTextView(restyling: !isSyncingTitle) }
+        // The menu opened with `/` stays under its topic.
+        if menu != nil { placeMenu() }
         for source in wanted { askForPicture(source) }
     }
 

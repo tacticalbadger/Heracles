@@ -74,9 +74,10 @@ struct MindMapCommandTests {
         var can = try state().can
         #expect(can.isSuperset(of: ["zoomIn", "zoomOut", "actualSize", "zoomToFit", "selectAll", "foldAll", "look.bold", "shape.org"]))
         #expect(can.isDisjoint(with: ["shape.same", "color.red", "color.none", "addChild", "delete", "editTitle", "undo"]))
-        // Not built yet, and so never offered.
+        // Not built yet, and so never offered; and with nothing selected,
+        // nothing a topic carries.
         #expect(can.isDisjoint(with: [
-            "duplicate", "relationship", "boundary", "summary", "checkbox", "marker", "label", "link", "picture", "note",
+            "duplicate", "boundary", "summary", "checkbox", "marker", "label", "link", "picture", "note",
             "showBranchOnly", "find", "outline.on", "exportPDF", "exportPNG", "exportOPML",
         ]))
         #expect(try state().shape == .right)

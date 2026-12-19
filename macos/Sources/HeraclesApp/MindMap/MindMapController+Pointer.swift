@@ -95,6 +95,8 @@ extension MindMapController {
     func pointerDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags, clicks: Int) {
         // As a command does: any other view of the map hands over first.
         host?.mindMapWillBeUsed(self)
+        // Any press closes the menu opened with `/`.
+        closeMenu()
         // Whatever a mouse-up that never came could have left.
         press = .none
         drop = nil
@@ -165,7 +167,15 @@ extension MindMapController {
             perform(.note)
             return
         }
-        // A marker is, for now, a click on its topic.
+        // One click on a marker changes it or takes it away. A second
+        // click of a double-click is the topic's, as anywhere else on it.
+        if clicks == 1, isEditable, !modifiers.contains(.shift), let index = box.markers.firstIndex(where: on),
+            topic.markers.indices.contains(index)
+        {
+            select([id])
+            showMarkerPicker(replacing: index, of: id, beside: box.markers[index].offsetBy(dx: frame.minX, dy: frame.minY))
+            return
+        }
         if clicks >= 2 {
             if TopicMeasurer.noteID(of: topic) != nil, let href = topic.href {
                 host?.mindMap(self, open: href, beside: modifiers.contains(.command))
@@ -195,7 +205,7 @@ extension MindMapController {
     /// A topic floating where the canvas was double-clicked, centred there
     /// and ready to type. It and its first title are one step, as a topic
     /// made by a key is.
-    private func addFloatingTopic(at point: CGPoint) {
+    func addFloatingTopic(at point: CGPoint) {
         let probe = MapTopic(id: "")
         let size = measurer.box(of: probe, level: .other, look: document.look, isRoot: false).size
         let corner = CGPoint(x: point.x - size.width / 2, y: point.y - size.height / 2)

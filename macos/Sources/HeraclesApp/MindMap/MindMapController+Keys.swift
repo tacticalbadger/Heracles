@@ -10,6 +10,8 @@ extension MindMapController {
     func keyDown(_ event: NSEvent) -> Bool {
         // With the caret in a title every key is the text view's.
         guard typing == nil else { return false }
+        // The menu opened with `/` takes the keys it knows first.
+        if menu != nil, handleMenuKey(event) { return true }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         // Held down, the keys that make a topic would make one at every
         // repeat: a topic is made for each press.
@@ -56,9 +58,12 @@ extension MindMapController {
         guard modifiers.isDisjoint(with: [.command, .control]), let characters = event.characters,
             let first = characters.unicodeScalars.first, Self.isTyped(first)
         else { return false }
-        // The slash menu is Task 15's: until then a slash with no caret is
-        // not taken, so that it does not begin a title it will not begin.
-        guard characters != "/" else { return false }
+        // A slash opens the menu for what is selected, and begins no title.
+        if characters == "/" {
+            guard isEditable, !selection.isEmpty else { return false }
+            openMenu()
+            return true
+        }
         guard isEditable, selection.count == 1, let id = selection.first, titleRect(of: id) != nil else { return false }
         beginTyping(id, replacingWith: characters)
         return true
@@ -92,7 +97,7 @@ extension MindMapController {
     // MARK: Commands
 
     /// The one topic selected, and nothing else.
-    private var selectedTopic: String? {
+    var selectedTopic: String? {
         guard selection.count == 1, let id = selection.first, document.topics[id] != nil else { return nil }
         return id
     }
@@ -112,7 +117,7 @@ extension MindMapController {
         return id == document.rootID ? document.structure(of: id) : document.topics[id]?.structure
     }
 
-    private var selectedTopics: [String] {
+    var selectedTopics: [String] {
         layout.order.filter(selection.contains)
     }
 
@@ -159,11 +164,18 @@ extension MindMapController {
             // A branch's own shape is taken away; the map always has one.
             guard let id = shapeTarget else { return false }
             return shape != nil || id != document.rootID
-        case .color:
+        case .color, .checkbox, .marker, .label:
             return selection.contains { document.topics[$0] != nil }
+        case .link, .picture:
+            return selectedTopic != nil
+        case .relationship:
+            // With two topics selected it joins them; otherwise the pointer draws it.
+            return true
+        case .boundary, .summary:
+            let topics = Set(selectedTopics.filter { document.topics[$0] != nil })
+            return !topics.isEmpty && document.canGroup(topics)
         // Task 17: duplicate, copy, cut and paste are the clipboard's.
-        // Task 15: relationship, boundary, summary, checkbox, marker,
-        // label, link, picture and note.
+        // Task 16: note.
         // Task 18: showBranchOnly, showWholeMap, outline and find.
         // Task 19: the three exports.
         default:
@@ -193,10 +205,16 @@ extension MindMapController {
             // With the caret in a title, the title's own history first:
             // the same whatever the route.
             break
-        case .look, .shape, .color:
+        case .look, .shape, .color, .checkbox:
             // Chosen while a title has the caret, the typing goes on:
             // `change` makes what was typed a step of its own first.
             break
+        case .marker, .label, .link, .picture:
+            // The panel takes the keyboard, which ends the typing. It is
+            // ended here, and a topic just made is kept even if empty:
+            // what the panel gives is for it.
+            finishTyping(removingEmptyNew: false)
+            guard canPerform(command) else { return }
         default:
             // Everything else is done to the map with no caret in it.
             endTyping()
@@ -250,6 +268,8 @@ extension MindMapController {
         case .color(let color):
             let topics = Set(selection.filter { document.topics[$0] != nil })
             change { $0.update(topics) { $0.color = color } }
+        case .checkbox, .marker, .label, .link, .picture, .relationship, .boundary, .summary:
+            performCarried(command)
         case .zoomIn:
             viewport.zoomIn()
         case .zoomOut:
@@ -266,7 +286,7 @@ extension MindMapController {
     /// Make a topic by one of the document's edits, select it, bring it
     /// into view and put the caret in it. The topic and the first title
     /// typed into it are one step.
-    private func addTopic(_ make: (inout MindMapDocument) -> String?) {
+    func addTopic(_ make: (inout MindMapDocument) -> String?) {
         beginStep()
         var made: String?
         changeWithinStep { made = make(&$0) }

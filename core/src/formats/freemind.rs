@@ -14,9 +14,8 @@
 //! FreeMind writes the names HTML has for characters, `&nbsp;` and the
 //! like, which XML has not. Those are put right before the file is parsed.
 
-use super::ReadError;
-use super::opml::web_link;
 use super::xml;
+use super::{ReadError, web_link};
 use crate::doc::Node;
 use crate::doc::mindmap::{MapBuilder, MindMap, Relation, Side, Topic};
 use roxmltree::Node as Xml;

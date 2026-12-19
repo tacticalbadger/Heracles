@@ -4,10 +4,13 @@
 //! is on the map is nodes it keeps without knowing them, and it saves,
 //! searches and copies their document as it does a page's.
 
+mod support;
+
 use heracles_core::doc::Document;
 use heracles_core::doc::mindmap::{MindMap, Topic};
 use heracles_core::{CoreError, NewNote, Note, NoteKind, Store, import_extensions};
 use serde_json::{Value, json};
+use support::office::zip;
 use tempfile::TempDir;
 
 fn open() -> (TempDir, Store) {
@@ -337,6 +340,51 @@ fn a_freemind_file_is_imported_as_a_mind_map() {
 }
 
 #[test]
+fn an_xmind_file_is_imported_with_its_pictures_in_the_library() {
+    let (dir, store) = open();
+    let content = json!([{"title": "Sheet one", "rootTopic": {"title": "", "children": {"attached": [
+        {"id": "t1", "title": "Shed", "image": {"src": "xap:resources/shed.png"}}
+    ]}}}]);
+    let content = content.to_string();
+    let picture: &[u8] = b"\x89PNG\r\n\x1a\na shed";
+    let path = dir.path().join("Garden.xmind");
+    std::fs::write(&path, zip(&[("content.json", content.as_bytes()), ("resources/shed.png", picture)])).unwrap();
+
+    let note = store.import_file(&path.to_string_lossy(), None).unwrap();
+    assert_eq!((note.kind, note.title.as_str()), (NoteKind::MindMap, "Garden"), "one sheet is one map, named for the file");
+    let map = stored_map(&store, &note);
+    assert_eq!(map.centre.plain_title(), "Garden", "the centre takes the file's name when the file gives none");
+    let image = map.centre.children[0].image.as_ref().unwrap();
+    let src = image.attrs["src"].as_str().unwrap();
+    assert!(src.starts_with("heracles-image://local/"), "{src}");
+    let stored = store.get_image(src).unwrap().unwrap();
+    assert_eq!(stored.mime, "image/png");
+    assert!(store.collect_unused_images(0).unwrap().is_empty(), "the picture is in use");
+}
+
+#[test]
+fn an_xmind_file_of_two_sheets_makes_a_section_holding_two_maps() {
+    let (dir, store) = open();
+    let content = json!([
+        {"title": "Spring", "rootTopic": {"title": "Sow"}},
+        {"rootTopic": {"title": "Reap"}}
+    ]);
+    let content = content.to_string();
+    let path = dir.path().join("Year.xmind");
+    std::fs::write(&path, zip(&[("content.json", content.as_bytes())])).unwrap();
+
+    let section = store.import_file(&path.to_string_lossy(), None).unwrap();
+    assert_eq!((section.kind, section.title.as_str()), (NoteKind::Section, "Year"));
+    let mut inside: Vec<Note> =
+        store.list_notes().unwrap().into_iter().filter(|note| note.parent_id.as_deref() == Some(section.id.as_str())).collect();
+    inside.sort_by_key(|note| note.position);
+    let named: Vec<(&str, NoteKind)> = inside.iter().map(|note| (note.title.as_str(), note.kind)).collect();
+    assert_eq!(named, [("Spring", NoteKind::MindMap), ("Sheet 2", NoteKind::MindMap)]);
+    assert_eq!(stored_map(&store, &inside[0]).centre.plain_title(), "Sow");
+    assert_eq!(stored_map(&store, &inside[1]).centre.plain_title(), "Reap");
+}
+
+#[test]
 fn a_map_is_exported_as_opml() {
     let (dir, store) = open();
     let note = mind_map(&store, "Trip");
@@ -353,9 +401,9 @@ fn a_map_is_exported_as_opml() {
 }
 
 #[test]
-fn the_import_panel_offers_opml_and_freemind() {
+fn the_import_panel_offers_opml_freemind_and_xmind() {
     let offered = import_extensions();
-    for extension in ["opml", "mm"] {
+    for extension in ["opml", "mm", "xmind"] {
         assert!(offered.contains(&extension.to_string()), "{extension} in {offered:?}");
     }
 }

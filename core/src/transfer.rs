@@ -11,6 +11,7 @@ use crate::formats::freemind::freemind_to_map;
 use crate::formats::opml::{map_to_opml, opml_to_map};
 use crate::formats::pdf::{made_pages, pdf_text_document};
 use crate::formats::xlsx::xlsx_pages;
+use crate::formats::xmind::xmind_to_maps;
 use crate::formats::{MAX_FILE_BYTES, Pages, ReadError};
 use crate::model::{NewNote, Note, NoteKind, PdfText};
 use crate::store::{PDF_MIME, Store, image_hash, percent_decode};
@@ -43,7 +44,7 @@ const OTHER_EXTENSIONS: &[&str] = &["docx", "xlsx", "xlsm", "csv", "tsv", "tab"]
 /// Read by `import_pdf`, which is given the text with the file.
 const PDF_EXTENSIONS: &[&str] = &["pdf"];
 /// Each becomes a mind map.
-const MIND_MAP_EXTENSIONS: &[&str] = &["opml", "mm"];
+const MIND_MAP_EXTENSIONS: &[&str] = &["opml", "mm", "xmind"];
 
 /// How many levels of a map are headings on the page made of it, or in the
 /// Markdown written of it: the rest are lists.
@@ -213,8 +214,10 @@ impl Store {
     /// A workbook too big for one page becomes a page for each sheet, inside
     /// the page that is returned.
     ///
-    /// An OPML or FreeMind file becomes a mind map, named for the file, as
-    /// is its centre when the file gives the centre no title.
+    /// An OPML, FreeMind or XMind file becomes a mind map, named for the
+    /// file, as is its centre when the file gives the centre no title. An
+    /// XMind file of several sheets becomes a section named for the file,
+    /// holding a map for each sheet, named for the sheet.
     pub fn import_file(&self, path: &str, parent_id: Option<&str>) -> Result<Note> {
         let path = Path::new(path);
         let extension =
@@ -226,15 +229,30 @@ impl Store {
         }
         if MIND_MAP_EXTENSIONS.contains(&extension.as_str()) {
             let bytes = read_within_limit(path)?;
-            let mut map = if extension == "mm" { freemind_to_map(&bytes)? } else { opml_to_map(&bytes)? };
             let title = title_for(path);
-            if let Some(title) = title
-                && map.centre.plain_title().trim().is_empty()
-            {
-                map.centre.title = Topic::titled(title).title;
-            }
             let name = title.unwrap_or(NoteKind::MindMap.default_title()).to_string();
-            return self.create_mind_maps(parent_id, title, vec![(name, map)]);
+            let mut maps = match extension.as_str() {
+                "mm" => vec![(name.clone(), freemind_to_map(&bytes)?)],
+                "xmind" => {
+                    let mut keep = |bytes: &[u8], mime: &str| self.store_image(bytes, mime).ok().map(|image| image.url);
+                    xmind_to_maps(&bytes, &mut keep)?
+                }
+                _ => vec![(name.clone(), opml_to_map(&bytes)?)],
+            };
+            // One map is named for the file, and several each for its sheet.
+            let one = maps.len() == 1;
+            for (map_name, map) in &mut maps {
+                if one {
+                    *map_name = name.clone();
+                }
+                let centre_name = if one { title } else { Some(map_name.as_str()) };
+                if let Some(centre_name) = centre_name
+                    && map.centre.plain_title().trim().is_empty()
+                {
+                    map.centre.title = Topic::titled(centre_name).title;
+                }
+            }
+            return self.create_mind_maps(parent_id, title, maps);
         }
         let one_page = |document: Document| Pages { document, children: Vec::new() };
         let pages = match extension.as_str() {

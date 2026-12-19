@@ -13,9 +13,8 @@
 //! topic as another, each topic with its title, its note as plain text and
 //! its link.
 
-use super::ReadError;
 use super::xml;
-use crate::doc::html::url_scheme;
+use super::{ReadError, paragraphs, web_link};
 use crate::doc::mindmap::{MapBuilder, MindMap, Topic, topics_under};
 use crate::doc::{Document, Node};
 use roxmltree::Node as Xml;
@@ -90,28 +89,6 @@ fn topic_of(outline: Xml) -> Topic {
         _ => None,
     };
     topic
-}
-
-/// A paragraph for each line of `text`, the blank lines at either end
-/// left out.
-fn paragraphs(text: &str) -> Vec<Node> {
-    let lines: Vec<&str> = text.lines().collect();
-    let first = lines.iter().position(|line| !line.trim().is_empty());
-    let last = lines.iter().rposition(|line| !line.trim().is_empty());
-    let (Some(first), Some(last)) = (first, last) else { return Vec::new() };
-    lines[first..=last]
-        .iter()
-        .map(|line| {
-            let paragraph = Node::new("paragraph");
-            if line.is_empty() { paragraph } else { paragraph.with_content(vec![Node::text(*line, Vec::new())]) }
-        })
-        .collect()
-}
-
-/// A link, when it leads to the web or to mail.
-pub(super) fn web_link(href: &str) -> Option<String> {
-    let href = href.trim();
-    matches!(url_scheme(href).as_deref(), Some("http" | "https" | "mailto")).then(|| href.to_string())
 }
 
 /// What is written for one topic: its opening, or the closing of one that

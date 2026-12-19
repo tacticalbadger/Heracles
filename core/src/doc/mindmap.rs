@@ -719,12 +719,21 @@ struct Grower {
     position: Vec<usize>,
     /// How many children each topic has been given so far.
     child_count: Vec<usize>,
+    /// The run of its parent's children that a summary's topic sums up.
+    summary: Vec<Option<(usize, usize)>>,
 }
 
 impl Grower {
     /// A tree of `root` alone, which is index 0.
     fn new(root: Topic) -> Grower {
-        Grower { topics: vec![root], parent: vec![0], depth: vec![0], position: vec![0], child_count: vec![0] }
+        Grower {
+            topics: vec![root],
+            parent: vec![0],
+            depth: vec![0],
+            position: vec![0],
+            child_count: vec![0],
+            summary: vec![None],
+        }
     }
 
     /// Add another root, as a floating topic is.
@@ -735,24 +744,45 @@ impl Grower {
         self.depth.push(0);
         self.position.push(0);
         self.child_count.push(0);
+        self.summary.push(None);
         index
+    }
+
+    /// The topic a child of `parent` hangs from: `parent`, or for one that
+    /// would lie deeper than a map may, its ancestor at the limit's edge.
+    fn holder(&self, parent: usize) -> usize {
+        let mut parent = parent;
+        while self.depth[parent] >= MAX_TOPIC_DEPTH {
+            parent = self.parent[parent];
+        }
+        parent
     }
 
     /// Add a topic under `parent`. One that would lie deeper than a map may
     /// is hung from its ancestor at the limit's edge instead, after what is
     /// there, as a document deeper than the limit is read.
     fn add(&mut self, parent: usize, topic: Topic) -> usize {
-        let mut parent = parent;
-        while self.depth[parent] >= MAX_TOPIC_DEPTH {
-            parent = self.parent[parent];
-        }
+        let parent = self.holder(parent);
+        self.push_under(parent, topic, None);
+        self.position.push(self.child_count[parent]);
+        self.child_count[parent] += 1;
+        self.topics.len() - 1
+    }
+
+    /// Add the topic of a summary of `parent`'s children `first..=last`.
+    /// It is not one of those children, so takes no place among them.
+    fn add_summary(&mut self, parent: usize, first: usize, last: usize, topic: Topic) -> usize {
+        self.push_under(parent, topic, Some((first, last)));
+        self.position.push(0);
+        self.topics.len() - 1
+    }
+
+    fn push_under(&mut self, parent: usize, topic: Topic, summary: Option<(usize, usize)>) {
         self.topics.push(topic);
         self.parent.push(parent);
         self.depth.push(self.depth[parent] + 1);
-        self.position.push(self.child_count[parent]);
-        self.child_count[parent] += 1;
         self.child_count.push(0);
-        self.topics.len() - 1
+        self.summary.push(summary);
     }
 
     fn is_root(&self, index: usize) -> bool {
@@ -766,7 +796,8 @@ impl Grower {
     }
 
     /// Every root in the order it was added, each with every topic in its
-    /// parent in the order it was added.
+    /// parent in the order it was added, and each summary's topic in its
+    /// parent's summaries.
     fn finish_roots(mut self) -> Vec<Topic> {
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); self.topics.len()];
         for index in 0..self.topics.len() {
@@ -779,7 +810,10 @@ impl Grower {
         for index in (0..self.topics.len()).rev() {
             for &child in &children[index] {
                 let topic = std::mem::take(&mut self.topics[child]);
-                self.topics[index].children.push(topic);
+                match self.summary[child] {
+                    Some((first, last)) => self.topics[index].summaries.push(Summary { first, last, topic }),
+                    None => self.topics[index].children.push(topic),
+                }
             }
         }
         let roots: Vec<usize> = (0..self.topics.len()).filter(|&index| self.is_root(index)).collect();
@@ -797,6 +831,8 @@ pub const CUT_NOTICE: &str = "This file had more topics than Heracles reads: the
 /// and the map ends with a floating topic that says so.
 pub struct MapBuilder {
     grower: Grower,
+    /// How many topics this map may hold, the centre among them.
+    limit: usize,
     cut: bool,
 }
 
@@ -805,7 +841,23 @@ impl MapBuilder {
     pub const CENTRE: usize = 0;
 
     pub fn new(centre: Topic) -> MapBuilder {
-        MapBuilder { grower: Grower::new(centre), cut: false }
+        MapBuilder::with_limit(centre, MAX_TOPICS)
+    }
+
+    /// A map that may hold `limit` topics, for a file of several maps whose
+    /// earlier maps took the rest of what an import reads.
+    pub fn with_limit(centre: Topic, limit: usize) -> MapBuilder {
+        MapBuilder { grower: Grower::new(centre), limit, cut: false }
+    }
+
+    /// How many topics the map holds.
+    pub fn topic_count(&self) -> usize {
+        self.grower.topics.len()
+    }
+
+    /// Whether a topic was refused for want of room.
+    pub fn is_cut(&self) -> bool {
+        self.cut
     }
 
     /// Add a topic under the one at `parent`, and give its index. `None`
@@ -814,16 +866,33 @@ impl MapBuilder {
         self.has_room().then(|| self.grower.add(parent, topic))
     }
 
+    /// Add the topic of a summary of the children `first..=last` of the one
+    /// at `parent`, and give its index, or `None` as `add` does. When that
+    /// run is not among the children `parent` holds, or `parent` lies at the
+    /// limit and holds none, the topic is added as an ordinary child, so
+    /// that its words are kept.
+    pub fn add_summary(&mut self, parent: usize, first: usize, last: usize, topic: Topic) -> Option<usize> {
+        if !self.has_room() {
+            return None;
+        }
+        let holds_run = self.grower.holder(parent) == parent && self.is_run(parent, first, last);
+        Some(if holds_run { self.grower.add_summary(parent, first, last, topic) } else { self.grower.add(parent, topic) })
+    }
+
     /// Add a floating topic, and give its index, or `None` as `add` does.
     pub fn add_floating(&mut self, topic: Topic) -> Option<usize> {
         self.has_room().then(|| self.grower.add_root(topic))
     }
 
     fn has_room(&mut self) -> bool {
-        if self.grower.topics.len() >= MAX_TOPICS {
+        if self.grower.topics.len() >= self.limit {
             self.cut = true;
         }
         !self.cut
+    }
+
+    fn is_run(&self, parent: usize, first: usize, last: usize) -> bool {
+        first <= last && last < self.grower.child_count[parent]
     }
 
     /// The topic at `index`, to fill in what it holds besides children.
@@ -840,6 +909,14 @@ impl MapBuilder {
         let at = self.grower.position[index];
         let parent = self.grower.parent[index];
         self.grower.topics[parent].boundaries.push(Boundary { first: at, last: at, title: String::new() });
+    }
+
+    /// A boundary round the children `first..=last` of the topic at
+    /// `parent`, left out when that run is not among the children it holds.
+    pub fn bound(&mut self, parent: usize, first: usize, last: usize, title: String) {
+        if self.is_run(parent, first, last) {
+            self.grower.topics[parent].boundaries.push(Boundary { first, last, title });
+        }
     }
 
     /// The map, with `relations` kept where both ends were read and differ.

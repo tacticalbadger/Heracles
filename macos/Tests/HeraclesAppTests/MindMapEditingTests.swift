@@ -307,6 +307,29 @@ struct MindMapEditingTests {
         #expect(map.topic("x1")?.color == .green && map.topic("x2")?.color == .purple, "green, which no main topic has now, first")
     }
 
+    @Test func aMainTopicMovedAmongMainTopicsKeepsWhatItHad() throws {
+        var map = try read(mapJSON([
+            #""id": "c""#, #""id": "a", "parent": "c", "side": "right""#, #""id": "b", "parent": "c", "side": "right""#,
+            #""id": "l", "parent": "c", "side": "left""#, #""id": "a1", "parent": "a""#, #""id": "a11", "parent": "a1""#,
+            #""id": "f", "x": 0, "y": 0"#,
+        ]))
+        // Reordered among the main topics: it was there, and gets no colour.
+        let reordered = map.move(["b"], to: .child(of: "c", at: 0, side: .right))
+        #expect(reordered)
+        #expect(map.children(of: "c").first == "b" && map.topic("b")?.color == nil)
+        // To the other side of the map: the same.
+        let across = map.move(["a"], to: .child(of: "c", at: nil, side: .left))
+        #expect(across)
+        #expect(map.topic("a")?.side == .left && map.topic("a")?.color == nil)
+        // A floating topic dragged to the centre comes to it.
+        let floating = map.move(["f"], to: .child(of: "c", at: nil, side: nil))
+        #expect(floating)
+        #expect(map.topic("f")?.color == .blue)
+        // So does a topic outdented onto it.
+        map.outdent("a1")
+        #expect(map.topic("a1")?.parent == "c" && map.topic("a1")?.color == .green)
+    }
+
     @Test func aMoveUnderAParentThatIsNotThereChangesNothing() throws {
         var map = try read(fourInARow)
         let before = map

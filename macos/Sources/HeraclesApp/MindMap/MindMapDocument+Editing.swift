@@ -489,8 +489,10 @@ extension MindMapDocument {
     /// map all on one side, the place's, or for one topic alone the side it
     /// had in `sides`, or else the side with fewer counted without them;
     /// under another parent with no side; or floating, each 48 below the
-    /// one before.
-    mutating func put(_ ids: [String], at place: MapPlace, sides: [String: MapSide]) {
+    /// one before. Of those that come to hang from the centre, each with no
+    /// colour of its own gets a branch colour; `wereMain` were under the
+    /// centre before, and have not come to it.
+    mutating func put(_ ids: [String], at place: MapPlace, sides: [String: MapSide], wereMain: Set<String> = []) {
         switch place {
         case .floating(let point):
             for (step, id) in ids.enumerated() {
@@ -522,9 +524,10 @@ extension MindMapDocument {
             // and one with no colour of its own gets one as a new main
             // topic does, whatever the centre's shape. Each is counted
             // before the next is chosen, so several take different ones.
-            // A summary's topic gets none.
+            // A summary's topic gets none, and a main topic only moved
+            // among the others is left as it was.
             if parent == rootID {
-                for id in ids where topics[id]?.color == nil && topics[id]?.summary == nil {
+                for id in ids where !wereMain.contains(id) && topics[id]?.color == nil && topics[id]?.summary == nil {
                     let color = branchColor()
                     topics[id]?.color = color
                 }
@@ -609,6 +612,7 @@ extension MindMapDocument {
         }
 
         var sides: [String: MapSide] = [:]
+        let wereMain = Set(roots.filter { topics[$0]?.parent == rootID })
         var parents = Set<String>()
         for id in roots {
             guard let parent = topics[id]?.parent else { continue }
@@ -623,7 +627,7 @@ extension MindMapDocument {
             topics[id]?.parent = nil
             if !keptSummaries.contains(id) { topics[id]?.summary = nil }
         }
-        put(roots, at: place, sides: sides)
+        put(roots, at: place, sides: sides, wereMain: wereMain)
 
         guard case .child(let parent, _, _) = place else { return }
         for id in travelling {

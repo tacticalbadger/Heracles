@@ -177,6 +177,11 @@ extension MindMapController {
     }
 
     func perform(_ command: MapCommand) {
+        // Whatever the route, a key, the bar, a menu, every other view of
+        // the map hands over what it holds before this one is changed: a
+        // button in a bar does not take the keyboard, so nothing else says
+        // so. It costs nothing when no other view holds anything.
+        host?.mindMapWillBeUsed(self)
         guard canPerform(command) else { return }
         switch command {
         case .zoomIn, .zoomOut, .actualSize, .zoomToFit:

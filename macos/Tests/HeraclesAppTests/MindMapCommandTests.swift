@@ -41,7 +41,7 @@ struct MindMapCommandTests {
         let note = try #require(workspace.createNote(.mindMap))
         model.saveDocument(note.id, content: treeMap, origin: "test")
         coordinator.show(noteID: note.id, editable: editable, change: model.documentChange(for: note.id))
-        workspace.register(coordinator.map, in: workspace.tree.focusedLeafID)
+        workspace.registerMap(coordinator.map, in: workspace.tree.focusedLeafID)
         return note
     }
 
@@ -129,7 +129,7 @@ struct MindMapCommandTests {
         map.select(["a"])
         #expect(try state().can.contains("duplicate") == false)
         let notes = model.library.notebooks[0].children.count
-        workspace.send(MapCommand.duplicate)
+        workspace.sendToMap(MapCommand.duplicate)
         #expect(model.library.notebooks[0].children.count == notes, "the whole map is not copied by a slip")
         // Back on a page, Command-D is the note's again.
         _ = try #require(workspace.createNote(.page))
@@ -147,7 +147,7 @@ struct MindMapCommandTests {
     @Test func theLookAndTheShapeAndTheColourAreSet() throws {
         try openMap()
         // The look, as one step.
-        workspace.send(MapCommand.look(.bold))
+        workspace.sendToMap(MapCommand.look(.bold))
         #expect(map.document.look == .bold)
         #expect(try state().look == .bold)
         map.undo()
@@ -155,7 +155,7 @@ struct MindMapCommandTests {
         #expect(!map.canUndo, "one step")
 
         // The map's shape, with nothing selected, as one step.
-        workspace.send(MapCommand.shape(.org))
+        workspace.sendToMap(MapCommand.shape(.org))
         #expect(map.document.topics["c"]?.structure == .org)
         #expect(try state().shape == .org)
         map.undo()
@@ -164,23 +164,23 @@ struct MindMapCommandTests {
 
         // A branch's shape.
         map.select(["a"])
-        workspace.send(MapCommand.shape(.timeline))
+        workspace.sendToMap(MapCommand.shape(.timeline))
         #expect(map.document.topics["a"]?.structure == .timeline)
         #expect(map.document.topics["c"]?.structure == .right)
         #expect(try state().shape == .timeline)
 
         // The colour of every topic selected, as one step.
         map.select(["a", "b"])
-        workspace.send(MapCommand.color(.pink))
+        workspace.sendToMap(MapCommand.color(.pink))
         #expect(map.document.topics["a"]?.color == .pink && map.document.topics["b"]?.color == .pink)
         map.undo()
         #expect(map.document.topics["a"]?.color == nil && map.document.topics["b"]?.color == nil)
         map.redo()
-        workspace.send(MapCommand.color(nil))
+        workspace.sendToMap(MapCommand.color(nil))
         #expect(map.document.topics["a"]?.color == nil && map.document.topics["b"]?.color == nil, "taken away")
         // With nothing selected there is nothing to colour.
         map.select([])
-        workspace.send(MapCommand.color(.red))
+        workspace.sendToMap(MapCommand.color(.red))
         #expect(map.document.topics.values.allSatisfy { $0.color == nil })
 
         // Chosen with the caret in a title, the typing goes on.
@@ -188,8 +188,8 @@ struct MindMapCommandTests {
         map.perform(.editTitle)
         let text = try #require(window.firstResponder as? TopicTextView)
         text.insertText("x", replacementRange: text.selectedRange())
-        workspace.send(MapCommand.look(.ink))
-        workspace.send(MapCommand.color(.green))
+        workspace.sendToMap(MapCommand.look(.ink))
+        workspace.sendToMap(MapCommand.color(.green))
         #expect(map.document.look == .ink && map.document.topics["b"]?.color == .green)
         #expect(map.typing == "b" && window.firstResponder === text)
         #expect(map.document.plainTitle(of: "b") == "bx")
@@ -198,19 +198,19 @@ struct MindMapCommandTests {
     @Test func aShapeOnABranchIsTakenAwayWithSameAsTheMap() throws {
         try openMap()
         map.select(["a"])
-        workspace.send(MapCommand.shape(.org))
+        workspace.sendToMap(MapCommand.shape(.org))
         #expect(map.document.topics["a"]?.structure == .org)
         #expect(try state().shape == .org)
-        workspace.send(MapCommand.shape(nil))
+        workspace.sendToMap(MapCommand.shape(nil))
         #expect(map.document.topics["a"]?.structure == nil)
         #expect(try state().shape == nil)
         // The map always has a shape: Same as the Map is not offered for the centre.
         map.select(["c"])
         #expect(try state().can.contains("shape.same") == false)
-        workspace.send(MapCommand.shape(nil))
+        workspace.sendToMap(MapCommand.shape(nil))
         #expect(map.document.topics["c"]?.structure == .right)
         map.select([])
-        workspace.send(MapCommand.shape(nil))
+        workspace.sendToMap(MapCommand.shape(nil))
         #expect(map.document.topics["c"]?.structure == .right)
     }
 
@@ -223,7 +223,7 @@ struct MindMapCommandTests {
 
     @Test func aMapThatHasGoneIsForgotten() throws {
         try openMap()
-        workspace.register(nil as MindMapController?, in: workspace.tree.focusedLeafID)
+        workspace.registerMap(nil, in: workspace.tree.focusedLeafID)
         #expect(workspace.mindMapState == nil)
     }
 }

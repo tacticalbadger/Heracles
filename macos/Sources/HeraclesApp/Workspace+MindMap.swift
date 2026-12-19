@@ -113,14 +113,12 @@ extension MapLookName {
 }
 
 // Mind maps in a window: the menu bar's way to the one with the keyboard.
-// Beside the whiteboard's own, which keep their unmarked calls: a `nil`
-// pane or a command both have, such as `.zoomIn`, means the whiteboard's
-// unless the map's is named.
+// Named apart from the whiteboard's, so that a command both have, such as
+// `.zoomIn`, never goes to the one not meant without a word.
 extension Workspace {
     /// A pane says which map it shows, or with `nil` that it shows none
     /// any longer.
-    @_disfavoredOverload
-    func register(_ controller: MindMapController?, in leafID: String) {
+    func registerMap(_ controller: MindMapController?, in leafID: String) {
         if maps[leafID]?.map === controller, controller != nil { return }
         maps[leafID] = controller.map { WeakMap(map: $0) }
     }
@@ -143,14 +141,13 @@ extension Workspace {
 
     /// Pass a command on to the map with the keyboard. With none, nothing
     /// happens.
-    @_disfavoredOverload
-    func send(_ command: MapCommand) {
+    func sendToMap(_ command: MapCommand) {
         focusedMap?.perform(command)
     }
 
     /// One of the View menu's zoom items: the map's when a map has the
     /// keyboard, and otherwise the whiteboard's.
     func zoom(_ board: BoardCommand, _ map: MapCommand) {
-        if focusedMap != nil { send(map) } else { send(board) }
+        if focusedMap != nil { sendToMap(map) } else { send(board) }
     }
 }

@@ -47,6 +47,7 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
     private var isDirty = false
     private var pendingSave: Task<Void, Never>?
     private var lastWrite: Task<Void, Never>?
+    private var lastRename: Task<Void, Never>?
     /// How long changes must pause before the map is saved.
     private static let saveDelay: Duration = .milliseconds(300)
     /// The title the core gives a mind map it makes, which the map's first
@@ -159,6 +160,7 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
         map.endTyping()
         save()
         await lastWrite?.value
+        await lastRename?.value
     }
 
     // MARK: What the map asks of the app
@@ -216,11 +218,22 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
 
     /// A map made and not yet named takes the name of its centre topic the
     /// first time that is typed. After that the two are separate.
+    ///
+    /// Renamed once the view update in progress is over, as
+    /// `saveAfterUpdate` saves: the typing can end inside one, when the
+    /// pane goes away.
     func mindMap(_ map: MindMapController, centreWasFirstTitled title: String) {
-        guard let shown, shown.editable, let note = model.library.note(shown.noteID), note.title == Self.defaultTitle else { return }
+        guard let shown, shown.editable else { return }
         let name = title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return }
-        model.rename(shown.noteID, to: name)
+        let noteID = shown.noteID
+        let before = lastRename
+        lastRename = Task { [model] in
+            await before?.value
+            // Still the name a new map has: nobody named it meanwhile.
+            guard model.library.note(noteID)?.title == Self.defaultTitle else { return }
+            model.rename(noteID, to: name)
+        }
     }
 
     // The core gives an empty answer when it cannot convert.

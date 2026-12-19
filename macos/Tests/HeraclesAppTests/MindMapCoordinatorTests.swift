@@ -189,6 +189,61 @@ struct MindMapCoordinatorTests {
         #expect(map.document.plainTitle(of: "b") == "b at nine" && map.document.topics["d"]?.color == .pink)
     }
 
+    /// The same map in two panes of one window, as Split Right puts it,
+    /// this coordinator's on the left.
+    private func splitPanes() -> MindMapCoordinator {
+        let other = MindMapCoordinator(model: model)
+        let both = NSView(frame: NSRect(x: 0, y: 0, width: 1800, height: 700))
+        window.contentView = both
+        map.scrollView.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        other.map.scrollView.frame = NSRect(x: 900, y: 0, width: 900, height: 700)
+        both.addSubview(map.scrollView)
+        both.addSubview(other.map.scrollView)
+        window.layoutIfNeeded()
+        other.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+        return other
+    }
+
+    @Test func aCommandFromAnotherPanesBarKeepsWhatWasJustTypedHere() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        let other = splitPanes()
+        other.map.select(["d"])
+        // Typed here, and at once a button in the other pane's bar is
+        // clicked, which does not give that pane the keyboard first.
+        beginTyping(in: "b")
+        type(" at nine")
+        other.map.perform(.addChild)
+        let made = try #require(other.map.typing)
+        #expect(other.map.document.plainTitle(of: "b") == "b at nine", "read there before the topic was added")
+        type("Ferry")
+        await other.flush()
+        show()
+        let kept = try stored()
+        #expect(kept.plainTitle(of: "b") == "b at nine", "what was typed here is still there")
+        #expect(kept.plainTitle(of: made) == "Ferry", "with the topic added there")
+        #expect(map.document.plainTitle(of: "b") == "b at nine" && map.document.plainTitle(of: made) == "Ferry")
+        #expect(other.map.document.plainTitle(of: "b") == "b at nine")
+    }
+
+    @Test func aColourFromAnotherPanesBarKeepsWhatWasJustTypedHere() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        let other = splitPanes()
+        other.map.select(["d"])
+        beginTyping(in: "b")
+        let text = try #require(typingIn)
+        type(" at nine")
+        other.map.perform(.color(.pink))
+        #expect(other.map.document.plainTitle(of: "b") == "b at nine")
+        other.save()
+        show()
+        let kept = try stored()
+        #expect(kept.plainTitle(of: "b") == "b at nine" && kept.topics["d"]?.color == .pink)
+        #expect(map.document.plainTitle(of: "b") == "b at nine" && map.document.topics["d"]?.color == .pink)
+        #expect(map.typing == "b" && window.firstResponder === text, "the caret here stays")
+    }
+
     @Test func aMapWhoseWindowComesToTheFrontReadsWhatAnotherWindowHolds() async throws {
         try saveElsewhere(treeMap)
         show()
@@ -374,12 +429,25 @@ struct MindMapCoordinatorTests {
         type("Lisbon trip")
         #expect(model.library.note(note.id)?.title == MindMapCoordinator.defaultTitle, "not while it is being typed")
         press(#selector(NSResponder.cancelOperation(_:)))
-        #expect(model.library.note(note.id)?.title == "Lisbon trip")
+        #expect(await wait { model.library.note(note.id)?.title == "Lisbon trip" })
         // After that the two are separate.
         beginTyping(in: map.document.rootID)
         type(" in May")
         press(#selector(NSResponder.cancelOperation(_:)))
+        await coordinator.flush()
         #expect(model.library.note(note.id)?.title == "Lisbon trip")
+    }
+
+    @Test func aCentreFirstTitledJustBeforeThePaneClosedStillNamesTheMap() async throws {
+        show()
+        beginTyping(in: map.document.rootID)
+        type("Porto")
+        // The pane goes with the caret still in the centre: the typing ends
+        // inside the view update, and the rename waits until it is over.
+        coordinator.leave()
+        #expect(model.library.note(note.id)?.title == MindMapCoordinator.defaultTitle, "not inside the update")
+        #expect(await wait { model.library.note(note.id)?.title == "Porto" })
+        #expect(await wait { (try? stored().plainTitle(of: map.document.rootID)) == "Porto" })
     }
 
     @Test func aMapAlreadyNamedKeepsItsName() async throws {
@@ -388,6 +456,7 @@ struct MindMapCoordinatorTests {
         beginTyping(in: map.document.rootID)
         type("Lisbon")
         press(#selector(NSResponder.cancelOperation(_:)))
+        await coordinator.flush()
         #expect(model.library.note(named.id)?.title == "Trip map")
         // A new map renamed by hand before its centre is typed keeps that name too.
         model.rename(note.id, to: "Holiday")
@@ -395,6 +464,7 @@ struct MindMapCoordinatorTests {
         beginTyping(in: map.document.rootID)
         type("Lisbon")
         press(#selector(NSResponder.cancelOperation(_:)))
+        await coordinator.flush()
         #expect(model.library.note(note.id)?.title == "Holiday")
     }
 

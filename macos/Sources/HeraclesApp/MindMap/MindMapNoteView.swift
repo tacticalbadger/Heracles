@@ -31,7 +31,7 @@ struct MindMapNoteView: View {
         .onChange(of: model.library) { coordinator?.libraryChanged() }
         .onDisappear {
             coordinator?.leave()
-            if workspace.maps[leafID]?.map === coordinator?.map { workspace.register(nil as MindMapController?, in: leafID) }
+            if workspace.maps[leafID]?.map === coordinator?.map { workspace.registerMap(nil, in: leafID) }
         }
     }
 
@@ -46,7 +46,7 @@ struct MindMapNoteView: View {
         coordinator.placeFor = { [workspace] in workspace.mapPlaces[$0] }
         coordinator.keepPlace = { [workspace] in workspace.mapPlaces[$0] = $1 }
         coordinator.show(noteID: note.id, editable: !note.trashed, change: model.documentChange(for: note.id))
-        workspace.register(coordinator.map, in: leafID)
+        workspace.registerMap(coordinator.map, in: leafID)
     }
 }
 

@@ -13,6 +13,9 @@ struct HeraclesCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        // Worked out once each time the menus are: it asks the map about
+        // every command there is.
+        let mapState = workspace?.mindMapState
         CommandGroup(after: .appInfo) {
             UpdateMenuItems()
         }
@@ -60,22 +63,22 @@ struct HeraclesCommands: Commands {
                 .disabled(workspace?.whiteboardState?.can.contains("exportPDF") != true)
             Button("Export Whiteboard as PNG…") { workspace?.send(.exportPNG) }
                 .disabled(workspace?.whiteboardState?.can.contains("exportPNG") != true)
-            Button("Export Mind Map as PDF…") { workspace?.send(MapCommand.exportPDF) }
-                .disabled(workspace?.mindMapState?.can.contains(MapCommand.exportPDF.name) != true)
-            Button("Export Mind Map as PNG…") { workspace?.send(MapCommand.exportPNG) }
-                .disabled(workspace?.mindMapState?.can.contains(MapCommand.exportPNG.name) != true)
-            Button("Export Mind Map as OPML…") { workspace?.send(MapCommand.exportOPML) }
-                .disabled(workspace?.mindMapState?.can.contains(MapCommand.exportOPML.name) != true)
+            Button("Export Mind Map as PDF…") { workspace?.sendToMap(MapCommand.exportPDF) }
+                .disabled(mapState?.can.contains(MapCommand.exportPDF.name) != true)
+            Button("Export Mind Map as PNG…") { workspace?.sendToMap(MapCommand.exportPNG) }
+                .disabled(mapState?.can.contains(MapCommand.exportPNG.name) != true)
+            Button("Export Mind Map as OPML…") { workspace?.sendToMap(MapCommand.exportOPML) }
+                .disabled(mapState?.can.contains(MapCommand.exportOPML.name) != true)
         }
         CommandGroup(after: .textEditing) {
             // Command-F, except while a mind map has the keyboard: there it
             // is Find in Mind Map's.
             Button("Find in PDF…") { workspace?.findInPDF() }
-                .keyboardShortcut(Self.findsInTheMap(with: workspace?.mindMapState) ? nil : KeyboardShortcut("f"))
+                .keyboardShortcut(Self.findsInTheMap(with: mapState) ? nil : KeyboardShortcut("f"))
                 .disabled(workspace?.activeNote?.kind != .pdf)
-            Button("Find in Mind Map…") { workspace?.send(MapCommand.find) }
-                .keyboardShortcut(Self.findsInTheMap(with: workspace?.mindMapState) ? KeyboardShortcut("f") : nil)
-                .disabled(workspace?.mindMapState?.can.contains(MapCommand.find.name) != true)
+            Button("Find in Mind Map…") { workspace?.sendToMap(MapCommand.find) }
+                .keyboardShortcut(Self.findsInTheMap(with: mapState) ? KeyboardShortcut("f") : nil)
+                .disabled(mapState?.can.contains(MapCommand.find.name) != true)
         }
         CommandMenu("Note") {
             Group {
@@ -89,7 +92,7 @@ struct HeraclesCommands: Commands {
                 // note by a choice from the menu only.
                 Button("Duplicate") { workspace?.duplicateActive() }
                     .keyboardShortcut(
-                        Self.duplicatesTheNote(with: workspace?.whiteboardState, map: workspace?.mindMapState)
+                        Self.duplicatesTheNote(with: workspace?.whiteboardState, map: mapState)
                             ? KeyboardShortcut("d") : nil)
                     .disabled(workspace?.activeNote?.kind == .githubBoard)
                 Button("Copy Link") { workspace?.copyLinkToActive() }
@@ -144,27 +147,26 @@ struct HeraclesCommands: Commands {
             Menu("Table") { tableItems(BlockEditorController.tableMenu) }
         }
         CommandMenu("Whiteboard") { boardItems(workspace?.whiteboardState) }
-        CommandMenu("Mind Map") { mapItems(workspace?.mindMapState) }
+        CommandMenu("Mind Map") { mapItems(mapState) }
         CommandGroup(after: .sidebar) {
             // A mind map's other view. Its key only while a map has the
             // keyboard, so that none is taken from anything else.
-            let map = workspace?.mindMapState
-            Toggle("as Outline", isOn: Binding(get: { map?.isOutline ?? false }, set: { workspace?.send(MapCommand.outline($0)) }))
-                .keyboardShortcut(map != nil ? KeyboardShortcut("o", modifiers: [.command, .shift]) : nil)
-                .disabled(map?.can.contains(MapCommand.outline(!(map?.isOutline ?? false)).name) != true)
+            Toggle("as Outline", isOn: Binding(get: { mapState?.isOutline ?? false }, set: { workspace?.sendToMap(MapCommand.outline($0)) }))
+                .keyboardShortcut(mapState != nil ? KeyboardShortcut("o", modifiers: [.command, .shift]) : nil)
+                .disabled(mapState?.can.contains(MapCommand.outline(!(mapState?.isOutline ?? false)).name) != true)
             // A whiteboard's zoom, or a mind map's.
             Button("Zoom In") { workspace?.zoom(.zoomIn, .zoomIn) }
                 .keyboardShortcut("=")
-                .disabled(workspace?.whiteboardState == nil && map == nil)
+                .disabled(workspace?.whiteboardState == nil && mapState == nil)
             Button("Zoom Out") { workspace?.zoom(.zoomOut, .zoomOut) }
                 .keyboardShortcut("-")
-                .disabled(workspace?.whiteboardState == nil && map == nil)
+                .disabled(workspace?.whiteboardState == nil && mapState == nil)
             Button("Actual Size") { workspace?.zoom(.actualSize, .actualSize) }
                 .keyboardShortcut("0")
-                .disabled(workspace?.whiteboardState == nil && map == nil)
+                .disabled(workspace?.whiteboardState == nil && mapState == nil)
             Button("Zoom to Fit") { workspace?.zoom(.zoomToFit, .zoomToFit) }
                 .keyboardShortcut("9")
-                .disabled(workspace?.whiteboardState == nil && map == nil)
+                .disabled(workspace?.whiteboardState == nil && mapState == nil)
             Divider()
             Button("Split Right") { workspace?.splitFocused(.right) }
                 .keyboardShortcut("\\")
@@ -241,7 +243,7 @@ extension HeraclesCommands {
     func mapItems(_ state: MindMapState?) -> some View {
         let can = { (command: MapCommand) in state?.can.contains(command.name) ?? false }
         let item = { (title: String, command: MapCommand) in
-            Button(title) { workspace?.send(command) }
+            Button(title) { workspace?.sendToMap(command) }
                 .disabled(!can(command))
         }
         // Tab is the canvas's: Add Child has no key here.
@@ -268,24 +270,24 @@ extension HeraclesCommands {
         Divider()
         Menu("Colour") {
             ForEach(BoardColor.allCases, id: \.self) { color in
-                Button(color.title) { workspace?.send(MapCommand.color(color)) }
+                Button(color.title) { workspace?.sendToMap(MapCommand.color(color)) }
             }
             Divider()
-            Button("None") { workspace?.send(MapCommand.color(nil)) }
+            Button("None") { workspace?.sendToMap(MapCommand.color(nil)) }
         }
         .disabled(!can(.color(nil)))
         Menu("Shape") {
             ForEach(MapStructure.menuOrder, id: \.self) { shape in
-                Toggle(shape.title, isOn: Binding(get: { state?.shape == shape }, set: { _ in workspace?.send(MapCommand.shape(shape)) }))
+                Toggle(shape.title, isOn: Binding(get: { state?.shape == shape }, set: { _ in workspace?.sendToMap(MapCommand.shape(shape)) }))
             }
             Divider()
-            Toggle("Same as the Map", isOn: Binding(get: { can(.shape(nil)) && state?.shape == nil }, set: { _ in workspace?.send(MapCommand.shape(nil)) }))
+            Toggle("Same as the Map", isOn: Binding(get: { can(.shape(nil)) && state?.shape == nil }, set: { _ in workspace?.sendToMap(MapCommand.shape(nil)) }))
                 .disabled(!can(.shape(nil)))
         }
         .disabled(!can(.shape(.map)))
         Menu("Look") {
             ForEach(MapLookName.allCases, id: \.self) { look in
-                Toggle(look.title, isOn: Binding(get: { state?.look == look }, set: { _ in workspace?.send(MapCommand.look(look)) }))
+                Toggle(look.title, isOn: Binding(get: { state?.look == look }, set: { _ in workspace?.sendToMap(MapCommand.look(look)) }))
             }
         }
         .disabled(!can(.look(.classic)))

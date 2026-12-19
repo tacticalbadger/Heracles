@@ -42,10 +42,28 @@ extension MindMapController {
     }
 
     /// How near a round thing drawn on the map a click takes it: the
-    /// round thing itself, and a little more, and never less than that
-    /// much on the screen when the map is far away.
+    /// round thing as it is drawn, in the map's points, and a little more.
+    /// It does not grow when the map is small on the screen, where it
+    /// would reach over the topics beside it.
     private func reach(ofRadius radius: CGFloat) -> CGFloat {
-        max(radius + 2, onMap(radius + 2))
+        radius + 2
+    }
+
+    /// The fold dot a press takes: only one that is drawn, a folded
+    /// topic's count always and an open topic's ring while that topic is
+    /// under the pointer or selected, so that nothing is folded by a press
+    /// on a dot that could not be seen. The nearest, the later on a tie.
+    private func drawnToggle(at point: CGPoint) -> String? {
+        let reach = reach(ofRadius: MapMetrics.standard.foldDotRadius)
+        var found: (id: String, distance: CGFloat)?
+        for id in layout.order {
+            guard let middle = layout.toggles[id], let topic = document.topics[id],
+                topic.folded || hovered == id || selection.contains(id)
+            else { continue }
+            let distance = hypot(point.x - middle.x, point.y - middle.y)
+            if distance <= reach && distance <= (found?.distance ?? .infinity) { found = (id, distance) }
+        }
+        return found?.id
     }
 
     /// Where the ＋ is: beyond the fold dot of the one topic selected, on
@@ -77,8 +95,11 @@ extension MindMapController {
     func pointerDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags, clicks: Int) {
         // As a command does: any other view of the map hands over first.
         host?.mindMapWillBeUsed(self)
+        // Whatever a mouse-up that never came could have left.
         press = .none
         drop = nil
+        selectionBox = nil
+        relationshipEnd = nil
         endTyping()
         if isSpaceDown {
             press = .pan(last: point)
@@ -88,19 +109,20 @@ extension MindMapController {
             beginRelationship(at: point)
             return
         }
+        // A point inside a topic is that topic's, whatever dot or ＋ is near.
+        if let id = layout.topic(at: point) {
+            pressTopic(id, at: point, modifiers: modifiers, clicks: clicks)
+            return
+        }
         if let plus = plusPoint, hypot(point.x - plus.x, point.y - plus.y) <= reach(ofRadius: MapMetrics.standard.plusRadius) {
             perform(.addChild)
             return
         }
-        if let id = layout.toggle(at: point, within: reach(ofRadius: MapMetrics.standard.foldDotRadius)) {
+        if let id = drawnToggle(at: point) {
             // Folding changes the document, which a map in the trash keeps.
             if id != document.rootID, let folded = document.topics[id]?.folded {
                 change { $0.setFolded([id], !folded) }
             }
-            return
-        }
-        if let id = layout.topic(at: point) {
-            pressTopic(id, at: point, modifiers: modifiers, clicks: clicks)
             return
         }
         let line = onMap(Self.lineReach)
@@ -138,6 +160,8 @@ extension MindMapController {
             return
         }
         if on(box.noteSign) {
+            // The note is the selection's, as every command's target is.
+            select([id])
             perform(.note)
             return
         }

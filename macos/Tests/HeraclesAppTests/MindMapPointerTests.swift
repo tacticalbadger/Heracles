@@ -133,6 +133,8 @@ struct MindMapPointerTests {
         let harness = harness()
         let map = harness.map
         let dot = try #require(map.layout.toggles["a"])
+        // An open topic's ring is drawn, and pressed, while the pointer shows it.
+        map.pointerMoved(to: dot)
         harness.click(dot)
         #expect(map.document.topics["a"]?.folded == true)
         #expect(map.layout.frames["a1"] == nil)
@@ -348,9 +350,10 @@ struct MindMapPointerTests {
         // Four on the screen is less on the map when it is closer.
         map.perform(.zoomIn)
         harness.drag(from: start, to: CGPoint(x: start.x + 3.5, y: start.y), letGo: false)
-        #expect(map.drop != nil, "3.5 on the map is more than 4 on the screen at 125%")
+        #expect(map.press == .drag(ids: ["b"], size: harness.frame("b").size), "3.5 on the map is more than 4 on the screen at 125%")
+        #expect(map.drop == nil, "over itself it lands nowhere")
         map.pointerUp(at: CGPoint(x: start.x + 3.5, y: start.y), modifiers: [])
-        #expect(map.document == before, "put down where it was")
+        #expect(map.document == before, "left where it was")
         #expect(!map.canUndo)
     }
 
@@ -613,6 +616,111 @@ struct MindMapPointerTests {
         canvas.mouseDragged(with: try event(.leftMouseDragged, at: to))
         canvas.mouseUp(with: try event(.leftMouseUp, at: to))
         #expect(harness.children("d") == ["b"])
+    }
+
+    // MARK: What a reading of the mouse found
+
+    /// The map at a zoom, where a point on the screen is not a point on the map.
+    private func harness(at zoom: CGFloat, _ json: String = treeMap) -> MapHarness {
+        let harness = harness(json)
+        harness.map.viewport.zoom(to: zoom, around: nil)
+        return harness
+    }
+
+    nonisolated private static let zooms: [CGFloat] = [0.25, 0.5, 1, 2]
+
+    @Test(arguments: zooms) func aClickNearATopicsEdgeIsThatTopicsWhateverDotIsNear(zoom: CGFloat) throws {
+        let harness = harness(at: zoom)
+        let map = harness.map
+        #expect(map.zoom == zoom)
+        let before = map.document
+        let a = harness.frame("a"), a1 = harness.frame("a1")
+        harness.click(CGPoint(x: a.maxX - 1, y: a.midY))
+        #expect(map.selection == ["a"], "\(zoom)")
+        harness.click(CGPoint(x: a1.minX + 1, y: a1.midY))
+        #expect(map.selection == ["a1"], "\(zoom)")
+        #expect(map.document == before, "nothing is folded at \(zoom)")
+        #expect(!map.canUndo)
+    }
+
+    @Test(arguments: zooms) func onlyADotThatIsDrawnTakesAClick(zoom: CGFloat) throws {
+        let harness = harness(at: zoom)
+        let map = harness.map
+        let before = map.document
+        let ring = try #require(map.layout.toggles["a"])
+        // Not hovered and not selected, its ring is not drawn.
+        harness.click(ring)
+        #expect(map.document == before, "\(zoom)")
+        #expect(map.hovered == nil)
+        // The pointer there shows it, and then a click folds.
+        map.pointerMoved(to: ring)
+        #expect(map.hovered == "a")
+        harness.click(ring)
+        #expect(map.document.topics["a"]?.folded == true, "\(zoom)")
+        // A folded topic's count is always drawn.
+        map.hovered = nil
+        map.select([])
+        harness.click(try #require(map.layout.toggles["a"]))
+        #expect(map.document.topics["a"]?.folded == false, "\(zoom)")
+    }
+
+    @Test(arguments: zooms) func aPressOnTheSelectedTopicDragsItAndOnlyThePlusAddsAChild(zoom: CGFloat) throws {
+        let harness = harness(at: zoom)
+        let map = harness.map
+        harness.click(harness.middle("a"))
+        let a = harness.frame("a")
+        let start = CGPoint(x: a.maxX - 2, y: a.midY)
+        harness.drag(from: start, to: CGPoint(x: start.x, y: start.y + 200), letGo: false)
+        #expect(map.press == .drag(ids: ["a"], size: a.size), "\(zoom)")
+        #expect(harness.children("a") == ["a1", "a2"])
+        map.cancelPointer()
+        map.pointerUp(at: start, modifiers: [])
+        harness.click(try #require(map.plusPoint))
+        #expect(harness.children("a").count == 3, "\(zoom)")
+    }
+
+    @Test func aPressOnANoteSignSelectsItsTopic() throws {
+        let harness = harness()
+        let map = harness.map
+        let note = [JSONValue(text: #"{"type":"paragraph","content":[{"type":"text","text":"Ring first"}]}"#)!]
+        map.change { $0.update(["b"]) { $0.note = note } }
+        map.select(["a"])
+        harness.click(try harness.middle(of: \.noteSign, in: "b"))
+        #expect(map.selection == ["b"], "the note opened is the one pressed")
+    }
+
+    @Test func aBranchLetGoOverItsOwnGrandchildLandsNowhere() {
+        let json = mindMapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+            #""id": "a11", "parent": "a1""#, #""id": "a111", "parent": "a11""#, #""id": "b", "parent": "c""#,
+        ])
+        let harness = harness(json)
+        let map = harness.map
+        let before = map.document
+        for target in ["a11", "a111"] {
+            harness.drag(from: harness.middle("a"), to: harness.middle(target), letGo: false)
+            #expect(map.drop == nil, "\(target)")
+            map.pointerUp(at: harness.middle(target), modifiers: [])
+            #expect(map.document == before)
+        }
+        #expect(!map.canUndo)
+    }
+
+    @Test func aPressClearsWhatALostMouseUpLeft() {
+        let harness = harness()
+        let map = harness.map
+        harness.drag(from: CGPoint(x: harness.frame("b").minX - 10, y: harness.frame("b").minY - 5), to: harness.middle("d"), letGo: false)
+        #expect(map.selectionBox != nil)
+        map.isDrawingRelationship = true
+        map.pointerDown(at: harness.middle("a1"), modifiers: [], clicks: 1)
+        map.pointerDragged(to: harness.middle("b"), modifiers: [])
+        #expect(map.selectionBox == nil)
+        // The mouse-up never comes; the next press starts clean.
+        map.isDrawingRelationship = false
+        map.pointerDown(at: harness.middle("d"), modifiers: [], clicks: 1)
+        #expect(map.relationshipEnd == nil && map.selectionBox == nil && map.drop == nil)
+        map.pointerUp(at: harness.middle("d"), modifiers: [])
+        #expect(map.document.relations.isEmpty)
     }
 
     /// Not a check: pictures of what a drag shows, for a person to look at,

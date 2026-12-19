@@ -110,7 +110,7 @@ final class MindMapController: NSObject {
     }
     /// The box of a drag on empty canvas.
     var selectionBox: CGRect? {
-        didSet { if selectionBox != oldValue { redraw(rects: [oldValue, selectionBox].compactMap { $0?.insetBy(dx: -2, dy: -2) }) } }
+        didSet { if selectionBox != oldValue { redraw(rects: [oldValue, selectionBox].compactMap { $0?.insetBy(dx: -onMap(2), dy: -onMap(2)) }) } }
     }
     /// A press on a topic begins a relationship to another, in place of
     /// selecting: set by the Relationship command, and over at the next

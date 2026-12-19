@@ -180,7 +180,7 @@ extension MindMapDocument {
     }
 
     /// Where what is dragged would land. `nil` when it cannot be dropped
-    /// there.
+    /// there, and over a topic that is dragged or under what is dragged.
     ///
     /// Over a topic that is not dragged or under what is dragged, it
     /// becomes that topic's last child. Else it goes into the nearest gap
@@ -206,6 +206,9 @@ extension MindMapDocument {
             !dragged.contains(parent) && fits(heights, at: .child(of: parent, at: nil, side: nil), outside: Set(going))
         }
 
+        // Over itself, a branch lands nowhere: not in a gap that happens to
+        // be near, and not floating.
+        if !dragged.isEmpty, dragged.contains(where: { layout.frames[$0]?.contains(point) == true }) { return nil }
         if !floats && layout.isOutline {
             return outlineDrop(at: point, in: layout, width: layout.outlineWidth ?? 0, dragged: dragged, takes: takes)
         }

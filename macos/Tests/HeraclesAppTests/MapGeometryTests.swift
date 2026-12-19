@@ -184,6 +184,21 @@ struct MapGeometryTests {
         #expect(map.drop(of: ["b"], at: far, in: layout, reach: 20, size: topicSize, floats: false) == nil)
     }
 
+    @Test func aBranchOverItselfOrAnythingUnderItHasNoDrop() throws {
+        let map = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+            #""id": "a11", "parent": "a1""#, #""id": "a111", "parent": "a11""#, #""id": "b", "parent": "c""#,
+        ]))
+        let layout = layOut(map)
+        for id in ["a", "a1", "a11", "a111"] {
+            let frame = try #require(layout.frames[id])
+            #expect(map.drop(of: ["a"], at: middle(frame), in: layout, reach: 200, size: topicSize) == nil, "\(id)")
+        }
+        // Something new has nothing dragged, and goes onto it.
+        let deep = try #require(layout.frames["a111"])
+        #expect(map.drop(of: [], at: middle(deep), in: layout, reach: 20, size: topicSize)?.mark == .onto("a111"))
+    }
+
     @Test func aBranchIsNotDroppedInsideItself() throws {
         let map = try read(mapJSON([
             #""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
@@ -205,8 +220,10 @@ struct MapGeometryTests {
             }
         }
         #expect(map.drop(of: ["a"], at: middle(a1), in: layout, reach: 6, size: topicSize, floats: false) == nil)
-        // Over itself it lands in the gap it already sits in.
-        let home = map.drop(of: ["a"], at: middle(a), in: layout, reach: 20, size: topicSize)
+        // Over itself it lands nowhere; just beside, in the gap it already
+        // sits in.
+        #expect(map.drop(of: ["a"], at: middle(a), in: layout, reach: 20, size: topicSize) == nil)
+        let home = map.drop(of: ["a"], at: CGPoint(x: a.minX - 3, y: a.midY), in: layout, reach: 20, size: topicSize)
         #expect(home?.place == .child(of: "c", at: 0, side: nil))
     }
 
@@ -230,9 +247,9 @@ struct MapGeometryTests {
         let didMove = moved.move(["b"], to: place)
         #expect(didMove)
         #expect(moved.children(of: "c") == ["a", "d", "b"])
-        // Dropped in the gap it sits in, it stays.
+        // Dropped in the gap it sits in, beside itself, it stays.
         let b = try #require(layout.frames["b"])
-        let home = map.drop(of: ["b"], at: middle(b), in: layout, reach: 20, size: topicSize)
+        let home = map.drop(of: ["b"], at: CGPoint(x: b.minX - 3, y: b.midY), in: layout, reach: 20, size: topicSize)
         #expect(home?.place == .child(of: "c", at: 1, side: nil))
     }
 
@@ -375,7 +392,9 @@ struct MapGeometryTests {
         let layout = layOut(map)
         for id in layout.order where id != map.rootID {
             let frame = try #require(layout.frames[id])
-            let drop = map.drop(of: [id], at: middle(frame), in: layout, reach: 20, size: topicSize)
+            // Beside itself: over itself it lands nowhere.
+            #expect(map.drop(of: [id], at: middle(frame), in: layout, reach: 20, size: topicSize) == nil, "\(id)")
+            let drop = map.drop(of: [id], at: CGPoint(x: frame.minX - 3, y: frame.midY), in: layout, reach: 20, size: topicSize)
             let place = try #require(drop?.place, "\(id)")
             var moved = map
             _ = moved.move([id], to: place)

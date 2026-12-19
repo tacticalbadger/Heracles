@@ -460,7 +460,8 @@ extension MindMapController {
             host?.mindMapWillBeUsed(self)
             addFloatingTopic(at: point)
         })
-        menu.addItem(commandItem("Paste", .paste))
+        // What is pasted floats at the click, not in the middle of the view.
+        menu.addItem(actionItem("Paste", enabled: canPerform(.paste)) { [weak self] in self?.paste(at: point) })
         menu.addItem(.separator())
         let looks = NSMenu()
         looks.autoenablesItems = false

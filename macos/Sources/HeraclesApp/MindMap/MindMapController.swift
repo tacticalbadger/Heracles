@@ -93,6 +93,11 @@ final class MindMapController: NSObject {
     /// The clipboard that Copy, Cut and Paste use: the system's, unless a
     /// test says otherwise.
     @ObservationIgnored var pasteboard = NSPasteboard.general
+    /// How many times what is on the clipboard has been pasted floating,
+    /// and the clipboard's count of changes then, so that each paste of
+    /// the same copy lands a little further on (`MindMapController+Outside.swift`).
+    @ObservationIgnored var floatingPastes = 0
+    @ObservationIgnored var pastedChange = -1
     @ObservationIgnored let newID: () -> String
 
     private(set) var document: MindMapDocument
@@ -687,17 +692,7 @@ final class MindMapController: NSObject {
     /// under the pointer.
     func scrollZoom(by amount: CGFloat, at point: CGPoint) { viewport.scrollZoom(by: amount, at: point) }
 
-    // MARK: Filled in by later tasks
-
-    // The canvas passes the mouse, the keyboard, the Edit menu and drops
-    // here, so that the tasks that give them meaning change only these.
-
     // `perform`, `canPerform` and `keyDown` are in `MindMapController+Keys.swift`,
-    // and the mouse in `MindMapController+Pointer.swift`.
-
-    /// Task 17.
-    func dragOperation(for pasteboard: NSPasteboard) -> NSDragOperation { [] }
-
-    /// Task 17.
-    func takeDrop(from pasteboard: NSPasteboard, at point: CGPoint) -> Bool { false }
+    // the mouse in `MindMapController+Pointer.swift`, and the clipboard and
+    // drops in `MindMapController+Outside.swift`.
 }

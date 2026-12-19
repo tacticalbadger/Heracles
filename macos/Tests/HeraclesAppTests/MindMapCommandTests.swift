@@ -118,7 +118,8 @@ struct MindMapCommandTests {
         try openMap(editable: false)
         map.select(["a"])
         let can = try state().can
-        #expect(can == ["zoomIn", "zoomOut", "actualSize", "zoomToFit", "selectAll"])
+        // And it is copied from.
+        #expect(can == ["zoomIn", "zoomOut", "actualSize", "zoomToFit", "selectAll", "copy"])
     }
 
     @Test func commandDIsTheMapsWhileAMapHasTheKeyboard() throws {
@@ -126,12 +127,14 @@ struct MindMapCommandTests {
         try openMap()
         #expect(workspace.whiteboardState == nil)
         #expect(!HeraclesCommands.duplicatesTheNote(with: workspace.whiteboardState, map: workspace.mindMapState))
-        // The map's Duplicate is not built yet, and the key does nothing.
+        // It duplicates the topic selected, and not the whole map.
         map.select(["a"])
-        #expect(try state().can.contains("duplicate") == false)
+        #expect(try state().can.contains("duplicate"))
         let notes = model.library.notebooks[0].children.count
+        let topics = map.document.topics.count
         workspace.sendToMap(MapCommand.duplicate)
-        #expect(model.library.notebooks[0].children.count == notes, "the whole map is not copied by a slip")
+        #expect(model.library.notebooks[0].children.count == notes, "the whole map is not copied")
+        #expect(map.document.topics.count > topics)
         // Back on a page, Command-D is the note's again.
         _ = try #require(workspace.createNote(.page))
         #expect(HeraclesCommands.duplicatesTheNote(with: workspace.whiteboardState, map: workspace.mindMapState))

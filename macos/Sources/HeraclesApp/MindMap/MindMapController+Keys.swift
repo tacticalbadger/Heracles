@@ -128,6 +128,9 @@ extension MindMapController {
         switch command {
         case .selectAll, .zoomIn, .zoomOut, .actualSize, .zoomToFit:
             return true
+        case .copy:
+            // A map that cannot be changed is still copied from.
+            return !copiedTopics.isEmpty
         case .note:
             // A note that is not empty is read on a map that cannot be changed.
             guard let id = selectedTopic else { return false }
@@ -181,7 +184,10 @@ extension MindMapController {
         case .boundary, .summary:
             let topics = Set(selectedTopics.filter { document.topics[$0] != nil })
             return !topics.isEmpty && document.canGroup(topics)
-        // Task 17: duplicate, copy, cut and paste are the clipboard's.
+        case .cut, .duplicate:
+            return !copiedTopics.isEmpty
+        case .paste:
+            return canPaste(from: pasteboard)
         // Task 18: showBranchOnly, showWholeMap, outline and find.
         // Task 19: the three exports.
         default:
@@ -303,6 +309,15 @@ extension MindMapController {
         case .note:
             guard let id = selectedTopic else { return }
             openNote(of: id, holding: held == id)
+        case .copy:
+            copySelection()
+        case .cut:
+            copySelection()
+            deleteSelection { $0.remove($1) }
+        case .paste:
+            paste(from: pasteboard)
+        case .duplicate:
+            duplicateSelection()
         case .zoomIn:
             viewport.zoomIn()
         case .zoomOut:
@@ -334,7 +349,7 @@ extension MindMapController {
 
     /// Take away what is selected, and select the topic that was before
     /// the first of it in reading order, or that one's parent.
-    private func deleteSelection(_ remove: (inout MindMapDocument, Set<String>) -> Void) {
+    func deleteSelection(_ remove: (inout MindMapDocument, Set<String>) -> Void) {
         let doomed = selection
         let first = selectedTopics.first { $0 != document.rootID }
         var next: String?

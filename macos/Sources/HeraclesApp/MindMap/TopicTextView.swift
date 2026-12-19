@@ -128,14 +128,49 @@ final class TopicTextView: NSTextView {
         // The same answers the keys and the map's commands read.
         case #selector(undo(_:)): return owner?.canUndoNow ?? false
         case #selector(redo(_:)): return owner?.canRedoNow ?? false
+        // The map's clipboard, not the one the text view would look at.
+        case #selector(paste(_:)), #selector(pasteAsPlainText(_:)):
+            guard let owner else { return super.validateUserInterfaceItem(item) }
+            return isEditable && owner.pasteboard.availableType(from: [.string]) != nil
         default: return super.validateUserInterfaceItem(item)
         }
     }
 
-    // A title takes what is pasted as words in its own type: the marks of
-    // somewhere else are not a title's.
+    // A title takes what is pasted as words in its own type, on one line:
+    // the marks of somewhere else are not a title's, and a line break in
+    // it would only be a space as the map reads it. It reads the map's
+    // clipboard, which is the system's unless a test gives it another.
     override func paste(_ sender: Any?) {
-        pasteAsPlainText(sender)
+        guard let owner else { return super.pasteAsPlainText(sender) }
+        guard let text = owner.pasteboard.string(forType: .string) else { return }
+        let line = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines).joined(separator: " ")
+        guard !line.isEmpty else { return }
+        // A step of its own in the title's history, not part of the typing.
+        breakUndoCoalescing()
+        insertText(line, replacementRange: selectedRange())
+        breakUndoCoalescing()
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        paste(sender)
+    }
+
+    // What is copied or cut in a title goes to the map's clipboard too.
+    override func copy(_ sender: Any?) {
+        guard let owner else { return super.copy(sender) }
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage, range.upperBound <= storage.length else { return }
+        let words = storage.attributedSubstring(from: range)
+        let board = owner.pasteboard
+        board.clearContents()
+        if let rtf = words.rtf(from: NSRange(location: 0, length: words.length)) { board.setData(rtf, forType: .rtf) }
+        board.setString(words.string, forType: .string)
+    }
+
+    override func cut(_ sender: Any?) {
+        guard owner != nil, selectedRange().length > 0 else { return super.cut(sender) }
+        copy(sender)
+        delete(sender)
     }
 
     // Only text is dropped into a title.

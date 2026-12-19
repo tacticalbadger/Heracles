@@ -60,12 +60,22 @@ final class MindMapCanvasView: NSView {
 
     // MARK: Drags from outside
 
+    // While a drag is over the canvas, where it would land is marked.
+
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        controller?.dragOperation(for: sender.draggingPasteboard) ?? []
+        controller?.dragHovers(sender.draggingPasteboard, at: convert(sender.draggingLocation, from: nil)) ?? []
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        controller?.dragOperation(for: sender.draggingPasteboard) ?? []
+        controller?.dragHovers(sender.draggingPasteboard, at: convert(sender.draggingLocation, from: nil)) ?? []
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        controller?.dragEnded()
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        controller?.dragEnded()
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {

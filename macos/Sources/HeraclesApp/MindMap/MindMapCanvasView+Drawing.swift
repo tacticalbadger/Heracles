@@ -20,8 +20,7 @@ struct MapDrawing {
     /// What a selection outline, a fold dot and the ＋ reach beyond a
     /// topic's frame, so that a topic just outside what is drawn still
     /// draws what of them is inside.
-    private static let reach: CGFloat = 48
-    private static let plusDistance: CGFloat = 22
+    private static let reach = MindMapController.displayReach
     private static let labelTextFont = TopicMeasurer.labelFont
     private static let wordsFont = NSFont.systemFont(ofSize: 11)
     private static let boundaryTitleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
@@ -50,6 +49,9 @@ struct MapDrawing {
         guard !isExporting else { return }
         drawToggles()
         drawSelection()
+        drawDrop()
+        drawSelectionBox()
+        drawRelationshipLine()
     }
 
     /// A topic's colour: its own or its branch's, grey with none, and the
@@ -475,19 +477,7 @@ struct MapDrawing {
             accent.setStroke()
             outline.stroke()
         }
-        guard controller.isEditable, selection.count == 1, let id = selection.first, let frame = layout.frames[id] else { return }
-        let growth = layout.growth[id] ?? .right
-        let distance = MapMetrics.standard.toggleDistance
-        let toggle: CGPoint
-        let way: CGPoint
-        switch growth {
-        case .right: (toggle, way) = (CGPoint(x: frame.maxX + distance, y: frame.midY), CGPoint(x: 1, y: 0))
-        case .left: (toggle, way) = (CGPoint(x: frame.minX - distance, y: frame.midY), CGPoint(x: -1, y: 0))
-        case .down: (toggle, way) = (CGPoint(x: frame.midX, y: frame.maxY + distance), CGPoint(x: 0, y: 1))
-        case .up: (toggle, way) = (CGPoint(x: frame.midX, y: frame.minY - distance), CGPoint(x: 0, y: -1))
-        }
-        let from = layout.toggles[id] ?? toggle
-        let middle = CGPoint(x: from.x + way.x * Self.plusDistance, y: from.y + way.y * Self.plusDistance)
+        guard let middle = controller.plusPoint else { return }
         let radius = MapMetrics.standard.plusRadius
         accent.setFill()
         NSBezierPath(ovalIn: CGRect(x: middle.x - radius, y: middle.y - radius, width: 2 * radius, height: 2 * radius)).fill()
@@ -500,5 +490,104 @@ struct MapDrawing {
         cross.lineCapStyle = .round
         NSColor.white.setStroke()
         cross.stroke()
+    }
+
+    // MARK: What the mouse is doing
+
+    /// A measure on the screen, as so much of the map: what the mouse
+    /// shows reads the same however near the map is.
+    private func onScreen(_ points: CGFloat) -> CGFloat {
+        points / max(zoom, 0.01)
+    }
+
+    /// Where a branch being dragged will land: an outline round the topic
+    /// it would go under, a line at the gap it would go into, or a ghost of
+    /// it floating.
+    private func drawDrop() {
+        guard let mark = controller.drop?.mark else { return }
+        let accent = NSColor.controlAccentColor
+        switch mark {
+        case .onto(let id):
+            guard let frame = layout.frames[id] else { return }
+            let corner = look.style(for: level(of: id)).corner + 5
+            let outline = NSBezierPath(roundedRect: frame.insetBy(dx: -5, dy: -5), xRadius: corner, yRadius: corner)
+            accent.withAlphaComponent(0.12).setFill()
+            outline.fill()
+            outline.lineWidth = onScreen(2.5)
+            accent.setStroke()
+            outline.stroke()
+        case .gap(let one, let two):
+            let line = NSBezierPath()
+            line.move(to: one)
+            line.line(to: two)
+            line.lineWidth = onScreen(3)
+            line.lineCapStyle = .round
+            accent.setStroke()
+            line.stroke()
+            // A dot where the branch would meet its line.
+            let radius = onScreen(4)
+            NSBezierPath(ovalIn: CGRect(x: one.x - radius, y: one.y - radius, width: 2 * radius, height: 2 * radius)).fill()
+        case .float(let rect):
+            let ghost = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            accent.withAlphaComponent(0.10).setFill()
+            ghost.fill()
+            ghost.lineWidth = onScreen(1.5)
+            ghost.setLineDash([onScreen(5), onScreen(3)], count: 2, phase: 0)
+            accent.setStroke()
+            ghost.stroke()
+        }
+    }
+
+    /// The box of a drag on empty canvas, as the whiteboard draws it.
+    private func drawSelectionBox() {
+        guard let box = controller.selectionBox else { return }
+        let accent = NSColor.controlAccentColor
+        accent.withAlphaComponent(0.12).setFill()
+        box.fill()
+        accent.withAlphaComponent(0.7).setStroke()
+        let edge = NSBezierPath(rect: box)
+        edge.lineWidth = onScreen(1)
+        edge.stroke()
+    }
+
+    /// A relationship being drawn: a dashed line from the edge of the topic
+    /// it began at to the pointer, and an outline round the topic under the
+    /// pointer that it would join.
+    private func drawRelationshipLine() {
+        guard let end = controller.relationshipEnd, let startID = controller.relationshipStart,
+            let start = layout.frames[startID]
+        else { return }
+        let accent = NSColor.controlAccentColor
+        var reach = end
+        if let target = layout.topic(at: end), target != startID, let frame = layout.frames[target] {
+            let corner = look.style(for: level(of: target)).corner + 4
+            let outline = NSBezierPath(roundedRect: frame.insetBy(dx: -4, dy: -4), xRadius: corner, yRadius: corner)
+            outline.lineWidth = onScreen(2)
+            accent.setStroke()
+            outline.stroke()
+            // Over the topic it would join, it meets that topic's edge, as
+            // the relationship made will.
+            reach = Self.edgePoint(of: frame, toward: CGPoint(x: start.midX, y: start.midY))
+        }
+        guard !start.contains(end) else { return }
+        let from = Self.edgePoint(of: start, toward: reach)
+        let line = NSBezierPath()
+        line.move(to: from)
+        line.line(to: reach)
+        line.lineWidth = onScreen(1.5)
+        line.setLineDash([onScreen(6), onScreen(4)], count: 2, phase: 0)
+        accent.setStroke()
+        line.stroke()
+    }
+
+    /// Where a line from the middle of a frame to a point outside it
+    /// crosses the frame's edge.
+    static func edgePoint(of frame: CGRect, toward point: CGPoint) -> CGPoint {
+        let dx = point.x - frame.midX, dy = point.y - frame.midY
+        guard dx != 0 || dy != 0 else { return point }
+        let scaleX = dx == 0 ? CGFloat.infinity : (frame.width / 2) / abs(dx)
+        let scaleY = dy == 0 ? CGFloat.infinity : (frame.height / 2) / abs(dy)
+        let scale = min(scaleX, scaleY, 1)
+        return CGPoint(x: frame.midX + dx * scale, y: frame.midY + dy * scale)
     }
 }

@@ -19,6 +19,10 @@ final class MindMapCanvasView: NSView {
         super.init(frame: frameRect)
         // A note from the sidebar, and picture files from the Finder.
         registerForDraggedTypes([.sidebarNote, .fileURL])
+        // The pointer moving with no button down, for the fold dot of the
+        // topic under it. Over what can be seen, wherever that is.
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
     @available(*, unavailable)
@@ -114,6 +118,20 @@ final class MindMapCanvasView: NSView {
         controller?.pointerUp(at: mapPoint(event), modifiers: event.modifierFlags)
     }
 
+    override func mouseMoved(with event: NSEvent) {
+        controller?.pointerMoved(to: mapPoint(event))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        controller?.hovered = nil
+    }
+
+    /// A crosshair while a relationship is being drawn.
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if controller?.isDrawingRelationship == true { addCursorRect(visibleRect, cursor: .crosshair) }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         // With Command the wheel zooms, about the place under the pointer.
         guard event.modifierFlags.contains(.command), let controller else {
@@ -126,7 +144,13 @@ final class MindMapCanvasView: NSView {
     // MARK: The keyboard
 
     override func keyDown(with event: NSEvent) {
+        // Escape lets go of a drag in hand before it means anything else.
+        if event.keyCode == 53, controller?.cancelPointer() == true { return }
         if controller?.keyDown(event) != true { super.keyDown(with: event) }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if controller?.cancelPointer() != true { super.cancelOperation(sender) }
     }
 
     override func keyUp(with event: NSEvent) {

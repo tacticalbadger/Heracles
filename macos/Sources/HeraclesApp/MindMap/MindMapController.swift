@@ -94,9 +94,38 @@ final class MindMapController: NSObject {
     private(set) var selection: Set<String> = []
     /// The topic under the pointer, whose fold dot shows while it is.
     var hovered: String? {
-        didSet { if hovered != oldValue { canvas.needsDisplay = true } }
+        // Only the two topics are drawn again: on a large map, drawing the
+        // whole canvas would lay every title out again for nothing.
+        didSet { if hovered != oldValue { redraw(topics: [oldValue, hovered].compactMap { $0 }) } }
     }
     private(set) var zoom: CGFloat = 1
+
+    // MARK: The mouse (`MindMapController+Pointer.swift`)
+
+    /// What the press of the mouse in hand has begun.
+    @ObservationIgnored var press: MapPress = .none
+    /// What a drag in hand would do if let go now, for the canvas to draw.
+    var drop: MapDrop? {
+        didSet { if drop != oldValue { redraw(drop: oldValue, drop) } }
+    }
+    /// The box of a drag on empty canvas.
+    var selectionBox: CGRect? {
+        didSet { if selectionBox != oldValue { redraw(rects: [oldValue, selectionBox].compactMap { $0?.insetBy(dx: -2, dy: -2) }) } }
+    }
+    /// A press on a topic begins a relationship to another, in place of
+    /// selecting: set by the Relationship command, and over at the next
+    /// letting go.
+    var isDrawingRelationship = false {
+        didSet {
+            guard isDrawingRelationship != oldValue else { return }
+            // The pointer says so: a crosshair while it lasts.
+            canvas.window?.invalidateCursorRects(for: canvas)
+        }
+    }
+    /// Where the relationship being drawn ends: the pointer.
+    var relationshipEnd: CGPoint? {
+        didSet { if relationshipEnd != oldValue { redrawRelationshipLine(from: oldValue, to: relationshipEnd) } }
+    }
 
     // MARK: Typing (`MindMapController+Typing.swift`)
 
@@ -374,8 +403,51 @@ final class MindMapController: NSObject {
     func select(_ ids: Set<String>) {
         let present = ids.filter(isInDocument)
         guard present != selection else { return }
+        var changed = present.symmetricDifference(selection)
+        // The ＋ shows only beside a topic selected alone, which may stay
+        // selected while it comes or goes.
+        if selection.count == 1 { changed.formUnion(selection) }
+        if present.count == 1 { changed.formUnion(present) }
         selection = present
-        canvas.needsDisplay = true
+        // What was and what is selected, and nothing else, is drawn again,
+        // unless there is so much of it that the whole canvas is as cheap.
+        if changed.count <= 64 {
+            redraw(rects: changed.compactMap(displayRect))
+        } else {
+            canvas.needsDisplay = true
+        }
+    }
+
+    // MARK: Drawing again
+
+    /// What a selection outline, a fold dot and the ＋ reach beyond a
+    /// topic's frame, as the canvas draws them.
+    static let displayReach: CGFloat = 48
+
+    /// Where something drawn for a topic, a boundary or a relationship
+    /// lies, with its outline, its fold dot, its ＋ and its words.
+    func displayRect(of id: String) -> CGRect? {
+        if let frame = layout.frames[id] { return frame.insetBy(dx: -Self.displayReach, dy: -Self.displayReach) }
+        if let rect = layout.boundaries[id] { return rect.insetBy(dx: -4, dy: -4) }
+        guard let relation = document.relations.first(where: { $0.id == id }), let from = layout.frames[relation.from],
+            let to = layout.frames[relation.to]
+        else { return nil }
+        let curve = MapCurve.relation(from: from, to: to)
+        let points = [curve.start, curve.control1, curve.control2, curve.end]
+        let low = CGPoint(x: points.map(\.x).min() ?? 0, y: points.map(\.y).min() ?? 0)
+        let high = CGPoint(x: points.map(\.x).max() ?? 0, y: points.map(\.y).max() ?? 0)
+        // Its arrowhead and its words, which may be wider than it, as far
+        // as the canvas looks for them.
+        return CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y)
+            .insetBy(dx: -Self.displayReach - 200, dy: -Self.displayReach)
+    }
+
+    func redraw(topics ids: [String]) {
+        redraw(rects: ids.compactMap(displayRect))
+    }
+
+    func redraw(rects: [CGRect]) {
+        for rect in rects { canvas.setNeedsDisplay(rect) }
     }
 
     // MARK: Layout
@@ -480,16 +552,8 @@ final class MindMapController: NSObject {
     // The canvas passes the mouse, the keyboard, the Edit menu and drops
     // here, so that the tasks that give them meaning change only these.
 
-    // `perform`, `canPerform` and `keyDown` are in `MindMapController+Keys.swift`.
-
-    /// Task 14.
-    func pointerDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags, clicks: Int) {}
-
-    /// Task 14.
-    func pointerDragged(to point: CGPoint, modifiers: NSEvent.ModifierFlags) {}
-
-    /// Task 14.
-    func pointerUp(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {}
+    // `perform`, `canPerform` and `keyDown` are in `MindMapController+Keys.swift`,
+    // and the mouse in `MindMapController+Pointer.swift`.
 
     /// Task 17.
     func dragOperation(for pasteboard: NSPasteboard) -> NSDragOperation { [] }

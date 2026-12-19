@@ -49,6 +49,10 @@ final class MapHarness: MindMapHost {
         titles[noteID].map { ($0, nil, "doc.text") }
     }
 
+    /// Each link the map asked to have opened, and whether beside it.
+    var opened: [(href: String, beside: Bool)] = []
+    func mindMap(_ map: MindMapController, open href: String, beside: Bool) { opened.append((href, beside)) }
+
     /// What can be seen of the map, in the canvas's own coordinates.
     var visible: CGRect { map.canvas.visibleRect }
 

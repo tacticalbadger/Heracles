@@ -433,7 +433,9 @@ things.
   scrolled and zoomed, and closes when its topic goes out of sight.
   Escape, or a click anywhere else, closes it: on the map, in the
   sidebar, in another pane. The editor's own menus and fields are part
-  of the note, and another app coming forward closes nothing. A click
+  of the note and are closed with it, and another app coming forward
+  closes nothing. When a note closes, the keyboard goes back to its map
+  only if it was in the note. A click
   on a note's sign opens the note, and a click on the sign of the open
   note closes it. A note with nothing in it is no note.
 - **A link** is opened by a click on its sign beside the title, and a
@@ -636,7 +638,9 @@ What comes across from a file:
 - **A map changed in another window is read again here**, by the rules
   a whiteboard has: unless this one has changes not yet saved, and
   before anything is done in one view every other view of the map hands
-  over what it holds.
+  over what it holds. Handing over settles first what that view has
+  open: a note, a panel, and a new topic held behind either. So nothing
+  a view settles late is saved over what another has done since.
 - **Every change is a step that can be undone**, a hundred of them.
   While the caret is in a title or a note, Command-Z undoes the typing
   there first, and then goes on to the map. Steps are dropped when

@@ -625,6 +625,9 @@ struct SlashCommand: Equatable {
     /// word: a space typed after the slash closes the menu.
     var otherNames: [String] = []
 
+    /// The command's row in the menu.
+    var menuItem: SlashMenuItem { SlashMenuItem(title: title, detail: detail, symbol: symbol) }
+
     static let all: [SlashCommand] = {
         let headings = [
             (1, "Big section heading"), (2, "Medium section heading"), (3, "Smaller section heading"), (4, "Small heading"),
@@ -689,6 +692,14 @@ struct SlashCommand: Equatable {
     }
 }
 
+/// A row of the slash menu: what it shows of a block, or of anything else
+/// a menu like it offers.
+struct SlashMenuItem: Equatable, Sendable {
+    var title: String
+    var detail: String
+    var symbol: String
+}
+
 /// The list of blocks that opens when `/` is typed. Its rows are in a scroll
 /// view of the system's, so the wheel, the trackpad and the scroll bar
 /// behave as they do everywhere else.
@@ -702,7 +713,7 @@ final class SlashMenuView: NSView {
     let scrollView: NSScrollView = AlwaysShownScrollView()
     private let rows = SlashMenuRows()
 
-    var items: [SlashCommand] = [] {
+    var items: [SlashMenuItem] = [] {
         didSet {
             rows.items = items
             setFrameSize(fittingSize)
@@ -715,6 +726,13 @@ final class SlashMenuView: NSView {
             showSelected()
         }
     }
+    /// What the menu says when nothing matches.
+    var emptyText = "No such block" {
+        didSet { rows.emptyText = emptyText }
+    }
+
+    /// What is shown in place of the rows: the empty text, when there are none.
+    var shownInsteadOfRows: String? { items.isEmpty ? emptyText : nil }
 
     /// The titles of the rows that are at least half in view, top first.
     var visibleTitles: [String] {
@@ -806,7 +824,10 @@ private final class AlwaysShownScrollView: NSScrollView {
 /// The rows of the slash menu: what its scroll view scrolls.
 private final class SlashMenuRows: NSView {
     var choose: (Int) -> Void = { _ in }
-    var items: [SlashCommand] = [] {
+    var items: [SlashMenuItem] = [] {
+        didSet { needsDisplay = true }
+    }
+    var emptyText = "No such block" {
         didSet { needsDisplay = true }
     }
     var selected = 0 {
@@ -825,7 +846,7 @@ private final class SlashMenuRows: NSView {
             .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
         ]
         guard !items.isEmpty else {
-            NSAttributedString(string: "No such block", attributes: detail).draw(at: NSPoint(x: 11, y: 8))
+            NSAttributedString(string: emptyText, attributes: detail).draw(at: NSPoint(x: 11, y: 8))
             return
         }
         for index in items.indices where frame(ofRow: index).intersects(dirtyRect) {

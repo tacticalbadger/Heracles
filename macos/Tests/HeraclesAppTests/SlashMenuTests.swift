@@ -158,3 +158,31 @@ struct SlashMenuScrollingTests {
         #expect(menu.items.indices.contains(menu.selected) && menu.visibleTitles.contains(menu.items[menu.selected].title))
     }
 }
+
+@MainActor
+struct SlashMenuItemTests {
+    @Test func theMenuShowsItemsThatAreNotBlocks() {
+        _ = NSApplication.shared
+        let menu = SlashMenuView()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(menu)
+        let items = [
+            SlashMenuItem(title: "Marker", detail: "A sign beside the title", symbol: "flag"),
+            SlashMenuItem(title: "Label", detail: "A word under the title", symbol: "tag"),
+            SlashMenuItem(title: "Link", detail: "Somewhere to go", symbol: "link"),
+        ]
+        menu.emptyText = "No such thing"
+        menu.items = items
+        #expect(menu.items == items)
+        #expect(menu.frame.height == CGFloat(3 * 30 + 8))
+        #expect(menu.visibleTitles == ["Marker", "Label", "Link"])
+        #expect(menu.shownInsteadOfRows == nil)
+
+        menu.items = []
+        #expect(menu.visibleTitles.isEmpty)
+        #expect(menu.shownInsteadOfRows == "No such thing")
+        #expect(SlashMenuView().emptyText == "No such block", "a block's menu says so by default")
+        #expect(SlashCommand.all[0].menuItem == SlashMenuItem(title: "Text", detail: "Plain paragraph", symbol: "text.alignleft"))
+    }
+}

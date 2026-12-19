@@ -93,6 +93,8 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     private var blockAnchor: String?
     private var blockHead: String?
     private var slash: (block: String, start: Int)?
+    /// The commands the slash menu's rows stand for, in the same order.
+    private var slashMatches: [SlashCommand] = []
     /// What the host was last told of the table the caret is in. `nil`
     /// until it has been told anything.
     var saidTableContext: TableContext??
@@ -1209,7 +1211,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     // MARK: The slash menu
 
     /// The commands the slash menu is offering, or none while it is closed.
-    var slashCommands: [SlashCommand] { slash == nil ? [] : page.slashMenu.items }
+    var slashCommands: [SlashCommand] { slash == nil ? [] : slashMatches }
 
     private func openSlashMenu(in textView: BlockTextView, caret: Int) {
         let text = textView.string as NSString
@@ -1242,7 +1244,8 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
             return
         }
         let items = SlashCommand.matching(query)
-        page.slashMenu.items = items
+        slashMatches = items
+        page.slashMenu.items = items.map(\.menuItem)
         page.slashMenu.selected = min(page.slashMenu.selected, max(items.count - 1, 0))
         page.slashMenu.isHidden = false
         page.placeSlashMenu(under: textView, at: slash.start)
@@ -1277,9 +1280,9 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     /// Take a command from the slash menu: what was typed to find it goes
     /// away, and the block becomes what was chosen.
     func chooseSlashCommand(at index: Int) {
-        guard let slash, page.slashMenu.items.indices.contains(index), let textView = page.textView(for: slash.block)
+        guard let slash, slashMatches.indices.contains(index), let textView = page.textView(for: slash.block)
         else { return }
-        let command = page.slashMenu.items[index]
+        let command = slashMatches[index]
         let caret = textView.selectedRange().location
         closeSlashMenu()
         if command.target == .table {

@@ -134,15 +134,33 @@ enum EditorTheme {
     /// themselves, to be read back later.
     static func attributes(for style: TextStyle, in block: Block) -> [NSAttributedString.Key: Any] {
         let base = baseFont(for: block)
+        // A code block's text is all of one look, with no marks to read back.
+        guard block.kind != .code else {
+            return [.font: base, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraphStyle(for: block)]
+        }
         let isDone = block.kind == .todo && block.isChecked
+        var attributes = attributes(
+            for: style, font: base, color: isDone ? NSColor.secondaryLabelColor : NSColor.labelColor,
+            paragraph: paragraphStyle(for: block))
+        if isDone {
+            attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+        }
+        return attributes
+    }
+
+    /// How a run with these marks looks in text of this font, colour and
+    /// paragraph, and the marks themselves, to be read back later: for
+    /// text that is not a block's, such as a mind map's titles.
+    static func attributes(for style: TextStyle, font base: NSFont, color: NSColor, paragraph: NSParagraphStyle)
+        -> [NSAttributedString.Key: Any]
+    {
         var attributes: [NSAttributedString.Key: Any] = [
-            .font: block.kind == .code ? base : font(base, for: style),
-            .foregroundColor: isDone ? NSColor.secondaryLabelColor : NSColor.labelColor,
-            .paragraphStyle: paragraphStyle(for: block),
+            .font: font(base, for: style),
+            .foregroundColor: color,
+            .paragraphStyle: paragraph,
         ]
-        guard block.kind != .code else { return attributes }
         attributes[.editorStyle] = StyleBox(style)
-        if style.strike || isDone {
+        if style.strike {
             attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
         }
         if style.underline {
@@ -161,9 +179,20 @@ enum EditorTheme {
 
     /// A block's text as its text view shows it.
     static func attributedString(for block: Block) -> NSAttributedString {
+        attributedString(block.text) { attributes(for: $0, in: block) }
+    }
+
+    /// Text that is not a block's, as a text view shows it.
+    static func attributedString(_ text: RichText, font: NSFont, color: NSColor, paragraph: NSParagraphStyle) -> NSAttributedString {
+        attributedString(text) { attributes(for: $0, font: font, color: color, paragraph: paragraph) }
+    }
+
+    private static func attributedString(
+        _ text: RichText, attributes look: (TextStyle) -> [NSAttributedString.Key: Any]
+    ) -> NSAttributedString {
         let result = NSMutableAttributedString()
-        for span in block.text.spans {
-            var attributes = attributes(for: span.style, in: block)
+        for span in text.spans {
+            var attributes = look(span.style)
             if let atom = span.atom {
                 attributes[.editorAtom] = AtomBox(atom)
                 attributes[.foregroundColor] = NSColor.tertiaryLabelColor

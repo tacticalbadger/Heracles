@@ -43,8 +43,10 @@ extension WhiteboardHost {
 @Observable
 final class WhiteboardController: NSObject {
     /// The view to put in a pane.
-    @ObservationIgnored let scrollView = NSScrollView()
-    @ObservationIgnored let canvas = WhiteboardCanvasView()
+    var scrollView: NSScrollView { viewport.scrollView }
+    @ObservationIgnored let canvas: WhiteboardCanvasView
+    /// Pan, zoom and the endless canvas.
+    @ObservationIgnored let viewport: CanvasViewport
     @ObservationIgnored let overlay = BoardOverlayView()
     /// Over the canvas and not magnified with it: where a card's slash
     /// menu is shown.
@@ -98,52 +100,38 @@ final class WhiteboardController: NSObject {
 
     @ObservationIgnored let newID: () -> String
     @ObservationIgnored private var views: [String: BoardItemView] = [:]
-    /// The part of the board the canvas has room for.
-    @ObservationIgnored private var extent = CGRect.zero
     @ObservationIgnored private var isLayingOut = false
-    /// Where the board is still to be put in view, once its pane has a
-    /// window and a size: a board is given its document before either.
-    private enum Placing {
-        case done
-        /// A board just loaded: a new one with its origin in the middle,
-        /// an old one fitted to the pane.
-        case fresh
-        /// Back where the reader was.
-        case back(origin: CGPoint, zoom: CGFloat)
-    }
-    @ObservationIgnored private var placing = Placing.done
-    @ObservationIgnored private var isFitScheduled = false
 
-    static let zoomRange: ClosedRange<CGFloat> = 0.1...4
-    static let zoomStep: CGFloat = 1.25
+    static let zoomRange = CanvasViewport.zoomRange
+    static let zoomStep = CanvasViewport.zoomStep
     /// Room left round the board when it is fitted to the pane.
-    static let fitMargin: CGFloat = 40
+    static let fitMargin = CanvasViewport.fitMargin
 
     init(ids: @escaping () -> String = { UUID().uuidString.lowercased() }) {
         newID = ids
+        let canvas = WhiteboardCanvasView()
+        self.canvas = canvas
+        viewport = CanvasViewport(canvas: canvas)
         super.init()
         canvas.controller = self
         overlay.controller = self
         canvas.addSubview(overlay)
-        scrollView.documentView = canvas
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = true
-        scrollView.autohidesScrollers = true
-        scrollView.drawsBackground = false
-        scrollView.allowsMagnification = true
-        scrollView.minMagnification = Self.zoomRange.lowerBound
-        scrollView.maxMagnification = Self.zoomRange.upperBound
-        scrollView.postsFrameChangedNotifications = true
         floatingView.frame = scrollView.bounds
         scrollView.addSubview(floatingView)
 
-        let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(magnified), name: NSScrollView.didEndLiveMagnifyNotification, object: scrollView)
-        center.addObserver(self, selector: #selector(scrolled), name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
-        center.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scrollView)
-        scrollView.contentView.postsFrameChangedNotifications = true
-        center.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
-        fitExtent()
+        viewport.contentBounds = { [weak self] in self.flatMap { $0.document.bounds($0.layout) } }
+        viewport.extentChanged = { [weak self] extent in self?.followExtent(extent) }
+        viewport.zoomChanged = { [weak self] scale in
+            self?.zoom = scale
+            self?.overlay.needsDisplay = true
+        }
+        viewport.resized = { [weak self] in
+            guard let self else { return }
+            // A scroll view lays out only the views it knows as its own.
+            if floatingView.frame != scrollView.bounds { floatingView.frame = scrollView.bounds }
+        }
+        // The viewport gave the canvas its first room before it could say so.
+        followExtent(viewport.extent)
     }
 
     // MARK: The document
@@ -159,8 +147,7 @@ final class WhiteboardController: NSObject {
         history.clear()
         selection = selection.filter { loaded.item($0) != nil }
         syncViews()
-        placing = .fresh
-        placeIfPossible()
+        viewport.placeFresh()
         return true
     }
 
@@ -439,169 +426,55 @@ final class WhiteboardController: NSObject {
                 arrow.to = ends.to
             }
         }
-        fitExtent()
+        viewport.fitExtent()
         overlay.needsDisplay = true
     }
 
     // MARK: The canvas's reach
 
     /// What can be seen of the board, in the board's coordinates.
-    var visibleBoard: CGRect { canvas.visibleRect }
-
-    /// The size of what the pane shows, in the board's points.
-    private var screen: CGSize {
-        let size = scrollView.contentView.bounds.size
-        return size.width > 1 && size.height > 1 ? size : CGSize(width: 800, height: 600)
-    }
-
-    /// Give the canvas room for everything on the board, for what is in
-    /// view, and for a screen more on every side. That is what makes it
-    /// endless: there is always further to scroll.
-    private func fitExtent(covering more: CGRect? = nil, screen ahead: CGSize? = nil) {
-        let visible = visibleBoard
-        let screen = ahead ?? self.screen
-        var needed = document.bounds(layout) ?? CGRect(origin: visible.origin, size: .zero)
-        if !visible.isEmpty { needed = needed.union(visible) }
-        if let more { needed = needed.union(more) }
-        needed = needed.insetBy(dx: -screen.width, dy: -screen.height).integral
-        guard needed != extent else { return }
-        extent = needed
-        canvas.setFrameSize(needed.size)
-        canvas.setBoundsOrigin(needed.origin)
-        overlay.frame = needed
-        overlay.setBoundsOrigin(needed.origin)
-        // What was in view stays in view.
-        if !visible.isEmpty { canvas.scroll(visible.origin) }
-        canvas.needsDisplay = true
-    }
+    var visibleBoard: CGRect { viewport.visible }
 
     /// Move what is in view by this much of the board.
-    func pan(by delta: CGSize) {
-        let visible = visibleBoard
-        let origin = CGPoint(x: visible.minX + delta.width, y: visible.minY + delta.height)
-        fitExtent(covering: CGRect(origin: origin, size: visible.size))
-        canvas.scroll(origin)
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-    }
+    func pan(by delta: CGSize) { viewport.pan(by: delta) }
 
     /// Scroll so that a point of the board is in the middle of the pane.
-    func center(on point: CGPoint) {
-        let screen = screen
-        let origin = CGPoint(x: point.x - screen.width / 2, y: point.y - screen.height / 2)
-        fitExtent(covering: CGRect(origin: origin, size: screen))
-        canvas.scroll(origin)
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-    }
+    func center(on point: CGPoint) { viewport.center(on: point) }
 
     /// Where the reader is: the top left of what is in view, and the zoom.
-    var place: (origin: CGPoint, zoom: CGFloat) { (visibleBoard.origin, zoom) }
+    var place: (origin: CGPoint, zoom: CGFloat) { viewport.place }
 
-    func restore(origin: CGPoint, zoom scale: CGFloat) {
-        placing = .back(origin: origin, zoom: scale)
-        placeIfPossible()
-    }
+    func restore(origin: CGPoint, zoom scale: CGFloat) { viewport.restore(origin: origin, zoom: scale) }
 
     /// Put the board in view, if that is still to be done and can be: a
     /// board just loaded, a new one with its origin in the middle and an
     /// old one fitted to the pane and no closer than its true size, or
     /// back where the reader was. Not before the pane has a window and a
     /// size, which come after the board has its document. Once.
-    func placeIfPossible() {
-        guard scrollView.contentView.bounds.width > 1, scrollView.contentView.bounds.height > 1, scrollView.window != nil else { return }
-        let wanted = placing
-        placing = .done
-        switch wanted {
-        case .done:
-            break
-        case .fresh:
-            if document.bounds(layout) == nil {
-                setZoom(1)
-                center(on: .zero)
-            } else {
-                zoomToFit()
-            }
-        case .back(let origin, let scale):
-            setZoom(scale)
-            fitExtent(covering: CGRect(origin: origin, size: screen))
-            canvas.scroll(origin)
-            scrollView.reflectScrolledClipView(scrollView.contentView)
-        }
-    }
+    func placeIfPossible() { viewport.placeIfPossible() }
 
     /// The canvas was put in a window: its pane is on the screen.
-    func canvasDidMoveToWindow() {
-        placeIfPossible()
-        // And once more when the window has laid its views out.
-        DispatchQueue.main.async { [weak self] in self?.placeIfPossible() }
-    }
+    func canvasDidMoveToWindow() { viewport.canvasDidMoveToWindow() }
 
-    @objc private func resized() {
-        // A scroll view lays out only the views it knows as its own.
-        if floatingView.frame != scrollView.bounds { floatingView.frame = scrollView.bounds }
-        placeIfPossible()
-        // The canvas's room is seen to when the scroll view has finished
-        // with its new size, not in the middle of it: changing the canvas
-        // then moves what is in view.
-        guard !isFitScheduled else { return }
-        isFitScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            self?.isFitScheduled = false
-            self?.fitExtent()
-        }
-    }
-
-    @objc private func scrolled() {
-        fitExtent()
-    }
-
-    @objc private func magnified() {
-        zoom = min(max(scrollView.magnification, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
-        fitExtent()
-        overlay.needsDisplay = true
-        canvas.needsDisplay = true
+    /// The overlay covers the whole of the canvas's room.
+    private func followExtent(_ extent: CGRect) {
+        overlay.frame = extent
+        overlay.setBoundsOrigin(extent.origin)
     }
 
     // MARK: Zoom
 
-    func zoomIn() { zoom(to: zoom * Self.zoomStep, around: nil) }
+    func zoomIn() { viewport.zoomIn() }
 
-    func zoomOut() { zoom(to: zoom / Self.zoomStep, around: nil) }
+    func zoomOut() { viewport.zoomOut() }
 
-    func actualSize() { zoom(to: 1, around: nil) }
+    func actualSize() { viewport.actualSize() }
 
     /// Zoom, keeping a point of the board where it is on the screen: the
     /// middle of what is in view, when none is given.
-    func zoom(to scale: CGFloat, around point: CGPoint?) {
-        let scale = min(max(scale, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
-        let visible = visibleBoard
-        let anchor = point ?? CGPoint(x: visible.midX, y: visible.midY)
-        // Room first for what will be in view, which is more when zooming out.
-        let content = scrollView.contentSize
-        let ahead = CGSize(width: content.width / scale, height: content.height / scale)
-        fitExtent(covering: CGRect(x: anchor.x - ahead.width, y: anchor.y - ahead.height, width: ahead.width * 2, height: ahead.height * 2), screen: ahead)
-        scrollView.setMagnification(scale, centeredAt: canvas.convert(anchor, to: scrollView.contentView))
-        magnified()
-    }
-
-    private func setZoom(_ scale: CGFloat) {
-        let scale = min(max(scale, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
-        let content = scrollView.contentSize
-        fitExtent(screen: CGSize(width: content.width / scale, height: content.height / scale))
-        scrollView.magnification = scale
-        magnified()
-    }
+    func zoom(to scale: CGFloat, around point: CGPoint?) { viewport.zoom(to: scale, around: point) }
 
     /// Show everything on the board, with a margin, and no closer than its
     /// true size.
-    func zoomToFit() {
-        guard let all = document.bounds(layout)?.insetBy(dx: -Self.fitMargin, dy: -Self.fitMargin) else {
-            setZoom(1)
-            center(on: .zero)
-            return
-        }
-        let content = scrollView.contentSize
-        guard content.width > 1, content.height > 1 else { return }
-        setZoom(min(content.width / all.width, content.height / all.height, 1))
-        center(on: CGPoint(x: all.midX, y: all.midY))
-    }
+    func zoomToFit() { viewport.zoomToFit() }
 }

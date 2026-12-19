@@ -310,6 +310,6 @@ extension WhiteboardController {
     /// Command with the scroll wheel: closer or further, about the place
     /// under the pointer.
     func scrollZoom(by amount: CGFloat, at point: CGPoint) {
-        zoom(to: zoom * (1 + amount), around: point)
+        viewport.scrollZoom(by: amount, at: point)
     }
 }

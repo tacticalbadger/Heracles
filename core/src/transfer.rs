@@ -7,6 +7,8 @@ use crate::doc::{Document, Node};
 use crate::error::{CoreError, Result};
 use crate::formats::csv::csv_to_doc;
 use crate::formats::docx::docx_to_doc;
+use crate::formats::freemind::freemind_to_map;
+use crate::formats::opml::{map_to_opml, opml_to_map};
 use crate::formats::pdf::{made_pages, pdf_text_document};
 use crate::formats::xlsx::xlsx_pages;
 use crate::formats::{MAX_FILE_BYTES, Pages, ReadError};
@@ -40,6 +42,8 @@ const HTML_EXTENSIONS: &[&str] = &["html", "htm"];
 const OTHER_EXTENSIONS: &[&str] = &["docx", "xlsx", "xlsm", "csv", "tsv", "tab"];
 /// Read by `import_pdf`, which is given the text with the file.
 const PDF_EXTENSIONS: &[&str] = &["pdf"];
+/// Each becomes a mind map.
+const MIND_MAP_EXTENSIONS: &[&str] = &["opml", "mm"];
 
 /// How many levels of a map are headings on the page made of it, or in the
 /// Markdown written of it: the rest are lists.
@@ -57,7 +61,7 @@ const NOT_COPYABLE: &str = "this PDF does not allow its text to be copied";
 /// which goes to `import_pdf`.
 #[uniffi::export]
 pub fn import_extensions() -> Vec<String> {
-    [MARKDOWN_EXTENSIONS, HTML_EXTENSIONS, OTHER_EXTENSIONS, PDF_EXTENSIONS]
+    [MARKDOWN_EXTENSIONS, HTML_EXTENSIONS, OTHER_EXTENSIONS, PDF_EXTENSIONS, MIND_MAP_EXTENSIONS]
         .concat()
         .into_iter()
         .map(String::from)
@@ -208,6 +212,9 @@ impl Store {
     ///
     /// A workbook too big for one page becomes a page for each sheet, inside
     /// the page that is returned.
+    ///
+    /// An OPML or FreeMind file becomes a mind map, named for the file, as
+    /// is its centre when the file gives the centre no title.
     pub fn import_file(&self, path: &str, parent_id: Option<&str>) -> Result<Note> {
         let path = Path::new(path);
         let extension =
@@ -216,6 +223,18 @@ impl Store {
             // The core cannot read a PDF's text by itself, and one imported
             // without its text would be one that search never finds.
             return Err(CoreError::invalid("a PDF is imported with its text: use import_pdf"));
+        }
+        if MIND_MAP_EXTENSIONS.contains(&extension.as_str()) {
+            let bytes = read_within_limit(path)?;
+            let mut map = if extension == "mm" { freemind_to_map(&bytes)? } else { opml_to_map(&bytes)? };
+            let title = title_for(path);
+            if let Some(title) = title
+                && map.centre.plain_title().trim().is_empty()
+            {
+                map.centre.title = Topic::titled(title).title;
+            }
+            let name = title.unwrap_or(NoteKind::MindMap.default_title()).to_string();
+            return self.create_mind_maps(parent_id, title, vec![(name, map)]);
         }
         let one_page = |document: Document| Pages { document, children: Vec::new() };
         let pages = match extension.as_str() {
@@ -261,6 +280,38 @@ impl Store {
         Ok(note)
     }
 
+    /// Make the mind map a file became: for one map, a map named `title`;
+    /// for several, a section named `title` holding a map for each, named by
+    /// its own name. Returns the map or the section.
+    fn create_mind_maps(&self, parent_id: Option<&str>, title: Option<&str>, maps: Vec<(String, MindMap)>) -> Result<Note> {
+        let create = |parent_id: Option<&str>, title: Option<&str>, map: &MindMap| {
+            let mut document = map.to_document();
+            document.ensure_block_ids();
+            self.create_note(NewNote {
+                kind: Some(NoteKind::MindMap),
+                parent_id: parent_id.map(String::from),
+                title: title.map(String::from),
+                icon: None,
+                content: Some(document.to_json()),
+            })
+        };
+        if maps.len() <= 1 {
+            let map = maps.into_iter().next().map(|(_, map)| map).unwrap_or_default();
+            return create(parent_id, title, &map);
+        }
+        let section = self.create_note(NewNote {
+            kind: Some(NoteKind::Section),
+            parent_id: parent_id.map(String::from),
+            title: title.map(String::from),
+            icon: None,
+            content: None,
+        })?;
+        for (name, map) in &maps {
+            create(Some(&section.id), Some(name), map)?;
+        }
+        Ok(section)
+    }
+
     /// Keep a PDF whole in the library and make the note that shows it,
     /// named for the file. `text` is what the app read from it: the note's
     /// document is that text, which is what search finds it by.
@@ -291,6 +342,22 @@ impl Store {
         let assets = destination.with_extension("assets");
         self.copy_images_out(&mut document.root, &assets)?;
         std::fs::write(destination, doc_to_markdown(&document))?;
+        Ok(())
+    }
+
+    /// Write a mind map to `destination` as OPML: every topic, with its note
+    /// as text and its link.
+    pub fn export_opml(&self, note_id: &str, destination: &str) -> Result<()> {
+        let note = self.get_note(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
+        if note.kind != NoteKind::MindMap {
+            return Err(CoreError::invalid("this note is not a mind map"));
+        }
+        let stored = self.get_document(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
+        let map = self.with_note_titles(MindMap::from_document(&Document::from_json(&stored.content)?))?;
+
+        let destination = Path::new(destination);
+        std::fs::create_dir_all(destination.parent().unwrap_or(Path::new(".")))?;
+        std::fs::write(destination, map_to_opml(&map))?;
         Ok(())
     }
 
@@ -395,8 +462,9 @@ impl Store {
     }
 
     /// Make a page of a mind map: right after the map in the tree, and named
-    /// for it. Topics three deep and less are headings, deeper ones lists.
-    /// The map is left as it was.
+    /// for its centre, or for the map when the centre has no title, as a map
+    /// made of a page is centred on the page's name. Topics three deep and
+    /// less are headings, deeper ones lists. The map is left as it was.
     pub fn page_from_mind_map(&self, note_id: &str) -> Result<Note> {
         let note = self.get_note(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
         if note.kind != NoteKind::MindMap {
@@ -408,10 +476,12 @@ impl Store {
         let stored = self.get_document(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
         let map = self.with_note_titles(MindMap::from_document(&Document::from_json(&stored.content)?))?;
         let document = page_from_map(&map, MAP_HEADING_LEVELS);
+        let centre = map.centre.plain_title();
+        let title = Some(centre.trim()).filter(|centre| !centre.is_empty()).unwrap_or(&note.title);
 
         let after = self.next_sibling(&note)?;
         let pages = Pages { document, children: Vec::new() };
-        let page = self.create_pages(note.parent_id.as_deref(), Some(&note.title), pages)?;
+        let page = self.create_pages(note.parent_id.as_deref(), Some(title), pages)?;
         self.move_note(&page.id, note.parent_id.as_deref(), after.as_deref())
     }
 }
@@ -419,6 +489,39 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_maps_from_one_file_are_a_section_holding_a_map_for_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let map = |centre: &str| MindMap { centre: Topic::titled(centre), ..MindMap::default() };
+        let maps = vec![("First sheet".to_string(), map("One")), ("Second sheet".to_string(), map("Two"))];
+        let section = store.create_mind_maps(None, Some("Workbook"), maps).unwrap();
+        assert_eq!(section.kind, NoteKind::Section);
+        assert_eq!(section.title, "Workbook");
+
+        let mut inside: Vec<Note> = store
+            .list_notes()
+            .unwrap()
+            .into_iter()
+            .filter(|note| note.parent_id.as_deref() == Some(section.id.as_str()))
+            .collect();
+        inside.sort_by_key(|note| note.position);
+        let named: Vec<(&str, NoteKind)> = inside.iter().map(|note| (note.title.as_str(), note.kind)).collect();
+        assert_eq!(named, [("First sheet", NoteKind::MindMap), ("Second sheet", NoteKind::MindMap)]);
+        let stored = store.get_document(&inside[1].id).unwrap().unwrap();
+        let centre = MindMap::from_document(&Document::from_json(&stored.content).unwrap()).centre;
+        assert_eq!(centre.plain_title(), "Two");
+    }
+
+    #[test]
+    fn one_map_from_a_file_is_a_map_with_no_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let maps = vec![("Only sheet".to_string(), MindMap::default())];
+        let note = store.create_mind_maps(None, Some("Plan"), maps).unwrap();
+        assert_eq!((note.kind, note.title.as_str()), (NoteKind::MindMap, "Plan"));
+    }
 
     #[test]
     fn a_file_url_with_another_machine_in_it_is_not_local() {

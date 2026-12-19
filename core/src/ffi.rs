@@ -40,10 +40,11 @@ impl Store {
     }
 
     /// Create a page from a file: Markdown, HTML, a Word document, an Excel
-    /// workbook, or CSV. `import_extensions()` lists what is read, and a
-    /// PDF, which goes to `import_pdf`. The page
-    /// is named for the file, and its pictures are brought into the image
-    /// store. With no parent it goes in the first notebook.
+    /// workbook, or CSV; or a mind map from an OPML or FreeMind file.
+    /// `import_extensions()` lists what is read, and a PDF, which goes to
+    /// `import_pdf`. The note is named for the file, and a page's pictures
+    /// are brought into the image store. With no parent it goes in the
+    /// first notebook.
     #[uniffi::method(name = "import_file")]
     pub fn ffi_import_file(&self, path: &str, parent_id: Option<String>) -> Result<Note> {
         self.import_file(path, parent_id.as_deref())
@@ -63,6 +64,13 @@ impl Store {
     #[uniffi::method(name = "export_markdown")]
     pub fn ffi_export_markdown(&self, note_id: &str, destination: &str) -> Result<()> {
         self.export_markdown(note_id, destination)
+    }
+
+    /// Write a mind map to `destination` as OPML: every topic, with its
+    /// note as text and its link.
+    #[uniffi::method(name = "export_opml")]
+    pub fn ffi_export_opml(&self, note_id: &str, destination: &str) -> Result<()> {
+        self.export_opml(note_id, destination)
     }
 
     /// Every kind of move: reorder within a column or parent, change column,

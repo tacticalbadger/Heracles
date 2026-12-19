@@ -6,7 +6,7 @@
 
 use heracles_core::doc::Document;
 use heracles_core::doc::mindmap::{MindMap, Topic};
-use heracles_core::{CoreError, NewNote, Note, NoteKind, Store};
+use heracles_core::{CoreError, NewNote, Note, NoteKind, Store, import_extensions};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -226,9 +226,9 @@ fn a_page_is_made_of_a_map_beside_it() {
 
     let made = store.page_from_mind_map(&note.id).unwrap();
     assert_eq!(made.kind, NoteKind::Page);
-    assert_eq!(made.title, "Trip map");
+    assert_eq!(made.title, "Trip", "named for the centre, as a page made a map is the map's centre");
     assert_eq!(made.parent_id, note.parent_id);
-    assert_eq!(children(&store, note.parent_id.as_deref().unwrap()), ["Trip map", "Trip map", "After"]);
+    assert_eq!(children(&store, note.parent_id.as_deref().unwrap()), ["Trip map", "Trip", "After"]);
     assert_eq!(store.get_document(&note.id).unwrap(), before, "the map is as it was");
 
     let content: Value = serde_json::from_str(&store.get_document(&made.id).unwrap().unwrap().content).unwrap();
@@ -287,4 +287,75 @@ fn a_topic_that_stands_for_a_note_is_written_with_the_notes_name() {
     assert!(written.starts_with(&format!("# [Ferry times](heracles://note/{})\n", target.id)), "{written}");
     assert!(written.contains("# [Missing note](heracles://note/gone)"), "{written}");
     assert!(stored_map(&store, &note).centre.children[0].title.is_empty(), "the map itself is not changed");
+}
+
+#[test]
+fn a_page_made_of_a_map_with_no_centre_title_is_named_for_the_map() {
+    let (_dir, store) = open();
+    let note = mind_map(&store, "Untitled plan");
+    let mut centre = Topic::titled("  ");
+    centre.children.push(Topic::titled("Step"));
+    save_map(&store, &note, &MindMap { centre, ..MindMap::default() });
+    assert_eq!(store.page_from_mind_map(&note.id).unwrap().title, "Untitled plan");
+}
+
+// Files of other programs, in and out.
+
+#[test]
+fn an_opml_file_is_imported_as_a_mind_map_named_for_it() {
+    let (dir, store) = open();
+    let path = dir.path().join("Allotment.opml");
+    let body = r#"<?xml version="1.0"?><opml version="2.0"><head/><body><outline text="Beds"/><outline text="Shed" _note="Paint it"/></body></opml>"#;
+    std::fs::write(&path, body).unwrap();
+    let note = store.import_file(&path.to_string_lossy(), None).unwrap();
+    assert_eq!(note.kind, NoteKind::MindMap);
+    assert_eq!(note.title, "Allotment");
+    let map = stored_map(&store, &note);
+    assert_eq!(map.centre.plain_title(), "Allotment", "the centre takes the file's name when the file gives none");
+    assert_eq!(map.centre.children.iter().map(Topic::plain_title).collect::<Vec<_>>(), ["Beds", "Shed"]);
+    assert!(stored_text(&store, &note).contains("Paint it"));
+}
+
+#[test]
+fn a_freemind_file_is_imported_as_a_mind_map() {
+    let (dir, store) = open();
+    let path = dir.path().join("Holiday.mm");
+    let body = r#"<map version="1.0.1"><node TEXT="Summer" ID="ID_1"><node TEXT="Ferry" ID="ID_2"><arrowlink DESTINATION="ID_3"/></node><node TEXT="Hotel" ID="ID_3"/></node></map>"#;
+    std::fs::write(&path, body).unwrap();
+    let note = store.import_file(&path.to_string_lossy(), None).unwrap();
+    assert_eq!(note.kind, NoteKind::MindMap);
+    assert_eq!(note.title, "Holiday");
+    let map = stored_map(&store, &note);
+    assert_eq!(map.centre.plain_title(), "Summer", "a title the file gives is kept");
+    assert_eq!(map.relations.len(), 1, "the arrow is a relationship");
+
+    let broken = dir.path().join("Broken.mm");
+    std::fs::write(&broken, "not a map").unwrap();
+    let before = store.list_notes().unwrap().len();
+    assert!(store.import_file(&broken.to_string_lossy(), None).is_err());
+    assert_eq!(store.list_notes().unwrap().len(), before, "nothing was made");
+}
+
+#[test]
+fn a_map_is_exported_as_opml() {
+    let (dir, store) = open();
+    let note = mind_map(&store, "Trip");
+    store.save_document(&note.id, &map().to_string(), None).unwrap();
+    let out = dir.path().join("out").join("Trip.opml");
+    store.export_opml(&note.id, &out.to_string_lossy()).unwrap();
+    let written = std::fs::read_to_string(&out).unwrap();
+    assert!(written.contains("<title>Trip</title>"), "{written}");
+    assert!(written.contains(r#"text="Friday""#), "{written}");
+    assert!(written.contains(r#"_note="Ferry at 07:40""#), "{written}");
+
+    let other = page(&store, "Plain", None);
+    assert_eq!(refusal(store.export_opml(&other.id, &out.to_string_lossy())), "this note is not a mind map");
+}
+
+#[test]
+fn the_import_panel_offers_opml_and_freemind() {
+    let offered = import_extensions();
+    for extension in ["opml", "mm"] {
+        assert!(offered.contains(&extension.to_string()), "{extension} in {offered:?}");
+    }
 }

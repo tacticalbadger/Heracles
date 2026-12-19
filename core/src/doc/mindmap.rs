@@ -712,14 +712,30 @@ fn limit_depth(
 /// nesting of what they were made from.
 struct Grower {
     topics: Vec<Topic>,
+    /// A root names itself.
     parent: Vec<usize>,
     depth: Vec<usize>,
+    /// Where each topic lies among its parent's children.
+    position: Vec<usize>,
+    /// How many children each topic has been given so far.
+    child_count: Vec<usize>,
 }
 
 impl Grower {
     /// A tree of `root` alone, which is index 0.
     fn new(root: Topic) -> Grower {
-        Grower { topics: vec![root], parent: vec![0], depth: vec![0] }
+        Grower { topics: vec![root], parent: vec![0], depth: vec![0], position: vec![0], child_count: vec![0] }
+    }
+
+    /// Add another root, as a floating topic is.
+    fn add_root(&mut self, topic: Topic) -> usize {
+        let index = self.topics.len();
+        self.topics.push(topic);
+        self.parent.push(index);
+        self.depth.push(0);
+        self.position.push(0);
+        self.child_count.push(0);
+        index
     }
 
     /// Add a topic under `parent`. One that would lie deeper than a map may
@@ -733,14 +749,30 @@ impl Grower {
         self.topics.push(topic);
         self.parent.push(parent);
         self.depth.push(self.depth[parent] + 1);
+        self.position.push(self.child_count[parent]);
+        self.child_count[parent] += 1;
+        self.child_count.push(0);
         self.topics.len() - 1
     }
 
-    /// The root, with every topic in its parent in the order it was added.
-    fn finish(mut self) -> Topic {
+    fn is_root(&self, index: usize) -> bool {
+        self.parent[index] == index
+    }
+
+    /// The first root, with every topic in its parent in the order it was
+    /// added.
+    fn finish(self) -> Topic {
+        self.finish_roots().swap_remove(0)
+    }
+
+    /// Every root in the order it was added, each with every topic in its
+    /// parent in the order it was added.
+    fn finish_roots(mut self) -> Vec<Topic> {
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); self.topics.len()];
-        for index in 1..self.topics.len() {
-            children[self.parent[index]].push(index);
+        for index in 0..self.topics.len() {
+            if !self.is_root(index) {
+                children[self.parent[index]].push(index);
+            }
         }
         // A child is always added after its parent, so going from the last
         // topic to the first puts each into its parent once it is whole.
@@ -750,8 +782,98 @@ impl Grower {
                 self.topics[index].children.push(topic);
             }
         }
-        std::mem::take(&mut self.topics[0])
+        let roots: Vec<usize> = (0..self.topics.len()).filter(|&index| self.is_root(index)).collect();
+        roots.into_iter().map(|index| std::mem::take(&mut self.topics[index])).collect()
     }
+}
+
+/// What a floating topic says when an import was cut at `MAX_TOPICS`.
+pub const CUT_NOTICE: &str = "This file had more topics than Heracles reads: the first 20,000 are here.";
+
+/// A map read from another program's file, a topic at a time, as the reader
+/// walks the file with a stack of its own. What the readers share is here:
+/// a topic that would lie deeper than `MAX_TOPIC_DEPTH` hangs from its
+/// ancestor at the limit, and once `MAX_TOPICS` are read no more are taken
+/// and the map ends with a floating topic that says so.
+pub struct MapBuilder {
+    grower: Grower,
+    cut: bool,
+}
+
+impl MapBuilder {
+    /// The index of the centre.
+    pub const CENTRE: usize = 0;
+
+    pub fn new(centre: Topic) -> MapBuilder {
+        MapBuilder { grower: Grower::new(centre), cut: false }
+    }
+
+    /// Add a topic under the one at `parent`, and give its index. `None`
+    /// when the map holds all an import reads: the reader stops there.
+    pub fn add(&mut self, parent: usize, topic: Topic) -> Option<usize> {
+        self.has_room().then(|| self.grower.add(parent, topic))
+    }
+
+    /// Add a floating topic, and give its index, or `None` as `add` does.
+    pub fn add_floating(&mut self, topic: Topic) -> Option<usize> {
+        self.has_room().then(|| self.grower.add_root(topic))
+    }
+
+    fn has_room(&mut self) -> bool {
+        if self.grower.topics.len() >= MAX_TOPICS {
+            self.cut = true;
+        }
+        !self.cut
+    }
+
+    /// The topic at `index`, to fill in what it holds besides children.
+    pub fn topic(&mut self, index: usize) -> &mut Topic {
+        &mut self.grower.topics[index]
+    }
+
+    /// A boundary round the topic at `index` alone, on the topic it hangs
+    /// from. The centre and a floating topic hang from nothing, so have none.
+    pub fn frame(&mut self, index: usize) {
+        if self.grower.is_root(index) {
+            return;
+        }
+        let at = self.grower.position[index];
+        let parent = self.grower.parent[index];
+        self.grower.topics[parent].boundaries.push(Boundary { first: at, last: at, title: String::new() });
+    }
+
+    /// The map, with `relations` kept where both ends were read and differ.
+    pub fn finish(self, relations: Vec<Relation>) -> MindMap {
+        let cut = self.cut;
+        let mut roots = self.grower.finish_roots().into_iter();
+        let centre = roots.next().unwrap_or_default();
+        let mut floating: Vec<Topic> = roots.collect();
+        let mut map = MindMap { centre, ..MindMap::default() };
+        let mut ids = HashSet::new();
+        let mut stack: Vec<&Topic> = vec![&map.centre];
+        stack.extend(&floating);
+        while let Some(topic) = stack.pop() {
+            if !topic.id.is_empty() {
+                ids.insert(topic.id.clone());
+            }
+            stack.extend(&topic.children);
+        }
+        map.relations = relations
+            .into_iter()
+            .filter(|relation| relation.from != relation.to && ids.contains(&relation.from) && ids.contains(&relation.to))
+            .collect();
+        if cut {
+            floating.push(Topic::titled(CUT_NOTICE));
+        }
+        map.floating = floating;
+        map
+    }
+}
+
+/// What a topic holds, in the order it is written: its children, and each
+/// summary's topic after the last child of its run.
+pub(crate) fn topics_under(topic: &Topic) -> Vec<&Topic> {
+    written_order(topic).into_iter().map(|(topic, _)| topic).collect()
 }
 
 fn is_list(kind: &str) -> bool {

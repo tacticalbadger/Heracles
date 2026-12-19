@@ -25,8 +25,10 @@ extension MindMapController {
     /// topic just made in a step begun for it.
     func beginTyping(_ id: String, replacingWith text: String? = nil, at point: CGPoint? = nil, isNew: Bool = false) {
         guard isEditable, titleRect(of: id) != nil else { return }
-        // The keys are the title's now: a menu opened with no caret is not.
+        // The keys are the title's now: a menu opened with no caret is not,
+        // and a panel open is settled before the caret goes anywhere.
         closeMenu()
+        settlePanel()
         if typing != id {
             endTyping()
             // Ending one typing can take an empty topic away and change

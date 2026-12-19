@@ -35,6 +35,17 @@ extension MindMapController {
         releasePanelTopic()
     }
 
+    /// Whatever is about to change the map or begin a step settles a panel
+    /// that is open first: it closes, and a topic held for it that has
+    /// nothing goes with its step, so that what comes next is a step of its
+    /// own on a history that is as it was. Called from the few places every
+    /// route passes through. The popover's own late word that it closed
+    /// then finds nothing to do.
+    func settlePanel() {
+        guard !isApplyingPanel, panelTargets != nil || panelTopic != nil || popover != nil else { return }
+        closePanel()
+    }
+
     /// The default popover closed by itself: Escape, or a click elsewhere.
     func popoverDidClose(_ notification: Notification) {
         guard let closed = notification.object as? NSPopover, closed === popover else { return }
@@ -84,13 +95,18 @@ extension MindMapController {
         if let at = layout.order.firstIndex(of: id) {
             previous = at > 0 ? layout.order[at - 1] : topic.parent
         }
+        // What was before it is selected only if nothing else has been
+        // selected meanwhile.
+        let wasAlone = selection == [id]
         if !revertStep() { changeWithinStep { $0.remove([id]) } }
-        select(previous.map { [$0] } ?? [])
+        if wasAlone { select(previous.map { [$0] } ?? []) }
     }
 
     /// Change the map for a panel: inside the step of the topic that waited
     /// for it, or as a step of its own.
     private func changeForPanel(_ work: (inout MindMapDocument) -> Void) {
+        isApplyingPanel = true
+        defer { isApplyingPanel = false }
         if let held = panelTopic, document.topics[held] != nil, isStepBegun {
             changeWithinStep(work)
         } else {

@@ -8,6 +8,8 @@ extension MindMapController {
     /// A key pressed with the canvas holding the keyboard. False when the
     /// key is not the map's, and goes on to whoever is next.
     func keyDown(_ event: NSEvent) -> Bool {
+        // A key on the canvas settles a panel still open, whatever it does.
+        settlePanel()
         // With the caret in a title every key is the text view's.
         guard typing == nil else { return false }
         // The menu opened with `/` takes the keys it knows first.
@@ -198,6 +200,9 @@ extension MindMapController {
         // listed was for the map as it was. The menu closes before it
         // performs what was chosen.
         closeMenu()
+        // A panel open is settled before the command finds its target: a
+        // topic held for the panel with nothing in it is not one.
+        settlePanel()
         guard canPerform(command) else { return }
         switch command {
         case .zoomIn, .zoomOut, .actualSize, .zoomToFit:

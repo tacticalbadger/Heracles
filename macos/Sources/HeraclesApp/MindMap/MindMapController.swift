@@ -187,6 +187,9 @@ final class MindMapController: NSObject {
     /// A topic just made and still empty, kept with its step open while its
     /// panel is: given something, it stays; given nothing, it goes.
     @ObservationIgnored var panelTopic: String?
+    /// A panel's own choice is going into the map: it lands before the
+    /// panel closes, and is not what settles it.
+    @ObservationIgnored var isApplyingPanel = false
     /// Where the emoji chosen lately and the skin tone are kept, and the
     /// emoji there are: the app's own, unless a test says otherwise.
     @ObservationIgnored var emojiMemory = EmojiMemory.standard
@@ -287,9 +290,9 @@ final class MindMapController: NSObject {
         hasBegunStep = false
         selection = selection.filter(isInDocument)
         // The steps were forgotten: a topic held for its panel is no
-        // longer the last step, and the panel's topic may have gone.
+        // longer the last step, and is not settled by one. The panel closes.
         panelTopic = nil
-        closePanelIfItsTopicsAreGone()
+        closePanel()
         if typing != nil {
             typingWasRefreshed()
         } else {
@@ -306,6 +309,7 @@ final class MindMapController: NSObject {
     /// step.
     func change(_ work: (inout MindMapDocument) -> Void) {
         guard isEditable else { return }
+        settlePanel()
         if typing != nil, typingOwnsStep, changeUnderNewTopic(work) { return }
         // What was typed so far is a step before this one, so that undoing
         // this leaves the typing.
@@ -357,6 +361,7 @@ final class MindMapController: NSObject {
     /// parts: a drag. `forgetStep` throws it away if nothing came of it.
     func beginStep() {
         guard isEditable else { return }
+        settlePanel()
         history.record(document)
         hasBegunStep = true
     }
@@ -422,6 +427,9 @@ final class MindMapController: NSObject {
 
     func undo() {
         guard isEditable else { return }
+        // A topic held for its panel goes first, leaving nothing on either
+        // history, and then the step before it is undone.
+        settlePanel()
         // With the caret in a title, its own history first, whatever the
         // route: one rule for Command-Z, the Edit menu and the bar.
         if typing != nil {
@@ -436,6 +444,7 @@ final class MindMapController: NSObject {
 
     func redo() {
         guard isEditable else { return }
+        settlePanel()
         if typing != nil {
             redoInTitle()
             return

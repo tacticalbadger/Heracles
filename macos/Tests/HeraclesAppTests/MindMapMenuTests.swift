@@ -754,8 +754,8 @@ struct MindMapMenuTests {
     // MARK: A topic just made, left with nothing
 
     /// A new child of `b`, its caret in it, with `typed` typed and Return pressed.
-    private func newTopicChoosing(_ typed: String) -> (MapHarness, MapPanels, String) {
-        let harness = MapHarness(treeMap)
+    private func newTopicChoosing(_ typed: String, in json: String = treeMap) -> (MapHarness, MapPanels, String) {
+        let harness = MapHarness(json)
         let panels = harness.keepPanels()
         harness.map.select(["b"])
         harness.key(48, "\t")
@@ -822,6 +822,128 @@ struct MindMapMenuTests {
         #expect(!map.canUndo)
         map.redo()
         #expect(map.document.topics[made]?.markers == ["🚩"])
+    }
+
+    // MARK: An open panel is settled before anything else
+
+    /// What a transient popover does after the click that closed it has
+    /// acted: says it closed, which is `closePanel`.
+    private func lateClose(_ harness: MapHarness) {
+        harness.map.closePanel()
+    }
+
+    @Test func aClickOnThePlusWhileAPanelIsOpenKeepsTheNewChild() throws {
+        // A panel for a topic that is there: the ＋ makes a child, ready to type.
+        let harness = MapHarness(treeMap)
+        let map = harness.map
+        _ = harness.keepPanels()
+        map.select(["b"])
+        map.perform(.label)
+        harness.click(try #require(map.plusPoint))
+        let child = try #require(map.typing)
+        lateClose(harness)
+        #expect(map.typing == child && map.document.topics[child] != nil)
+        harness.type("x")
+        harness.press(escapeKey)
+        map.undo()
+        #expect(harness.children("b").isEmpty && !map.canUndo)
+
+        // A panel for a topic just made with nothing: it goes, and Add
+        // Child, as the ＋ and the bar give it, makes a child of the one before.
+        let (held, _, made) = newTopicChoosing("/mark")
+        held.map.perform(.addChild)
+        let next = try #require(held.map.typing)
+        lateClose(held)
+        #expect(held.map.document.topics[made] == nil)
+        #expect(held.map.typing == next && held.children("b") == [next])
+        held.type("y")
+        held.press(escapeKey)
+        #expect(held.title(next) == "y")
+        held.map.undo()
+        #expect(held.children("b").isEmpty && !held.map.canUndo, "the steps undo cleanly")
+    }
+
+    @Test func aCheckboxTickedWhileAPanelIsOpenLeavesNoEmptyTopicBehindOnUndo() throws {
+        let (harness, _, made) = newTopicChoosing("/mark", in: tripMap())
+        let map = harness.map
+        harness.click(try harness.middle(of: \.checkbox, in: "a2"))
+        lateClose(harness)
+        #expect(map.document.topics["a2"]?.check == .todo)
+        #expect(map.document.topics[made] == nil)
+        map.undo()
+        #expect(map.document.topics["a2"]?.check == .done)
+        #expect(map.document.topics[made] == nil, "undo does not bring the empty topic back")
+        #expect(!map.canUndo)
+    }
+
+    @Test func aClickElsewhereWhileAPanelIsOpenKeepsItsSelection() throws {
+        let (harness, _, made) = newTopicChoosing("/lab")
+        let map = harness.map
+        harness.click(harness.middle("d"))
+        lateClose(harness)
+        #expect(map.selection == ["d"])
+        #expect(map.document.topics[made] == nil)
+        // And on empty canvas: nothing selected stays so.
+        let (other, _, _) = newTopicChoosing("/lin")
+        other.click(CGPoint(x: other.frame("d").maxX + 300, y: other.frame("d").maxY + 200))
+        lateClose(other)
+        #expect(other.map.selection.isEmpty)
+    }
+
+    @Test func undoAndRedoWhileAPanelIsOpenNeverBringBackAnEmptyTopic() throws {
+        let harness = MapHarness(treeMap)
+        let map = harness.map
+        _ = harness.keepPanels()
+        map.select(["d"])
+        map.perform(.color(.red))
+        map.select(["b"])
+        harness.key(48, "\t")
+        let made = try #require(map.typing)
+        harness.type("/mark")
+        harness.press(returnKey)
+        #expect(map.document.topics[made] != nil && map.panelTargets == [made])
+        map.undo()
+        lateClose(harness)
+        #expect(map.document.topics[made] == nil)
+        #expect(map.document.topics["d"]?.color == nil, "the step before is undone")
+        map.redo()
+        #expect(map.document.topics["d"]?.color == .red)
+        #expect(map.document.topics[made] == nil && !map.canRedo)
+        // Redo with a panel open: the empty topic goes and is never redone.
+        map.select(["b"])
+        harness.key(48, "\t")
+        let again = try #require(map.typing)
+        harness.type("/pic")
+        map.choosePictureFile = { _ in }
+        harness.press(returnKey)
+        #expect(map.document.topics[again] != nil)
+        map.redo()
+        lateClose(harness)
+        #expect(map.document.topics[again] == nil && !map.canRedo)
+        map.undo()
+        #expect(map.document.topics["d"]?.color == nil)
+        #expect(harness.children("b").isEmpty)
+    }
+
+    @Test func theLateCloseOfAPanelDoesNothingTwice() throws {
+        let (harness, _, made) = newTopicChoosing("/mark")
+        let map = harness.map
+        // A key on the canvas settles the panel first.
+        harness.key(125, "")
+        #expect(map.document.topics[made] == nil)
+        let document = map.document
+        let selection = map.selection
+        let canUndo = map.canUndo, canRedo = map.canRedo
+        lateClose(harness)
+        lateClose(harness)
+        #expect(map.document == document && map.selection == selection)
+        #expect(map.canUndo == canUndo && map.canRedo == canRedo)
+        // A choice made in the panel lands before it closes, and the late close then does nothing.
+        let (chosen, panels, kept) = newTopicChoosing("/mark")
+        try #require(panels.picker).choose("⭐")
+        let after = chosen.map.document
+        lateClose(chosen)
+        #expect(chosen.map.document == after && after.topics[kept]?.markers == ["⭐"])
     }
 
     // MARK: Panels act on what they were opened for

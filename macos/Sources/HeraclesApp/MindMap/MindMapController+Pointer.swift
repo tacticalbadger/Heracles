@@ -95,8 +95,11 @@ extension MindMapController {
     func pointerDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags, clicks: Int) {
         // As a command does: any other view of the map hands over first.
         host?.mindMapWillBeUsed(self)
-        // Any press closes the menu opened with `/`.
+        // Any press closes the menu opened with `/`, and settles a panel
+        // before the press does anything: a transient popover says it
+        // closed only after the click has acted.
         closeMenu()
+        settlePanel()
         // Whatever a mouse-up that never came could have left.
         press = .none
         drop = nil

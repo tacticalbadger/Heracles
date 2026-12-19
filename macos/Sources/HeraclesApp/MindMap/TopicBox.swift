@@ -109,6 +109,17 @@ final class TopicMeasurer {
         return AppLink(url)?.noteID
     }
 
+    /// What the map shows for a topic that only stands for a note: the
+    /// note's name with its icon, "Untitled", or "Missing note" for a note
+    /// that is gone. `nil` for any other topic. The canvas draws it, and a
+    /// copy is given it, where nothing can look the note up.
+    func shownName(of topic: MapTopic) -> (name: String, isMissing: Bool)? {
+        guard let noteID = Self.noteID(of: topic) else { return nil }
+        guard let note = noteNamed(noteID) else { return ("Missing note", true) }
+        let name = note.title.isEmpty ? "Untitled" : note.title
+        return (note.icon.map { $0.isEmpty ? name : "\($0) \(name)" } ?? name, false)
+    }
+
     /// Where a topic's picture comes from.
     static func pictureSource(of topic: MapTopic) -> String? {
         topic.image?["attrs"]?["src"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
@@ -128,10 +139,8 @@ final class TopicMeasurer {
         func plain(_ string: String, _ color: NSColor) -> NSAttributedString {
             NSAttributedString(string: string, attributes: [.font: style.font, .foregroundColor: color, .paragraphStyle: paragraph])
         }
-        if let noteID = Self.noteID(of: topic) {
-            guard let note = noteNamed(noteID) else { return plain("Missing note", faint) }
-            let name = note.title.isEmpty ? "Untitled" : note.title
-            return plain(note.icon.map { $0.isEmpty ? name : "\($0) \(name)" } ?? name, ink)
+        if let shown = shownName(of: topic) {
+            return plain(shown.name, shown.isMissing ? faint : ink)
         }
         return plain(isRoot || level == .centre ? "Central topic" : "Topic", faint)
     }

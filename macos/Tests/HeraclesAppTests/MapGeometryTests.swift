@@ -398,6 +398,12 @@ struct MapGeometryTests {
             let place = try #require(drop?.place, "\(id)")
             var moved = map
             _ = moved.move([id], to: place)
+            // A main topic with no colour of its own is given one when it is
+            // put under the centre; nothing else changes.
+            if map.topic(id)?.parent == map.rootID {
+                #expect(moved.topic(id)?.color != nil, "\(id)")
+                moved.topics[id]?.color = map.topic(id)?.color
+            }
             #expect(moved == map, "\(id): \(place) gives \(moved.children(of: "c"))")
         }
     }

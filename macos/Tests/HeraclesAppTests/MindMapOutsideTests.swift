@@ -532,6 +532,122 @@ struct MindMapOutsideTests {
         #expect(board.string(forType: .string) == "b")
     }
 
+    // MARK: Colours, names and limits
+
+    @Test func whatComesToHangFromTheCentreGetsABranchColour() throws {
+        let json = mindMapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c", "color": "blue""#,
+            #""id": "b", "parent": "c", "color": "green""#, #""id": "b1", "parent": "b""#,
+        ])
+        let harness = harness(json)
+        defer { release(harness) }
+        let map = harness.map
+        let board = map.pasteboard
+        board.clearContents()
+        board.setString("One\nTwo\nThree", forType: .string)
+        map.select(["c"])
+        map.perform(.paste)
+        let pasted = harness.children("c").dropFirst(2)
+        #expect(pasted.map(harness.title) == ["One", "Two", "Three"])
+        #expect(pasted.map { map.document.topics[$0]?.color } == [.orange, .purple, .red])
+        map.undo()
+
+        // Under a topic that is not the centre, none.
+        map.select(["a"])
+        map.perform(.paste)
+        #expect(harness.children("a").count == 3)
+        #expect(harness.children("a").allSatisfy { map.document.topics[$0]?.color == nil })
+        map.undo()
+
+        // A deeper topic copied and pasted on the centre.
+        map.select(["b1"])
+        map.perform(.copy)
+        map.select(["c"])
+        map.perform(.paste)
+        let copy = try #require(map.selection.first)
+        #expect(map.document.topics[copy]?.parent == "c" && map.document.topics[copy]?.color != nil)
+        map.undo()
+
+        // A note dropped where it becomes a child of the centre.
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        clipboard.clearContents()
+        clipboard.setString("note-1", forType: .sidebarNote)
+        #expect(map.canvas.performDragOperation(drag(clipboard, at: harness.middle("c"), on: map)))
+        let note = try #require(map.selection.first)
+        #expect(map.document.topics[note]?.parent == "c" && map.document.topics[note]?.color != nil)
+    }
+
+    @Test func aNoteThatIsGoneIsCopiedAsTheMapShowsIt() throws {
+        let harness = harness(treeMap)
+        defer { release(harness) }
+        let map = harness.map
+        map.change { $0.update(["b"]) { $0.title = []; $0.href = "heracles://note/gone" } }
+        map.select(["b"])
+        map.perform(.copy)
+        #expect(map.pasteboard.string(forType: .string) == "Missing note")
+        #expect(map.pasteboard.string(forType: BlockEditorController.pasteboardType)?.contains("Missing note") == true)
+    }
+
+    @Test func noMoreThan20000LinesOfTextAreRead() throws {
+        let harness = harness(treeMap)
+        defer { release(harness) }
+        let map = harness.map
+        map.pasteboard.clearContents()
+        map.pasteboard.setString((1...20_050).map { "L\($0)" }.joined(separator: "\n"), forType: .string)
+        map.select(["b"])
+        map.perform(.paste)
+        let pasted = harness.children("b")
+        #expect(!pasted.isEmpty && pasted.count <= 20_000)
+        #expect(pasted.last.map(harness.title) == "L20000")
+        map.undo()
+        #expect(harness.children("b").isEmpty, "one step")
+    }
+
+    @Test func picturesThatCannotBeTakenPasteNothing() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let harness = harness(treeMap)
+        defer { release(harness) }
+        let map = harness.map
+        let large = folder.appendingPathComponent("Large.png")
+        #expect(FileManager.default.createFile(atPath: large.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: large)
+        try handle.truncate(atOffset: UInt64(MindMapController.largestPictureFile + 1))
+        try handle.close()
+        // As the Finder copies a file: the file, and its name as text.
+        map.pasteboard.clearContents()
+        map.pasteboard.writeObjects([large as NSURL])
+        map.pasteboard.setString("Large.png", forType: .string)
+        let before = map.document
+        map.select(["b"])
+        map.perform(.paste)
+        #expect(map.document == before, "not the file's name as a topic")
+    }
+
+    @Test func emptyTextIsNotOfferedAndAFailedPasteDoesNotMoveTheNextOn() throws {
+        let harness = harness(treeMap)
+        defer { release(harness) }
+        let map = harness.map
+        for empty in ["", "   \n\t \n"] {
+            map.pasteboard.clearContents()
+            map.pasteboard.setString(empty, forType: .string)
+            #expect(!map.canPerform(.paste), "\(empty.debugDescription)")
+        }
+
+        // A floating paste that lands nothing leaves the next where the first would be.
+        map.pasteboard.clearContents()
+        map.pasteboard.setString("Somewhere", forType: .string)
+        map.isEditable = false
+        map.select([])
+        map.paste(from: map.pasteboard)
+        map.isEditable = true
+        map.perform(.paste)
+        let first = try #require(map.selection.first)
+        let frame = harness.frame(first)
+        #expect(abs(frame.midX - map.visibleMap.midX) <= 1 && abs(frame.midY - map.visibleMap.midY) <= 1)
+    }
+
     @Test func nothingIsPastedOnATrashedMap() throws {
         let harness = harness(treeMap)
         defer { release(harness) }

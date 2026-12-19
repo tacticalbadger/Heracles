@@ -335,9 +335,7 @@ extension MindMapController {
 
     private func applyPicture(_ data: Data, mime: String, to id: String) {
         guard let source = host?.editorHost?.editor(askingEditor, storeImage: data, mime: mime) else { return }
-        let image = JSONValue.object([
-            "type": .string("image"), "attrs": .object(["src": .string(source), "alt": .null, "title": .null]),
-        ])
+        let image = Self.imageNode(source)
         changeForPanel { $0.update([id]) { $0.image = image } }
     }
 }

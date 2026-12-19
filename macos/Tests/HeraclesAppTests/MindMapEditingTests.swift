@@ -275,6 +275,38 @@ struct MindMapEditingTests {
         #expect(!centreAlone)
     }
 
+    @Test func aTopicThatComesToHangFromTheCentreGetsABranchColour() throws {
+        var map = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c", "color": "blue""#,
+            #""id": "b", "parent": "c", "color": "green""#, #""id": "a1", "parent": "a""#,
+            #""id": "a2", "parent": "a", "color": "red""#, #""id": "x", "parent": "b", "color": "teal""#,
+            #""id": "x1", "parent": "x""#, #""id": "x2", "parent": "x""#, #""id": "sx", "parent": "x", "summary": ["x1", "x2"]"#,
+        ]))
+        // A deeper topic with no colour of its own gets the next one.
+        let deeper = map.move(["a1"], to: .child(of: "c", at: nil, side: nil))
+        #expect(deeper)
+        #expect(map.topic("a1")?.color == .orange)
+        // One with a colour of its own keeps it.
+        let coloured = map.move(["a2"], to: .child(of: "c", at: nil, side: nil))
+        #expect(coloured)
+        #expect(map.topic("a2")?.color == .red)
+        // A main topic moved among the main topics keeps its own.
+        let among = map.move(["b"], to: .child(of: "c", at: 0, side: nil))
+        #expect(among)
+        #expect(map.children(of: "c").first == "b" && map.topic("b")?.color == .green)
+        // A main topic moved under another topic keeps its own.
+        let under = map.move(["b"], to: .child(of: "a", at: nil, side: nil))
+        #expect(under)
+        #expect(map.topic("b")?.color == .green)
+        // A summary's topic that comes with what it sums up gets none;
+        // those it sums up get one each, counted one after the other.
+        let summed = map.move(["x1", "x2"], to: .child(of: "c", at: nil, side: nil))
+        #expect(summed)
+        #expect(map.topic("sx")?.parent == "c" && map.topic("sx")?.summary == ["x1", "x2"])
+        #expect(map.topic("sx")?.color == nil)
+        #expect(map.topic("x1")?.color == .green && map.topic("x2")?.color == .purple, "green, which no main topic has now, first")
+    }
+
     @Test func aMoveUnderAParentThatIsNotThereChangesNothing() throws {
         var map = try read(fourInARow)
         let before = map
@@ -739,7 +771,7 @@ struct MindMapEditingTests {
         #expect(map.topic("n1")?.side == .left, "both take the side with fewer, counted without them")
         #expect(map.topic("n2")?.side == .left)
         #expect(map.topic("n1")?.color == .red, "a grafted topic keeps its colour")
-        #expect(map.topic("n2")?.color == nil)
+        #expect(map.topic("n2")?.color == .blue, "one with none gets a branch colour, as a main topic")
         let given = map.graft(copy, at: .child(of: "c", at: 0, side: .left), newID: counter.next)
         #expect(given.map { map.topic($0)?.side } == [.left, .left])
         #expect(map.children(of: "c").prefix(2) == ["n3", "n4"])

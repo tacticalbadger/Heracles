@@ -518,6 +518,17 @@ extension MindMapDocument {
             }
             insert(ids, under: parent, at: index)
             topics[parent]?.folded = false
+            // A topic that comes to hang from the centre is a main topic,
+            // and one with no colour of its own gets one as a new main
+            // topic does, whatever the centre's shape. Each is counted
+            // before the next is chosen, so several take different ones.
+            // A summary's topic gets none.
+            if parent == rootID {
+                for id in ids where topics[id]?.color == nil && topics[id]?.summary == nil {
+                    let color = branchColor()
+                    topics[id]?.color = color
+                }
+            }
         }
     }
 

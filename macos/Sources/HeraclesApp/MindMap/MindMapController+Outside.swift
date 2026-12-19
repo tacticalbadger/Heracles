@@ -47,10 +47,8 @@ extension MindMapController {
     private func namingNotes(in fragment: MindMapDocument) -> MindMapDocument {
         var named = fragment
         for (id, topic) in fragment.topics {
-            guard let noteID = TopicMeasurer.noteID(of: topic), let note = measurer.noteNamed(noteID) else { continue }
-            let name = note.title.isEmpty ? "Untitled" : note.title
-            let shown = note.icon.map { $0.isEmpty ? name : "\($0) \(name)" } ?? name
-            named.topics[id]?.title = MindMapDocument.inline(shown)
+            guard let shown = measurer.shownName(of: topic) else { continue }
+            named.topics[id]?.title = MindMapDocument.inline(shown.name)
         }
         return named
     }
@@ -74,10 +72,19 @@ extension MindMapController {
 
     /// Whether the clipboard holds anything a map takes: topics copied on a
     /// map, blocks copied in a page, text, or a picture.
+    /// Text that is empty or only white space pastes nothing, and is not offered.
     func canPaste(from pasteboard: NSPasteboard) -> Bool {
-        pasteboard.availableType(from: [Self.pasteboardType, BlockEditorController.pasteboardType, .string, .png, .tiff]) != nil
+        if pasteboard.availableType(from: [Self.pasteboardType, BlockEditorController.pasteboardType, .png, .tiff]) != nil
             || !BlockEditorController.imageFiles(on: pasteboard).isEmpty
+        {
+            return true
+        }
+        return pasteboard.string(forType: .string)?.contains(where: { !$0.isWhitespace }) == true
     }
+
+    /// The most lines of pasted text read, as an import stops at 20,000
+    /// topics: a paste has no other cap, and is made in one change.
+    static let longestPastedText = 20_000
 
     /// Paste as children of the one topic selected; with none or several,
     /// floating, the first in the middle of what is in view, or at `point`
@@ -96,14 +103,16 @@ extension MindMapController {
             }
             // Each paste of the same copy a little further on.
             let shift = point == nil ? CGFloat(floatingPastes) * Self.pasteOffset : 0
-            if point == nil { floatingPastes += 1 }
             let middle = point ?? CGPoint(x: visibleMap.midX, y: visibleMap.midY)
             let size = measurer.box(of: topic, level: .other, look: document.look).size
             place = .floating(CGPoint(x: (middle.x - size.width / 2 + shift).rounded(),
                                       y: (middle.y - size.height / 2 + shift).rounded()))
         }
         let grafted = graft(fragment, at: place)
-        if !grafted.isEmpty { select(Set(grafted)) }
+        guard !grafted.isEmpty else { return }
+        // Only a paste that landed moves the next one on.
+        if point == nil, case .floating = place { floatingPastes += 1 }
+        select(Set(grafted))
     }
 
     /// Paste floating at a point: the right-click menu's Paste on empty
@@ -132,6 +141,8 @@ extension MindMapController {
         }
         // A picture, unless what is copied is text that comes with one, as
         // the whiteboard and the page take it; picture files are pictures.
+        // Pictures none of which can be taken paste nothing: the text that
+        // comes with picture files is only their names.
         let files = BlockEditorController.imageFiles(on: pasteboard)
         if pasteboard.availableType(from: [.string]) == nil || !files.isEmpty {
             let images: [(Data, String)] = files.isEmpty
@@ -139,10 +150,24 @@ extension MindMapController {
                     image.data.count <= Self.largestPictureFile ? (image.data, image.mime) : nil
                 }
                 : files.compactMap(Self.pictureFile(at:))
-            if let pictures = pictureTopics(images) { return pictures }
+            return pictureTopics(images)
         }
-        if let text = pasteboard.string(forType: .string) { return topics(host?.mindMap(self, topicsOfText: text)) }
-        return nil
+        guard let text = pasteboard.string(forType: .string) else { return nil }
+        return topics(host?.mindMap(self, topicsOfText: Self.firstLines(of: text)))
+    }
+
+    /// The text's first lines, as many as are read.
+    static func firstLines(of text: String) -> String {
+        var count = 0
+        var end = text.endIndex
+        for index in text.indices where text[index].isNewline {
+            count += 1
+            if count == longestPastedText {
+                end = index
+                break
+            }
+        }
+        return String(text[..<end])
     }
 
     // MARK: Duplicate

@@ -126,6 +126,8 @@ final class MindMapController: NSObject {
     @ObservationIgnored var isSyncingTitle = false
     /// The centre has been given a title once, and the host told so.
     @ObservationIgnored var centreWasTitled = false
+    /// The text view gave the keyboard to something else, which keeps it.
+    @ObservationIgnored var isLosingKeyboard = false
     /// Space is held: a drag moves the canvas.
     @ObservationIgnored var isSpaceDown = false
 
@@ -227,6 +229,7 @@ final class MindMapController: NSObject {
     /// step.
     func change(_ work: (inout MindMapDocument) -> Void) {
         guard isEditable else { return }
+        if typing != nil, typingOwnsStep, changeUnderNewTopic(work) { return }
         // What was typed so far is a step before this one, so that undoing
         // this leaves the typing.
         commitTyping()
@@ -238,6 +241,25 @@ final class MindMapController: NSObject {
         // Typing goes on from the map as it now is.
         if typing != nil { typingBefore = document }
         afterChange()
+    }
+
+    /// A change made while the caret is in a topic just made, whose step
+    /// is still the last: the change is made a step of its own before that
+    /// one, so that the topic and its title stay one step, undone first,
+    /// and a topic left empty can still be taken away with no trace.
+    /// False when that step is not there to work under.
+    private func changeUnderNewTopic(_ work: (inout MindMapDocument) -> Void) -> Bool {
+        guard hasBegunStep, let bare = history.undo(from: document) else { return false }
+        history.forgetRedo()
+        var changedBare = bare
+        work(&changedBare)
+        let before = document
+        work(&document)
+        if changedBare != bare { history.record(bare) }
+        history.record(changedBare)
+        hasBegunStep = true
+        if document != before { afterChange() }
+        return true
     }
 
     /// The map was changed. Make everything else match, and say so.
@@ -313,9 +335,12 @@ final class MindMapController: NSObject {
 
     func undo() {
         guard isEditable else { return }
-        // The typing is ended first, and is then the step undone if it
-        // changed the title, so that nothing is left half done.
-        endTyping()
+        // With the caret in a title, its own history first, whatever the
+        // route: one rule for Command-Z, the Edit menu and the bar.
+        if typing != nil {
+            undoInTitle()
+            return
+        }
         guard let before = history.undo(from: document) else { return }
         hasBegunStep = false
         document = before
@@ -324,7 +349,10 @@ final class MindMapController: NSObject {
 
     func redo() {
         guard isEditable else { return }
-        endTyping()
+        if typing != nil {
+            redoInTitle()
+            return
+        }
         guard let after = history.redo(from: document) else { return }
         hasBegunStep = false
         document = after

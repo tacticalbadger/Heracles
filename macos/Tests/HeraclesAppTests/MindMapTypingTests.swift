@@ -203,6 +203,12 @@ struct MindMapTypingTests {
         let other = typing(in: "b")
         other.type(" [] ")
         #expect(other.title("b") == "b [] " && other.map.document.topics["b"]?.check == nil)
+        // Nor in a topic that has one already: the brackets stay words.
+        harness.press(escapeKey)
+        harness.key(36, "\r", .command)
+        for _ in 0..<4 { harness.press(#selector(NSResponder.deleteBackward(_:))) }
+        harness.type("[] ")
+        #expect(harness.title(made) == "[] " && harness.map.document.topics[made]?.check == .todo)
     }
 
     @Test func theTitleIsInTheDocumentAtEveryKeystroke() throws {
@@ -236,11 +242,46 @@ struct MindMapTypingTests {
         #expect(map.typing == nil, "then the typing ends")
         #expect(map.document.topics["a"]?.folded == false, "and the map's step before is undone")
         #expect(harness.title("b") == "b")
-        // Shift-Command-Z with nothing to redo in a title does nothing.
+        // Shift-Command-Z with nothing to redo in a title ends the typing
+        // and redoes the map's step, while nothing has been typed since
+        // the caret arrived.
         map.select(["b"])
         harness.key(36, "\r", .command)
         harness.commandZ(shift: true)
-        #expect(map.document.topics["a"]?.folded == false && map.typing == "b")
+        #expect(map.document.topics["a"]?.folded == true && map.typing == nil)
+        #expect(harness.window.firstResponder === map.canvas)
+        // The Edit menu's Redo says so too.
+        map.undo()
+        map.select(["b"])
+        harness.key(36, "\r", .command)
+        let redo = NSMenuItem(title: "Redo", action: #selector(TopicTextView.redo(_:)), keyEquivalent: "")
+        #expect(map.textView.validateUserInterfaceItem(redo))
+        // Once something is typed, the map's redo is gone: it would write over it.
+        harness.type("x")
+        #expect(!map.textView.validateUserInterfaceItem(redo))
+    }
+
+    @Test func undoFromTheMenuWhileTypingDoesWhatCommandZDoes() throws {
+        let harness = MapHarness(newMap)
+        let map = harness.map
+        map.select(["c"])
+        harness.key(48, "\t")
+        let a = try #require(map.typing)
+        harness.type("A")
+        harness.press(returnKey)
+        #expect(harness.children("c").count == 2)
+        map.perform(.undo)
+        #expect(harness.children("c") == [a], "only the empty topic is taken away")
+        #expect(harness.title(a) == "A" && map.selection == [a] && map.typing == nil)
+        map.perform(.undo)
+        #expect(harness.children("c").isEmpty, "A goes with its title, as one step")
+        // In an old title the title's own history comes first, as it does for Command-Z.
+        let old = typing(in: "b")
+        old.type("x")
+        old.map.perform(.undo)
+        #expect(old.title("b") == "b" && old.map.typing == "b")
+        old.map.undo()
+        #expect(old.map.typing == nil && old.title("b") == "b")
     }
 
     @Test func theTopicBeingTypedInStaysWhereItIsOnTheScreen() throws {
@@ -374,19 +415,133 @@ struct MindMapTypingTests {
         #expect(harness.title("b") == "b")
     }
 
+    @Test func changingTheLookWhileTypingInANewEmptyTopicLeavesNoEmptyTopicBehind() throws {
+        let harness = MapHarness(treeMap)
+        let map = harness.map
+        map.select(["b"])
+        harness.key(48, "\t")
+        let made = try #require(map.typing)
+        map.change { $0.look = .bold }
+        #expect(map.typing == made && map.document.look == .bold)
+        harness.press(escapeKey)
+        #expect(map.document.topics[made] == nil && map.document.look == .bold)
+        map.undo()
+        #expect(map.document.topics[made] == nil && map.document.look == .classic, "the look, and no empty topic")
+        #expect(!map.canUndo)
+
+        // Ended with a title: the topic and its title are undone first, then the look.
+        map.select(["b"])
+        harness.key(48, "\t")
+        let titled = try #require(map.typing)
+        harness.type("x")
+        map.change { $0.look = .soft }
+        harness.type("y")
+        harness.press(escapeKey)
+        #expect(harness.title(titled) == "xy")
+        map.undo()
+        #expect(map.document.topics[titled] == nil && map.document.look == .soft)
+        map.undo()
+        #expect(map.document.look == .classic && map.document.topics[titled] == nil)
+        #expect(!map.canUndo)
+    }
+
+    @Test func changingTheShapeWhileTypingKeepsWhatWasTyped() throws {
+        let harness = typing(in: "b")
+        let map = harness.map
+        harness.type("x")
+        map.change { $0.update(["c"]) { $0.structure = .org } }
+        #expect(map.typing == "b" && map.textView.string == "bx" && harness.title("b") == "bx")
+        let box = try #require(map.box(of: "b"))
+        let frame = harness.frame("b")
+        #expect(map.textView.frame.origin == CGPoint(x: frame.minX + box.text.minX, y: frame.minY + box.text.minY),
+                "the text view went with its topic")
+        harness.type("y")
+        #expect(harness.title("b") == "bxy" && map.document.structure(of: "c") == .org)
+    }
+
+    @Test func theArrowKeysInATitleMoveTheCaretAndNotTheSelection() throws {
+        let harness = typing(in: "b")
+        let map = harness.map
+        harness.type("cd")
+        harness.press(#selector(NSResponder.moveLeft(_:)))
+        harness.press(#selector(NSResponder.moveLeft(_:)))
+        #expect(map.textView.selectedRange() == NSRange(location: 1, length: 0))
+        harness.type("!")
+        #expect(harness.title("b") == "b!cd")
+        // Up and down on the one line go to its ends, and never to a sibling.
+        harness.press(#selector(NSResponder.moveUp(_:)))
+        #expect(map.textView.selectedRange() == NSRange(location: 0, length: 0))
+        harness.press(#selector(NSResponder.moveDown(_:)))
+        #expect(map.textView.selectedRange() == NSRange(location: 4, length: 0))
+        #expect(map.selection == ["b"] && map.typing == "b")
+    }
+
+    @Test func aHeldTabOrReturnMakesOneTopic() throws {
+        let harness = MapHarness(treeMap)
+        let map = harness.map
+        map.select(["b"])
+        let repeated = harness.keyEvent(48, "\t", [])
+        let held = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: harness.window.windowNumber, context: nil,
+            characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: true, keyCode: 48)!
+        _ = map.keyDown(repeated)
+        let made = try #require(map.typing)
+        // Repeats reach the text view, which makes nothing of them.
+        for _ in 0..<5 { map.textView.keyDown(with: held) }
+        let heldReturn = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: harness.window.windowNumber, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: true, keyCode: 36)!
+        for _ in 0..<5 { map.textView.keyDown(with: heldReturn) }
+        #expect(harness.children("b") == [made] && harness.children(made).isEmpty && map.typing == made)
+        // A press that is not a repeat does make one.
+        map.textView.keyDown(with: repeated)
+        #expect(harness.children(made).count == 1)
+        // Nor with no caret.
+        harness.press(escapeKey)
+        map.select(["d"])
+        let used = map.keyDown(held)
+        #expect(used)
+        #expect(harness.children("d").isEmpty && map.typing == nil)
+    }
+
+    @Test func theKeyboardTakenElsewhereEndsTheTyping() throws {
+        let harness = typing(in: "b")
+        let map = harness.map
+        let pane = NSView(frame: harness.window.contentView?.frame ?? .zero)
+        let other = KeyboardTaker(frame: NSRect(x: 0, y: 0, width: 50, height: 50))
+        harness.window.contentView = pane
+        pane.addSubview(map.scrollView)
+        pane.addSubview(other)
+        harness.window.makeFirstResponder(map.textView)
+        #expect(harness.window.firstResponder === map.textView)
+        harness.type("x")
+        harness.window.makeFirstResponder(other)
+        #expect(map.typing == nil && map.textView.isHidden)
+        #expect(harness.title("b") == "bx")
+        #expect(harness.window.firstResponder === other, "the canvas does not take it back")
+        map.undo()
+        #expect(harness.title("b") == "b", "the typing was closed as a step")
+    }
+
     @Test func undoWhileTypingKeepsNothingHalfDone() throws {
         let harness = typing(in: "b")
         let map = harness.map
         harness.type("x")
         map.perform(.undo)
+        #expect(map.typing == "b" && harness.title("b") == "b", "the title's own history first")
+        map.perform(.redo)
+        #expect(harness.title("b") == "bx" && map.typing == "b")
+        harness.press(escapeKey)
+        map.perform(.undo)
         #expect(map.typing == nil && map.textView.isHidden)
-        #expect(harness.title("b") == "b")
+        #expect(harness.title("b") == "b", "the typing was one step")
         map.perform(.redo)
         #expect(harness.title("b") == "bx")
         // A topic just made, with its title, goes in one undo.
         map.select(["b"])
         harness.key(48, "\t")
         harness.type("y")
+        harness.press(escapeKey)
         map.undo()
         #expect(harness.children("b").isEmpty && map.typing == nil)
     }
@@ -411,4 +566,9 @@ struct MindMapTypingTests {
         #expect(harness.map.typing == nil && harness.map.textView.isHidden)
         #expect(harness.title("a") == "a")
     }
+}
+
+/// A view that takes the keyboard, standing in for another pane.
+final class KeyboardTaker: NSView {
+    override var acceptsFirstResponder: Bool { true }
 }

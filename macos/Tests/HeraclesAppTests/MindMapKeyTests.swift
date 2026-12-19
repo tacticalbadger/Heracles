@@ -277,8 +277,29 @@ struct MindMapKeyTests {
         #expect(!harness.map.isSpaceDown)
     }
 
+    @Test func aSlashWithNoCaretDoesNothingYet() throws {
+        let harness = MapHarness(treeMap)
+        harness.map.select(["b"])
+        let used = harness.key(44, "/")
+        #expect(!used)
+        #expect(harness.map.typing == nil && harness.title("b") == "b")
+    }
+
+    @Test func optionSpaceIsNotTyping() throws {
+        let harness = MapHarness(treeMap)
+        harness.map.select(["b"])
+        let used = harness.key(49, "\u{A0}", .option)
+        #expect(!used)
+        #expect(harness.map.typing == nil && harness.title("b") == "b" && !harness.map.isSpaceDown)
+    }
+
     @Test func commandASelectsEveryTopicThatShows() throws {
         let harness = MapHarness(tripMap())
+        // By the character, wherever the keyboard has it.
+        let used = harness.key(12, "a", .command)
+        #expect(used)
+        #expect(harness.map.selection == Set(harness.map.layout.order))
+        harness.map.select([])
         harness.map.perform(.selectAll)
         #expect(harness.map.selection == Set(harness.map.layout.order))
         #expect(!harness.map.selection.contains("d1"), "folded away")

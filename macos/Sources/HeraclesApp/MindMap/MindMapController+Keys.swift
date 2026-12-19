@@ -11,6 +11,9 @@ extension MindMapController {
         // With the caret in a title every key is the text view's.
         guard typing == nil else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        // Held down, the keys that make a topic would make one at every
+        // repeat: a topic is made for each press.
+        if event.isARepeat, [36, 48, 76].contains(event.keyCode) { return true }
         switch (event.keyCode, modifiers) {
         case (48, []):  // Tab
             return performIfPossible(.addChild)
@@ -35,11 +38,16 @@ extension MindMapController {
         case (49, []), (49, [.shift]):  // Space, held: a drag moves the canvas
             isSpaceDown = true
             return true
-        case (0, [.command]):  // A
-            perform(.selectAll)
-            return true
+        case (49, _):
+            // Space with Option or another key is no character a title
+            // begins with: Option-Space is a no-break space.
+            return false
         default:
             break
+        }
+        if modifiers == [.command], event.charactersIgnoringModifiers?.lowercased() == "a" {
+            perform(.selectAll)
+            return true
         }
         if modifiers == [.command], event.charactersIgnoringModifiers == "/" {
             return performIfPossible(.fold)
@@ -129,7 +137,7 @@ extension MindMapController {
         case .undo:
             return canUndo || typing != nil
         case .redo:
-            return canRedo
+            return canRedo || (typing != nil && typingUndoManager.canRedo)
         // Task 13: duplicate, copy, cut and paste are the clipboard's.
         // Task 15: relationship, boundary, summary, checkbox, marker,
         // label, link, picture, note, color, shape and look.
@@ -152,6 +160,10 @@ extension MindMapController {
             // The view only, which a title being typed stays through.
             break
         case .editTitle:
+            break
+        case .undo, .redo:
+            // With the caret in a title, the title's own history first:
+            // the same whatever the route.
             break
         default:
             // Everything else is done to the map with no caret in it.

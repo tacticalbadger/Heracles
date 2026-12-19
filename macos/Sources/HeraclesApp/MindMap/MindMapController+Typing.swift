@@ -224,7 +224,9 @@ extension MindMapController {
         // Given back before the view is hidden, which would leave the
         // window with no one to type to. Only taken from the text view:
         // the keyboard somewhere else stays there.
-        if let window = canvas.window, window.firstResponder === textView { window.makeFirstResponder(canvas) }
+        if !isLosingKeyboard, let window = canvas.window, window.firstResponder === textView {
+            window.makeFirstResponder(canvas)
+        }
         textView.isHidden = true
         canvas.needsDisplay = true
     }
@@ -294,9 +296,11 @@ extension MindMapController {
                 text = result.text
                 caret = result.caret
                 closed = result.mark
-            } else if typed == " ", document.topics[id] != nil, text.string == "[] " || text.string == "[ ] " {
+            } else if typed == " ", document.topics[id] != nil, document.topics[id]?.check == nil,
+                text.string == "[] " || text.string == "[ ] "
+            {
                 // A checkbox, typed at the start of a title with nothing
-                // else in it yet.
+                // else in it yet. A topic with one already keeps the words.
                 text = RichText()
                 caret = 0
                 checkbox = true
@@ -364,10 +368,11 @@ extension MindMapController {
 
     // MARK: Undo in a title
 
-    /// Command-Z with the caret in a title: the typing there while there is
-    /// any, and then the typing ends, keeping what is left, and the map's
-    /// step before is undone. A topic just made and left empty is taken
-    /// away by that ending, which is the undoing.
+    /// Undo with the caret in a title, by whatever route it comes: the
+    /// typing there while there is any; then the typing ends, keeping what
+    /// is left, and the map's step before is undone. A topic just made and
+    /// left empty is taken away by that ending, which is the undoing, and
+    /// nothing more is.
     func undoInTitle() {
         if typingUndoManager.canUndo {
             typingUndoManager.undo()
@@ -379,12 +384,29 @@ extension MindMapController {
         undo()
     }
 
-    /// Shift-Command-Z with the caret in a title redoes the typing there,
-    /// and nothing else.
+    /// Redo with the caret in a title: the typing there while there is any,
+    /// and then the typing ends and the map's step is redone. Typing
+    /// forgets the map's redo, so that is only there while nothing has been
+    /// typed since the caret arrived.
     func redoInTitle() {
-        guard typingUndoManager.canRedo else { return }
-        typingUndoManager.redo()
-        titleDidChange()
+        if typingUndoManager.canRedo {
+            typingUndoManager.redo()
+            titleDidChange()
+            return
+        }
+        guard !finishTyping(removingEmptyNew: true) else { return }
+        redo()
+    }
+
+    /// The text view lost the keyboard to something else: another pane,
+    /// the sidebar, a field. The typing ends as Escape ends it, and the
+    /// keyboard stays where it went.
+    func textViewLostKeyboard() {
+        // The map ending the typing itself has taken the caret first.
+        guard typing != nil else { return }
+        isLosingKeyboard = true
+        endTyping()
+        isLosingKeyboard = false
     }
 
     // MARK: Keys with the caret in a title

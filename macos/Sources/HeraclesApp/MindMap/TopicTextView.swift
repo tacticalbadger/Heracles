@@ -69,6 +69,20 @@ final class TopicTextView: NSTextView {
 
     // MARK: Keys and commands
 
+    override func keyDown(with event: NSEvent) {
+        // Held down, Tab and Return would make a topic at every repeat.
+        if event.isARepeat, [36, 48, 76].contains(event.keyCode) { return }
+        super.keyDown(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        // The keyboard went somewhere else: the typing ends as Escape
+        // ends it. The map ending it itself is not told again.
+        if resigned { owner?.textViewLostKeyboard() }
+        return resigned
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // Every view in the window is offered a key equivalent. Only the
         // one being typed in answers.
@@ -104,7 +118,7 @@ final class TopicTextView: NSTextView {
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {
         case #selector(undo(_:)): return (undoManager?.canUndo ?? false) || (owner?.canUndo ?? false)
-        case #selector(redo(_:)): return undoManager?.canRedo ?? false
+        case #selector(redo(_:)): return (undoManager?.canRedo ?? false) || (owner?.canRedo ?? false)
         default: return super.validateUserInterfaceItem(item)
         }
     }

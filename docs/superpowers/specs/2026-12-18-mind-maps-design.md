@@ -430,8 +430,12 @@ things.
   magnified with the map. It is the editor a page has, set up as a
   whiteboard's card is, as tall as its text up to 420 points and
   scrolling inside itself past that. It follows its topic as the map is
-  scrolled and zoomed. Escape, or a click anywhere else, closes it. A
-  note with nothing in it is no note.
+  scrolled and zoomed, and closes when its topic goes out of sight.
+  Escape, or a click anywhere else, closes it: on the map, in the
+  sidebar, in another pane. The editor's own menus and fields are part
+  of the note, and another app coming forward closes nothing. A click
+  on a note's sign opens the note, and a click on the sign of the open
+  note closes it. A note with nothing in it is no note.
 - **A link** is opened by a click on its sign beside the title, and a
   link to a note with Command held opens it in a pane beside the map.
   A topic that only stands for a note, with no title of its own, opens

@@ -312,7 +312,7 @@ struct SidebarOutlineMenuTests {
 
         let menu = try #require(harness.controller.menu(for: try harness.item(.tree, harness.travel)))
         #expect(titles(menu) == [
-            "New Page Inside", "New To-Do List Inside", "New Whiteboard Inside", "—", "Rename…", "Duplicate", "Add to Favorites",
+            "New Page Inside", "New To-Do List Inside", "New Whiteboard Inside", "New Mind Map Inside", "—", "Rename…", "Duplicate", "Add to Favorites",
             "Copy Link", "Move to Notebook", "—", "Archive", "Move to Trash",
         ])
         // The notebooks to move to are a menu of their own.

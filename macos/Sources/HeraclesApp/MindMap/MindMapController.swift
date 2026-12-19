@@ -457,6 +457,13 @@ final class MindMapController: NSObject {
         host?.mindMapDidFocus(self)
     }
 
+    /// The text view a title is typed in took the keyboard: the map is
+    /// about to be worked on, as when the canvas takes it.
+    func titleDidFocus() {
+        host?.mindMapWillBeUsed(self)
+        host?.mindMapDidFocus(self)
+    }
+
     /// The map's window became the one the keyboard goes to. The map may
     /// have had the keyboard in it all along, so nothing else says that it
     /// is about to be worked on.

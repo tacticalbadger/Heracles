@@ -211,6 +211,21 @@ extension MindMapController {
         return false
     }
 
+    /// The document to store. A topic just made whose title is still empty
+    /// is left out: ending the typing would take it away, and a save made
+    /// while the caret rests in it must not keep what the map will not.
+    var jsonToSave: String {
+        guard let id = typing, typingIsNew, let topic = document.topics[id], topic.title.isEmpty else { return json }
+        var kept = document
+        // A parent just made over a topic leaves that topic where it was.
+        if document.childOrder[id]?.isEmpty == false {
+            kept.removeKeepingChildren([id])
+        } else {
+            kept.remove([id])
+        }
+        return kept.json
+    }
+
     /// Take the caret away and change nothing in the map: for a map about
     /// to be replaced, or a title that has gone.
     func stopTyping() {

@@ -97,6 +97,21 @@ extension MindMapController {
         return id
     }
 
+    /// The topic whose shape the Shape menu sets: the one topic selected,
+    /// or the centre with nothing selected. `nil` with more than one, or
+    /// with something that is not a topic.
+    var shapeTarget: String? {
+        if selection.isEmpty { return document.rootID }
+        return selectedTopic
+    }
+
+    /// The shape the Shape menu ticks: the map's for the centre, and a
+    /// branch's own, `nil` for one that takes the map's.
+    var currentShape: MapStructure? {
+        guard let id = shapeTarget else { return nil }
+        return id == document.rootID ? document.structure(of: id) : document.topics[id]?.structure
+    }
+
     private var selectedTopics: [String] {
         layout.order.filter(selection.contains)
     }
@@ -138,9 +153,17 @@ extension MindMapController {
             return canUndoNow
         case .redo:
             return canRedoNow
-        // Task 13: duplicate, copy, cut and paste are the clipboard's.
+        case .look:
+            return true
+        case .shape(let shape):
+            // A branch's own shape is taken away; the map always has one.
+            guard let id = shapeTarget else { return false }
+            return shape != nil || id != document.rootID
+        case .color:
+            return selection.contains { document.topics[$0] != nil }
+        // Task 17: duplicate, copy, cut and paste are the clipboard's.
         // Task 15: relationship, boundary, summary, checkbox, marker,
-        // label, link, picture, note, color, shape and look.
+        // label, link, picture and note.
         // Task 18: showBranchOnly, showWholeMap, outline and find.
         // Task 19: the three exports.
         default:
@@ -164,6 +187,10 @@ extension MindMapController {
         case .undo, .redo:
             // With the caret in a title, the title's own history first:
             // the same whatever the route.
+            break
+        case .look, .shape, .color:
+            // Chosen while a title has the caret, the typing goes on:
+            // `change` makes what was typed a step of its own first.
             break
         default:
             // Everything else is done to the map with no caret in it.
@@ -210,6 +237,14 @@ extension MindMapController {
             change { $0.foldAll() }
         case .unfoldAll:
             change { $0.unfoldAll() }
+        case .look(let look):
+            change { $0.look = look }
+        case .shape(let shape):
+            guard let id = shapeTarget else { return }
+            change { $0.update([id]) { $0.structure = shape } }
+        case .color(let color):
+            let topics = Set(selection.filter { document.topics[$0] != nil })
+            change { $0.update(topics) { $0.color = color } }
         case .zoomIn:
             viewport.zoomIn()
         case .zoomOut:

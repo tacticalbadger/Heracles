@@ -75,6 +75,14 @@ final class TopicTextView: NSTextView {
         super.keyDown(with: event)
     }
 
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        // Another view of the map hands over what it holds before anything
+        // is typed here.
+        if became { owner?.titleDidFocus() }
+        return became
+    }
+
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         // The keyboard went somewhere else: the typing ends as Escape

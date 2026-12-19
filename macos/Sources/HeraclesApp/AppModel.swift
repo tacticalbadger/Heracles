@@ -3,7 +3,8 @@ import HeraclesCore
 import Observation
 
 /// Something that holds work the library does not have yet: the editor of
-/// a page, or a whiteboard. The app waits for each before it quits.
+/// a page, a whiteboard, or a mind map. The app waits for each before it
+/// quits.
 @MainActor
 protocol Flushable: AnyObject {
     /// Save, and wait for any save still on its way.

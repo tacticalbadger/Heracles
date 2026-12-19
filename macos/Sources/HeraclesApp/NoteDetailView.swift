@@ -70,8 +70,7 @@ struct NoteDetailView: View {
             } else if note.kind == .whiteboard {
                 WhiteboardNoteView(note: note, workspace: workspace, leafID: leafID)
             } else if note.kind == .mindMap {
-                // Never the page editor: the map's own view comes later.
-                Color.clear
+                MindMapNoteView(note: note, workspace: workspace, leafID: leafID)
             } else {
                 NoteEditor(
                     noteID: note.id, editable: !note.trashed,
@@ -121,7 +120,8 @@ struct NoteDetailView: View {
         }
     }
 
-    /// A board is as wide as its pane, and so are a PDF and a whiteboard.
+    /// A board is as wide as its pane, and so are a PDF, a whiteboard and a
+    /// mind map.
     /// A page keeps to a line's width.
     private var isWide: Bool { note.kind != .page && note.kind != .section && note.kind != .notebook }
 }

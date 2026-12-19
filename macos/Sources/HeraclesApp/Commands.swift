@@ -24,6 +24,7 @@ struct HeraclesCommands: Commands {
             Button("New To-Do List") { workspace?.createNote(.todoList) }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             Button("New Whiteboard") { workspace?.createNote(.whiteboard) }
+            Button("New Mind Map") { workspace?.createNote(.mindMap) }
             Button("New Notebook") { workspace?.createNote(.notebook) }
             Divider()
             // The library's one GitHub board: opened, and made the first time.
@@ -59,11 +60,22 @@ struct HeraclesCommands: Commands {
                 .disabled(workspace?.whiteboardState?.can.contains("exportPDF") != true)
             Button("Export Whiteboard as PNG…") { workspace?.send(.exportPNG) }
                 .disabled(workspace?.whiteboardState?.can.contains("exportPNG") != true)
+            Button("Export Mind Map as PDF…") { workspace?.send(MapCommand.exportPDF) }
+                .disabled(workspace?.mindMapState?.can.contains(MapCommand.exportPDF.name) != true)
+            Button("Export Mind Map as PNG…") { workspace?.send(MapCommand.exportPNG) }
+                .disabled(workspace?.mindMapState?.can.contains(MapCommand.exportPNG.name) != true)
+            Button("Export Mind Map as OPML…") { workspace?.send(MapCommand.exportOPML) }
+                .disabled(workspace?.mindMapState?.can.contains(MapCommand.exportOPML.name) != true)
         }
         CommandGroup(after: .textEditing) {
+            // Command-F, except while a mind map has the keyboard: there it
+            // is Find in Mind Map's.
             Button("Find in PDF…") { workspace?.findInPDF() }
-                .keyboardShortcut("f")
+                .keyboardShortcut(Self.findsInTheMap(with: workspace?.mindMapState) ? nil : KeyboardShortcut("f"))
                 .disabled(workspace?.activeNote?.kind != .pdf)
+            Button("Find in Mind Map…") { workspace?.send(MapCommand.find) }
+                .keyboardShortcut(Self.findsInTheMap(with: workspace?.mindMapState) ? KeyboardShortcut("f") : nil)
+                .disabled(workspace?.mindMapState?.can.contains(MapCommand.find.name) != true)
         }
         CommandMenu("Note") {
             Group {
@@ -71,12 +83,14 @@ struct HeraclesCommands: Commands {
                     workspace?.toggleFavoriteActive()
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
-                // Command-D, except while a whiteboard has the keyboard: there
-                // it duplicates what is selected on the board, from the
-                // Whiteboard menu, and this copies the whole note by a
-                // choice from the menu only.
+                // Command-D, except while a whiteboard or a mind map has the
+                // keyboard: there it duplicates what is selected, from the
+                // Whiteboard or the Mind Map menu, and this copies the whole
+                // note by a choice from the menu only.
                 Button("Duplicate") { workspace?.duplicateActive() }
-                    .keyboardShortcut(Self.duplicatesTheNote(with: workspace?.whiteboardState) ? KeyboardShortcut("d") : nil)
+                    .keyboardShortcut(
+                        Self.duplicatesTheNote(with: workspace?.whiteboardState, map: workspace?.mindMapState)
+                            ? KeyboardShortcut("d") : nil)
                     .disabled(workspace?.activeNote?.kind == .githubBoard)
                 Button("Copy Link") { workspace?.copyLinkToActive() }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
@@ -130,20 +144,27 @@ struct HeraclesCommands: Commands {
             Menu("Table") { tableItems(BlockEditorController.tableMenu) }
         }
         CommandMenu("Whiteboard") { boardItems(workspace?.whiteboardState) }
+        CommandMenu("Mind Map") { mapItems(workspace?.mindMapState) }
         CommandGroup(after: .sidebar) {
-            // A whiteboard's zoom.
-            Button("Zoom In") { workspace?.send(.zoomIn) }
+            // A mind map's other view. Its key only while a map has the
+            // keyboard, so that none is taken from anything else.
+            let map = workspace?.mindMapState
+            Toggle("as Outline", isOn: Binding(get: { map?.isOutline ?? false }, set: { workspace?.send(MapCommand.outline($0)) }))
+                .keyboardShortcut(map != nil ? KeyboardShortcut("o", modifiers: [.command, .shift]) : nil)
+                .disabled(map?.can.contains(MapCommand.outline(!(map?.isOutline ?? false)).name) != true)
+            // A whiteboard's zoom, or a mind map's.
+            Button("Zoom In") { workspace?.zoom(.zoomIn, .zoomIn) }
                 .keyboardShortcut("=")
-                .disabled(workspace?.whiteboardState == nil)
-            Button("Zoom Out") { workspace?.send(.zoomOut) }
+                .disabled(workspace?.whiteboardState == nil && map == nil)
+            Button("Zoom Out") { workspace?.zoom(.zoomOut, .zoomOut) }
                 .keyboardShortcut("-")
-                .disabled(workspace?.whiteboardState == nil)
-            Button("Actual Size") { workspace?.send(.actualSize) }
+                .disabled(workspace?.whiteboardState == nil && map == nil)
+            Button("Actual Size") { workspace?.zoom(.actualSize, .actualSize) }
                 .keyboardShortcut("0")
-                .disabled(workspace?.whiteboardState == nil)
-            Button("Zoom to Fit") { workspace?.send(.zoomToFit) }
+                .disabled(workspace?.whiteboardState == nil && map == nil)
+            Button("Zoom to Fit") { workspace?.zoom(.zoomToFit, .zoomToFit) }
                 .keyboardShortcut("9")
-                .disabled(workspace?.whiteboardState == nil)
+                .disabled(workspace?.whiteboardState == nil && map == nil)
             Divider()
             Button("Split Right") { workspace?.splitFocused(.right) }
                 .keyboardShortcut("\\")
@@ -159,9 +180,15 @@ extension HeraclesCommands {
     static let boardTools: [(title: String, tool: BoardTool)] = BoardTool.all.map { ($0.title, $0) }
 
     /// Whether Command-D is the note's: everywhere but with a whiteboard
-    /// in the pane that has the keyboard.
-    static func duplicatesTheNote(with board: WhiteboardState?) -> Bool {
-        board == nil
+    /// or a mind map in the pane that has the keyboard.
+    static func duplicatesTheNote(with board: WhiteboardState?, map: MindMapState? = nil) -> Bool {
+        board == nil && map == nil
+    }
+
+    /// Whether Command-F is Find in Mind Map's: while a mind map has the
+    /// keyboard. Everywhere else it is Find in PDF's.
+    static func findsInTheMap(with map: MindMapState?) -> Bool {
+        map != nil
     }
 
     /// The Whiteboard menu. Its items act on the board in the pane with
@@ -204,6 +231,70 @@ extension HeraclesCommands {
             Button("None") { workspace?.send(.heads(BoardHeads.none)) }
         }
         .disabled(!can(.heads(.end)))
+    }
+
+    /// The Mind Map menu, in the order the design lists it. Its items act
+    /// on the map in the pane with the keyboard, and are greyed out when
+    /// that pane shows none. Their keys are given only while a map has the
+    /// keyboard, so that none is taken from a page.
+    @ViewBuilder
+    func mapItems(_ state: MindMapState?) -> some View {
+        let can = { (command: MapCommand) in state?.can.contains(command.name) ?? false }
+        let item = { (title: String, command: MapCommand) in
+            Button(title) { workspace?.send(command) }
+                .disabled(!can(command))
+        }
+        // Tab is the canvas's: Add Child has no key here.
+        item("Add Child", .addChild)
+        item("Add Sibling", .addSibling)
+        item("Add Parent", .addParent)
+        item("Edit Title", .editTitle)
+            .keyboardShortcut(state != nil ? KeyboardShortcut(.return) : nil)
+        item("Delete Topic Only", .deleteTopicOnly)
+        item("Duplicate", .duplicate)
+            .keyboardShortcut(state != nil ? KeyboardShortcut("d") : nil)
+        Divider()
+        item("Relationship", .relationship)
+            .keyboardShortcut(state != nil ? KeyboardShortcut("l") : nil)
+        item("Boundary", .boundary)
+        item("Summary", .summary)
+        Divider()
+        item("Checkbox", .checkbox)
+        item("Marker…", .marker)
+        item("Label…", .label)
+        item("Link…", .link)
+        item("Picture…", .picture)
+        item("Note", .note)
+        Divider()
+        Menu("Colour") {
+            ForEach(BoardColor.allCases, id: \.self) { color in
+                Button(color.title) { workspace?.send(MapCommand.color(color)) }
+            }
+            Divider()
+            Button("None") { workspace?.send(MapCommand.color(nil)) }
+        }
+        .disabled(!can(.color(nil)))
+        Menu("Shape") {
+            ForEach(MapStructure.menuOrder, id: \.self) { shape in
+                Toggle(shape.title, isOn: Binding(get: { state?.shape == shape }, set: { _ in workspace?.send(MapCommand.shape(shape)) }))
+            }
+            Divider()
+            Toggle("Same as the Map", isOn: Binding(get: { can(.shape(nil)) && state?.shape == nil }, set: { _ in workspace?.send(MapCommand.shape(nil)) }))
+                .disabled(!can(.shape(nil)))
+        }
+        .disabled(!can(.shape(.map)))
+        Menu("Look") {
+            ForEach(MapLookName.allCases, id: \.self) { look in
+                Toggle(look.title, isOn: Binding(get: { state?.look == look }, set: { _ in workspace?.send(MapCommand.look(look)) }))
+            }
+        }
+        .disabled(!can(.look(.classic)))
+        Divider()
+        item("Fold", .fold)
+            .keyboardShortcut(state != nil ? KeyboardShortcut("/") : nil)
+        item("Fold All", .foldAll)
+        item("Unfold All", .unfoldAll)
+        item("Show Branch Only", .showBranchOnly)
     }
 
     /// The table menu, as the editor lists it. Its items act on the table

@@ -1,0 +1,415 @@
+import AppKit
+import Foundation
+import HeraclesCore
+import Testing
+
+@testable import HeraclesApp
+
+/// A mind map in a pane, against a real core in a throwaway folder:
+/// loading it, saving it, what happens when another window saves it, and
+/// a title with the caret in it through all of that. Built as
+/// `WhiteboardCoordinatorTests` is.
+@MainActor
+struct MindMapCoordinatorTests {
+    let directory: URL
+    let store: Store
+    let model: AppModel
+    let coordinator: MindMapCoordinator
+    let window: NSWindow
+    /// Made with no title, so it has the one a new map has.
+    let note: Note
+
+    init() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("heracles-map-tests-\(UUID().uuidString)")
+        store = try Store(dataDir: directory.appendingPathComponent("library").path)
+        model = try AppModel(store: store)
+        let notebook = model.library.notebooks[0].note
+        note = try #require(model.createNote(.mindMap, in: notebook.id))
+        coordinator = MindMapCoordinator(model: model)
+        coordinator.map.pasteboard = BoardHarness.clipboard()
+        _ = NSApplication.shared
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = coordinator.map.scrollView
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderBack(nil)
+        window.layoutIfNeeded()
+    }
+
+    private var map: MindMapController { coordinator.map }
+
+    private func revision(_ id: String? = nil) throws -> Int64 {
+        try #require(try store.getDocument(noteId: id ?? note.id)).revision
+    }
+
+    private func stored(_ id: String? = nil) throws -> MindMapDocument {
+        let document = try #require(try store.getDocument(noteId: id ?? note.id))
+        return try #require(MindMapDocument(json: document.content))
+    }
+
+    private func wait(_ seconds: Double = 60, until done: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while !done(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return done()
+    }
+
+    private func show(_ shown: Note? = nil, editable: Bool = true) {
+        let shown = shown ?? note
+        coordinator.show(noteID: shown.id, editable: editable, change: model.documentChange(for: shown.id))
+    }
+
+    /// Save a map from somewhere else: another window.
+    private func saveElsewhere(_ json: String, to id: String? = nil) throws {
+        _ = try store.saveDocument(noteId: id ?? note.id, content: json, origin: "another-window")
+    }
+
+    /// The text view with the keyboard, when the caret is in a title.
+    private var typingIn: TopicTextView? { window.firstResponder as? TopicTextView }
+
+    /// Put the caret at the end of a topic's title.
+    private func beginTyping(in id: String) {
+        map.select([id])
+        map.perform(.editTitle)
+    }
+
+    private func type(_ string: String) {
+        for character in string {
+            guard let view = typingIn else { return }
+            view.insertText(String(character), replacementRange: view.selectedRange())
+        }
+    }
+
+    private func press(_ selector: Selector) {
+        typingIn?.doCommand(by: selector)
+    }
+
+    private func titles(under id: String, in document: MindMapDocument) -> [String] {
+        document.children(of: id).map(document.plainTitle)
+    }
+
+    // MARK: Saving
+
+    @Test func aChangeIsSavedAThirdOfASecondLaterWithTheCoordinatorsNameOnIt() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        let before = try revision()
+        map.change { $0.update(["a"]) { $0.color = .red } }
+        #expect(try revision() == before, "not at once")
+        #expect(await wait { (try? revision()) == before + 1 })
+        #expect(try stored().topics["a"]?.color == .red)
+        #expect(model.documentChange(for: note.id) == DocumentChange(revision: before + 1, origin: coordinator.coordinatorID))
+        // Several changes close together are one save.
+        map.change { $0.update(["b"]) { $0.color = .green } }
+        map.change { $0.update(["d"]) { $0.color = .pink } }
+        #expect(await wait { (try? revision()) == before + 2 })
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(try revision() == before + 2)
+        #expect(try stored().topics["d"]?.color == .pink)
+    }
+
+    @Test func anotherWindowsSaveIsReadIn() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        #expect(map.document.topics["a1"] != nil)
+        map.change { $0.update(["a"]) { $0.color = .red } }
+        coordinator.save()
+        #expect(map.canUndo)
+        try saveElsewhere(tripMap())
+        show()
+        #expect(map.document.topics["s"] != nil && map.document.topics["d1"] != nil)
+        #expect(!map.canUndo, "a step kept from before would write over the other's work")
+    }
+
+    @Test func aSaveOfItsOwnIsNotReadBackIn() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        map.change { $0.update(["a"]) { $0.color = .red } }
+        coordinator.save()
+        #expect(map.canUndo)
+        show()
+        #expect(map.canUndo, "its own save is not another's: the steps to undo are kept")
+        #expect(map.document.topics["a"]?.color == .red)
+    }
+
+    @Test func whatIsNotYetSavedIsNotDroppedForACopySavedElsewhere() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        map.change { $0.update(["a"]) { $0.color = .red } }
+        // Before this one has saved, another window does.
+        try saveElsewhere(tripMap())
+        show()
+        #expect(map.document.topics["a"]?.color == .red && map.document.topics["s"] == nil, "what is being changed here is not dropped")
+        coordinator.save()
+        let kept = try stored()
+        #expect(kept.topics["a"]?.color == .red && kept.topics["s"] == nil, "and the other then follows this one")
+    }
+
+    private func pane(_ other: MindMapCoordinator) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = other.map.scrollView
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderBack(nil)
+        window.layoutIfNeeded()
+        return window
+    }
+
+    @Test func twoViewsChangedWithinAMomentKeepWhatBothDid() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        // The same map in two panes of one window, as Split Right puts it.
+        let other = MindMapCoordinator(model: model)
+        let both = NSView(frame: NSRect(x: 0, y: 0, width: 1800, height: 700))
+        window.contentView = both
+        map.scrollView.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        other.map.scrollView.frame = NSRect(x: 900, y: 0, width: 900, height: 700)
+        both.addSubview(map.scrollView)
+        both.addSubview(other.map.scrollView)
+        window.layoutIfNeeded()
+        other.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+        // Typed in a title here, and not yet saved.
+        beginTyping(in: "b")
+        type(" at nine")
+        #expect(try stored().plainTitle(of: "b") == "b")
+        // At once the other pane is clicked in, which gives it the
+        // keyboard. Before anything is done there, this one hands over
+        // what it holds and the other reads it.
+        #expect(window.makeFirstResponder(other.map.canvas))
+        #expect(try stored().plainTitle(of: "b") == "b at nine", "saved the moment the other took the keyboard")
+        #expect(other.map.document.plainTitle(of: "b") == "b at nine", "and read there before anything is done")
+        // Something is changed there, and saved.
+        other.map.change { $0.update(["d"]) { $0.color = .pink } }
+        other.save()
+        show()
+        let kept = try stored()
+        #expect(kept.plainTitle(of: "b") == "b at nine", "what was typed is still there")
+        #expect(kept.topics["d"]?.color == .pink, "with what was changed")
+        #expect(map.document.plainTitle(of: "b") == "b at nine" && map.document.topics["d"]?.color == .pink)
+    }
+
+    @Test func aMapWhoseWindowComesToTheFrontReadsWhatAnotherWindowHolds() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        let other = MindMapCoordinator(model: model)
+        let otherWindow = pane(other)
+        other.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+        beginTyping(in: "b")
+        type(" at nine")
+        // The other window is clicked in; its canvas may have had that
+        // window's keyboard all along, and hears only that the window is
+        // in front.
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: otherWindow)
+        #expect(try stored().plainTitle(of: "b") == "b at nine")
+        #expect(other.map.document.plainTitle(of: "b") == "b at nine")
+        #expect(map.typing == "b", "handing over does not take the caret out here")
+    }
+
+    @Test func aSaveThatIsWaitingIsMadeThoughThePaneHasGone() async throws {
+        try saveElsewhere(treeMap)
+        do {
+            let lone = MindMapCoordinator(model: model)
+            let itsWindow = pane(lone)
+            lone.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+            lone.map.change { $0.update(["a"]) { $0.color = .purple } }
+            // Its window is closed at once, and nothing holds the view any longer.
+            itsWindow.contentView = NSView()
+            itsWindow.close()
+        }
+        // A long wait: every test of a view shares the one main thread.
+        let saved = await wait(120) { (try? self.stored().topics["a"]?.color) == .purple }
+        #expect(saved, "the change made a moment before the window closed is in the library")
+    }
+
+    @Test func flushSavesAndWaits() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        let before = try revision()
+        map.change { $0.update(["a"]) { $0.color = .teal } }
+        await coordinator.flush()
+        #expect(try revision() == before + 1)
+        #expect(try stored().topics["a"]?.color == .teal)
+        // And when another map is shown first, what that left is waited for too.
+        let other = try #require(model.createNote(.mindMap, in: note.parentId, title: "Other"))
+        map.change { $0.update(["b"]) { $0.color = .teal } }
+        show(other)
+        await coordinator.flush()
+        #expect(try stored().topics["b"]?.color == .teal)
+    }
+
+    @Test func thePlaceIsKeptWhenAnotherMapIsShown() throws {
+        let other = try #require(model.createNote(.mindMap, in: note.parentId, title: "Other"))
+        var places: [String: MapPlaceKept] = [:]
+        coordinator.placeFor = { places[$0] }
+        coordinator.keepPlace = { places[$0] = $1 }
+        try saveElsewhere(tripMap())
+        show()
+        map.viewport.zoom(to: 2, around: nil)
+        map.center(on: CGPoint(x: 100, y: 100))
+        let place = BoardPlace(origin: map.visibleMap.origin, zoom: 2)
+        show(other)
+        #expect(places[note.id]?.place == place, "kept when the pane goes to another map")
+        show()
+        #expect(map.zoom == 2)
+        #expect(abs(map.visibleMap.minX - place.origin.x) < 1 && abs(map.visibleMap.minY - place.origin.y) < 1)
+    }
+
+    // MARK: A title with the caret in it
+
+    @Test func aTitleBeingTypedIsSavedWithoutTheCaretLeaving() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        beginTyping(in: "b")
+        let text = try #require(typingIn)
+        type(" zzmapword")
+        #expect(await wait { (try? stored().plainTitle(of: "b")) == "b zzmapword" })
+        #expect(map.typing == "b", "saving does not take the caret out of the title")
+        #expect(window.firstResponder === text)
+        // A topic just made and still empty is not stored while the caret
+        // rests in it: ending the typing would take it away.
+        press(#selector(NSResponder.cancelOperation(_:)))
+        map.select(["d"])
+        map.perform(.addChild)
+        let made = try #require(map.typing)
+        #expect(map.document.topics[made] != nil)
+        // Saved without it, which is what was stored already.
+        try? await Task.sleep(for: .milliseconds(700))
+        #expect(try stored().topics[made] == nil)
+        #expect(try stored().children(of: "d").isEmpty)
+        type("Ferry")
+        #expect(await wait { (try? stored().plainTitle(of: made)) == "Ferry" })
+        #expect(map.typing == made)
+    }
+
+    @Test func aTitleBeingTypedSurvivesAnotherWindowsSaveElsewhereOnTheMap() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        beginTyping(in: "b")
+        let text = try #require(typingIn)
+        type("x")
+        coordinator.save()
+        // Another window, which has what was typed, changes another topic.
+        var theirs = try stored()
+        theirs.update(["d"]) { $0.color = .pink }
+        try saveElsewhere(theirs.json)
+        show()
+        #expect(map.document.topics["d"]?.color == .pink, "read in")
+        #expect(map.document.plainTitle(of: "b") == "bx")
+        #expect(map.typing == "b" && window.firstResponder === text, "the caret stays")
+        type("y")
+        coordinator.save()
+        let kept = try stored()
+        #expect(kept.plainTitle(of: "b") == "bxy" && kept.topics["d"]?.color == .pink, "neither is written over")
+
+        // The other window had not read what was typed here: this view's
+        // title wins, and what the other changed elsewhere is kept.
+        var older = try stored()
+        older.setTitle("b", MindMapDocument.inline("b"))
+        older.update(["a"]) { $0.color = .teal }
+        try saveElsewhere(older.json)
+        show()
+        #expect(map.document.topics["a"]?.color == .teal)
+        #expect(map.document.plainTitle(of: "b") == "bxy")
+        await coordinator.flush()
+        let last = try stored()
+        #expect(last.plainTitle(of: "b") == "bxy" && last.topics["a"]?.color == .teal)
+    }
+
+    @Test func trashingTheNoteEndsTheTypingAndKeepsWhatWasTyped() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        map.select(["d"])
+        map.perform(.addChild)
+        type("Ferry")
+        // Return makes the next topic, empty, with the caret in it.
+        press(#selector(NSResponder.insertNewline(_:)))
+        #expect(map.document.children(of: "d").count == 2)
+        model.trash(note.id)
+        show(editable: false)
+        #expect(map.typing == nil)
+        #expect(!map.isEditable)
+        #expect(map.document.children(of: "d").count == 1, "the empty one is taken away")
+        #expect(await wait { (try? titles(under: "d", in: stored())) == ["Ferry"] })
+    }
+
+    @Test func closingThePaneSavesWhatWasBeingTyped() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        beginTyping(in: "b")
+        type("x")
+        coordinator.leave()
+        #expect(map.typing == nil)
+        #expect(await wait { (try? stored().plainTitle(of: "b")) == "bx" })
+        // Again, with the caret in an empty topic just made after another.
+        show()
+        map.select(["d"])
+        map.perform(.addChild)
+        type("Ferry")
+        press(#selector(NSResponder.insertNewline(_:)))
+        #expect(map.document.children(of: "d").count == 2)
+        coordinator.leave()
+        #expect(map.typing == nil)
+        #expect(await wait { (try? titles(under: "d", in: stored())) == ["Ferry"] })
+    }
+
+    @Test func quittingSavesWhatWasBeingTyped() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        map.select(["d"])
+        map.perform(.addChild)
+        type("Ferry")
+        press(#selector(NSResponder.insertNewline(_:)))
+        await model.prepareToQuit()
+        #expect(try titles(under: "d", in: stored()) == ["Ferry"], "saved, and not the empty topic after it")
+        #expect(map.typing == nil)
+    }
+
+    // MARK: The note's name
+
+    @Test func aNewMapTakesItsCentresFirstTitleAsItsName() async throws {
+        #expect(note.title == MindMapCoordinator.defaultTitle)
+        show()
+        beginTyping(in: map.document.rootID)
+        type("Lisbon trip")
+        #expect(model.library.note(note.id)?.title == MindMapCoordinator.defaultTitle, "not while it is being typed")
+        press(#selector(NSResponder.cancelOperation(_:)))
+        #expect(model.library.note(note.id)?.title == "Lisbon trip")
+        // After that the two are separate.
+        beginTyping(in: map.document.rootID)
+        type(" in May")
+        press(#selector(NSResponder.cancelOperation(_:)))
+        #expect(model.library.note(note.id)?.title == "Lisbon trip")
+    }
+
+    @Test func aMapAlreadyNamedKeepsItsName() async throws {
+        let named = try #require(model.createNote(.mindMap, in: note.parentId, title: "Trip map"))
+        show(named)
+        beginTyping(in: map.document.rootID)
+        type("Lisbon")
+        press(#selector(NSResponder.cancelOperation(_:)))
+        #expect(model.library.note(named.id)?.title == "Trip map")
+        // A new map renamed by hand before its centre is typed keeps that name too.
+        model.rename(note.id, to: "Holiday")
+        show()
+        beginTyping(in: map.document.rootID)
+        type("Lisbon")
+        press(#selector(NSResponder.cancelOperation(_:)))
+        #expect(model.library.note(note.id)?.title == "Holiday")
+    }
+
+    @Test func aLinkToANoteOpensItAndWithCommandBesideIt() throws {
+        let page = try #require(model.createNote(.page, in: note.parentId, title: "Trip plan"))
+        show()
+        var opened: [(String, Bool)] = []
+        coordinator.onOpen = { opened.append(($0, $1)) }
+        coordinator.mindMap(map, open: AppLink(noteID: page.id, blockID: nil).url.absoluteString, beside: false)
+        coordinator.mindMap(map, open: AppLink(noteID: page.id, blockID: "b1").url.absoluteString, beside: true)
+        #expect(opened.map(\.0) == [page.id, page.id])
+        #expect(opened.map(\.1) == [false, true])
+        // Anything else is not the window's to open, and a script is never followed.
+        coordinator.mindMap(map, open: "javascript:alert(1)", beside: false)
+        #expect(opened.count == 2)
+        #expect(model.pendingLink == nil)
+    }
+}

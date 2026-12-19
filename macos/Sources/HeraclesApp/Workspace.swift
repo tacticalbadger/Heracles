@@ -40,6 +40,12 @@ public final class Workspace {
     /// Where the reader was on each whiteboard this window has shown: the
     /// scroll and the zoom. Kept while the app runs.
     @ObservationIgnored var boardPlaces: [String: BoardPlace] = [:]
+    /// The mind map showing in each pane that shows one, by the pane's id.
+    /// The menu bar acts on the one in the pane with the keyboard.
+    var maps: [String: WeakMap] = [:]
+    /// Where the reader was on each mind map this window has shown: the
+    /// scroll, the zoom and the view. Kept while the app runs.
+    @ObservationIgnored var mapPlaces: [String: MapPlaceKept] = [:]
     /// The imports of PDFs that were started here and may still be running.
     @ObservationIgnored var imports: [Task<Void, Never>] = []
 
@@ -95,6 +101,7 @@ public final class Workspace {
         reveals = reveals.filter { model.library.note($0.key) != nil }
         pdfPlaces = pdfPlaces.filter { model.library.note($0.key) != nil }
         boardPlaces = boardPlaces.filter { model.library.note($0.key) != nil }
+        mapPlaces = mapPlaces.filter { model.library.note($0.key) != nil }
     }
 
     public func follow(_ link: AppLink) {

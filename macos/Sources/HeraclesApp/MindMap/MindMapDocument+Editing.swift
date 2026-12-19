@@ -20,8 +20,8 @@ private enum MapGroup: Hashable {
 }
 
 // What is done to a map. Each of these changes the value and nothing else,
-// and ends by making the map whole, so that it is what reading its own
-// document back would give. Whoever calls one keeps the step for Undo.
+// and ends with `finish()`, which unfolds what nothing may fold and makes
+// the map whole, so that it is what reading its own document back would give. Whoever calls one keeps the step for Undo.
 //
 // Nothing here recurses over the map's nesting, and a move or a copy goes
 // through what it touches a fixed number of times, so that a branch of
@@ -55,7 +55,7 @@ extension MindMapDocument {
         topics[id] = topic
         insert([id], under: parent, at: index)
         topics[parent]?.folded = false
-        makeWhole()
+        finish()
         return id
     }
 
@@ -75,7 +75,7 @@ extension MindMapDocument {
             topics[new] = sibling
             let at = floating.firstIndex(of: id) ?? floating.count
             floating.insert(new, at: above ? at : at + 1)
-            makeWhole()
+            finish()
             return new
         }
         guard let at = children(of: parent).firstIndex(of: id) else { return nil }
@@ -111,7 +111,7 @@ extension MindMapDocument {
         topics[id]?.position = nil
         childOrder[new] = [id]
         renameInGroups([id: [new]])
-        makeWhole()
+        finish()
         return new
     }
 
@@ -126,7 +126,7 @@ extension MindMapDocument {
         topic.position = Self.held(point)
         topics[id] = topic
         floating.append(id)
-        makeWhole()
+        finish()
         return id
     }
 
@@ -145,7 +145,6 @@ extension MindMapDocument {
         for parent in parents {
             childOrder[parent] = childOrder[parent]?.filter { !gone.contains($0) }
         }
-        unfoldIfEmpty(parents)
         floating.removeAll(where: gone.contains)
         for id in gone {
             topics[id] = nil
@@ -153,7 +152,7 @@ extension MindMapDocument {
         }
         boundaries.removeAll { ids.contains($0.id) }
         relations.removeAll { ids.contains($0.id) }
-        makeWhole()
+        finish()
     }
 
     /// Take away topics and put their children in their places, in order:
@@ -232,7 +231,7 @@ extension MindMapDocument {
             topics[id] = nil
             childOrder[id] = nil
         }
-        makeWhole()
+        finish()
     }
 
     // MARK: Moving
@@ -241,9 +240,10 @@ extension MindMapDocument {
     /// their roots, without the centre. False, with nothing changed, when
     /// there is nothing to move, when the place's parent is not there or
     /// is inside what is moved, or when a topic would lie deeper than the
-    /// limit. A summary's topic moved is an ordinary one. Several keep the
-    /// map's order; floating, the first is put at the point and each next
-    /// 48 below.
+    /// limit. A summary's topic moved without all it sums up is an ordinary
+    /// one; moved with all of it under a parent, it is still their summary.
+    /// Several keep the map's order; floating, the first is put at the point
+    /// and each next 48 below.
     @discardableResult
     mutating func move(_ ids: Set<String>, to place: MapPlace) -> Bool {
         let roots = roots(of: ids.subtracting([rootID]))
@@ -253,7 +253,7 @@ extension MindMapDocument {
         if case .child = place { going += summariesGoingWith(Set(roots)) }
         guard !roots.isEmpty, fits(going.map { height(of: $0) }, at: place, outside: Set(going)) else { return false }
         relocate(roots, to: place)
-        makeWhole()
+        finish()
         return true
     }
 
@@ -266,7 +266,7 @@ extension MindMapDocument {
         let target = min(max(at + step, 0), run.count - 1)
         guard target != at, let place = children(of: parent).filter({ $0 != id }).firstIndex(of: run[target]) else { return }
         relocate([id], to: .child(of: parent, at: step > 0 ? place + 1 : place, side: side(of: id)))
-        makeWhole()
+        finish()
     }
 
     /// Make a topic the last child of the sibling before it in its run, and
@@ -280,7 +280,7 @@ extension MindMapDocument {
         guard depth(of: before) + 1 + highest <= Self.depthLimit else { return }
         relocate([id], to: .child(of: before, at: nil, side: nil))
         topics[before]?.folded = false
-        makeWhole()
+        finish()
     }
 
     /// Put a topic after its parent, among its parent's siblings, and on its
@@ -294,7 +294,7 @@ extension MindMapDocument {
         let after = above.summary?.last ?? parent
         let at = children(of: grandparent).firstIndex(of: after).map { $0 + 1 }
         relocate([id], to: .child(of: grandparent, at: at, side: side(of: parent)))
-        makeWhole()
+        finish()
     }
 
     // MARK: Folding and fields
@@ -306,7 +306,7 @@ extension MindMapDocument {
             if folded, (childOrder[id] ?? []).isEmpty { continue }
             topics[id]?.folded = folded
         }
-        makeWhole()
+        finish()
     }
 
     /// Fold every child of the centre that has something under it.
@@ -314,12 +314,12 @@ extension MindMapDocument {
         for id in childOrder[rootID] ?? [] where !(childOrder[id] ?? []).isEmpty {
             topics[id]?.folded = true
         }
-        makeWhole()
+        finish()
     }
 
     mutating func unfoldAll() {
         for id in topics.keys { topics[id]?.folded = false }
-        makeWhole()
+        finish()
     }
 
     /// The title of a topic, a boundary or a relationship.
@@ -331,7 +331,7 @@ extension MindMapDocument {
         } else if let index = relations.firstIndex(where: { $0.id == id }) {
             relations[index].title = inline
         }
-        makeWhole()
+        finish()
     }
 
     /// Change topics' own fields. Where a topic hangs, what it sums up, and
@@ -348,7 +348,6 @@ extension MindMapDocument {
             topic.summary = old.summary
             topic.extraAttrs = old.extraAttrs
             topic.extraContent = old.extraContent
-            if id == rootID || (childOrder[id] ?? []).isEmpty { topic.folded = false }
             topic.position = topic.parent == nil && id != rootID ? topic.position.map(Self.held) : nil
             if topic.href?.isEmpty == true { topic.href = nil }
             if topic.image?["type"]?.stringValue != "image" { topic.image = nil }
@@ -359,7 +358,7 @@ extension MindMapDocument {
             topic.labels = labels
             topics[id] = topic
         }
-        makeWhole()
+        finish()
     }
 
     // MARK: Helpers
@@ -415,12 +414,17 @@ extension MindMapDocument {
         }
     }
 
-    /// Unfold those of these topics left with nothing under them, which
-    /// nothing folds.
-    private mutating func unfoldIfEmpty(_ ids: some Sequence<String>) {
-        for id in ids where (childOrder[id] ?? []).isEmpty {
+    /// How every edit ends. Nothing folds the centre or a topic with
+    /// nothing under it, whichever edit took the last thing out from under
+    /// it, so each is unfolded here, in one place; then the map is made
+    /// whole. Reading keeps `folded` as it was written, so a map read and
+    /// not yet edited may still hold one.
+    mutating func finish() {
+        topics[rootID]?.folded = false
+        for (id, topic) in topics where topic.folded && (childOrder[id] ?? []).isEmpty {
             topics[id]?.folded = false
         }
+        makeWhole()
     }
 
     /// How many main topics are on each side.
@@ -517,21 +521,27 @@ extension MindMapDocument {
         }
     }
 
-    /// The topics of the summaries that sum up only topics among `moving`,
-    /// and are not moving themselves, in their parents' order. Moved under
-    /// a parent, these go with what they sum up.
-    func summariesGoingWith(_ moving: Set<String>) -> [String] {
+    /// The topics of the summaries that sum up only topics among `ids`,
+    /// in their parents' order, whether or not a summary's own topic is
+    /// among them. Moved or copied, these go with what they sum up.
+    func summariesWhollyIn(_ ids: Set<String>) -> [String] {
         var parents: [String] = []
         var seen = Set<String>()
-        for id in moving.sorted() {
+        for id in ids.sorted() {
             if let parent = topics[id]?.parent, seen.insert(parent).inserted { parents.append(parent) }
         }
         return parents.flatMap { parent in
             summaries(of: parent).filter { id in
-                guard !moving.contains(id), let names = topics[id]?.summary, !names.isEmpty else { return false }
-                return names.allSatisfy(moving.contains)
+                guard let names = topics[id]?.summary, !names.isEmpty else { return false }
+                return names.allSatisfy(ids.contains)
             }
         }
+    }
+
+    /// Those of `summariesWhollyIn` whose own topic is not moving: the
+    /// moving ones are put down with the rest.
+    private func summariesGoingWith(_ moving: Set<String>) -> [String] {
+        summariesWhollyIn(moving).filter { !moving.contains($0) }
     }
 
     /// Move branches, by the design's rule for runs. A boundary or a summary
@@ -554,6 +564,10 @@ extension MindMapDocument {
         var floats = false
         if case .floating = place { floats = true }
         let travelling = floats ? [] : summariesGoingWith(moving)
+        // A summary's topic moved with every topic it sums up stays a summary
+        // under their new parent; moved without all of them it is ordinary.
+        // Asked before anything is taken from its parent.
+        let keptSummaries = floats ? [] : Set(summariesWhollyIn(moving).filter(moving.contains))
 
         var groupsOf: [String: [MapGroup]] = [:]
         var movedMembers: [MapGroup: Set<String>] = [:]
@@ -593,11 +607,10 @@ extension MindMapDocument {
         for parent in parents {
             childOrder[parent] = childOrder[parent]?.filter { !moving.contains($0) }
         }
-        unfoldIfEmpty(parents)
         floating.removeAll(where: moving.contains)
         for id in roots {
             topics[id]?.parent = nil
-            topics[id]?.summary = nil
+            if !keptSummaries.contains(id) { topics[id]?.summary = nil }
         }
         put(roots, at: place, sides: sides)
 
@@ -605,7 +618,6 @@ extension MindMapDocument {
         for id in travelling {
             guard let old = topics[id]?.parent, old != parent else { continue }
             childOrder[old] = childOrder[old]?.filter { $0 != id }
-            unfoldIfEmpty([old])
             topics[id]?.parent = parent
             topics[id]?.side = nil
             childOrder[parent, default: []].append(id)

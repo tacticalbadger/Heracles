@@ -2,8 +2,8 @@ import CoreGraphics
 import Foundation
 
 // What is done between topics, and copies: relationships, boundaries,
-// summaries, a fragment and its graft. They end by making the map whole, as
-// every edit in `MindMapDocument+Editing.swift` does, and share its helpers.
+// summaries, a fragment and its graft. They end with `finish()`, as every
+// edit in `MindMapDocument+Editing.swift` does, and share its helpers.
 extension MindMapDocument {
     // MARK: Between topics
 
@@ -17,7 +17,7 @@ extension MindMapDocument {
         let id = newID()
         guard !isTaken(id) else { return nil }
         relations.append(MapRelation(id: id, from: from, to: to))
-        makeWhole()
+        finish()
         return id
     }
 
@@ -32,7 +32,7 @@ extension MindMapDocument {
         let id = newID()
         guard !isTaken(id) else { return nil }
         boundaries.append(MapBoundary(id: id, topics: run))
-        makeWhole()
+        finish()
         return id
     }
 
@@ -50,7 +50,7 @@ extension MindMapDocument {
         topic.summary = run
         topics[id] = topic
         childOrder[parent, default: []].append(id)
-        makeWhole()
+        finish()
         return id
     }
 
@@ -121,8 +121,10 @@ extension MindMapDocument {
         var copied = Set<String>()
         // A summary all of whose topics are copied lies wholly inside the
         // copy, and comes with them, its own topic and what is under it too.
-        let summaries = summariesGoingWith(Set(roots))
-        for root in roots + summaries {
+        // Its topic may be one of the roots, selected with its run.
+        let summaries = summariesWhollyIn(Set(roots))
+        let ordinary = roots.filter { !summaries.contains($0) }
+        for root in ordinary + summaries {
             guard var topic = topics[root] else { continue }
             topic.parent = copy.rootID
             topic.side = nil
@@ -137,7 +139,7 @@ extension MindMapDocument {
                 copied.insert(id)
             }
         }
-        if !roots.isEmpty { copy.childOrder[copy.rootID] = roots + summaries }
+        if !roots.isEmpty { copy.childOrder[copy.rootID] = ordinary + summaries }
         copy.boundaries = boundaries.filter { !$0.topics.isEmpty && $0.topics.allSatisfy(copied.contains) }
         copy.relations = relations.filter { copied.contains($0.from) && copied.contains($0.to) }
         copy.makeWhole()
@@ -195,7 +197,7 @@ extension MindMapDocument {
         put(grafted, at: place, sides: [:])
         boundaries += newBoundaries
         relations += newRelations
-        makeWhole()
+        finish()
         // A summary's topic that came with them is not one of what was put.
         return roots.filter { fragment.topics[$0]?.summary == nil }.compactMap { names[$0] }
     }

@@ -813,6 +813,38 @@ struct MindMapEditingTests {
         let moved = map.move(["b1"], to: .child(of: "d", at: nil, side: nil))
         #expect(moved)
         #expect(map.topic("b")?.folded == false)
+
+        // However the last thing goes: taken away keeping its children,
+        // outdented, or a floating topic's only child taken away.
+        var more = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "p", "parent": "c", "folded": true"#, #""id": "l", "parent": "p""#,
+            #""id": "q", "parent": "c", "folded": true"#, #""id": "q1", "parent": "q""#,
+            #""id": "f", "x": 0, "y": 0, "folded": true"#, #""id": "f1", "parent": "f""#,
+        ]))
+        more.removeKeepingChildren(["l"])
+        #expect(more.topic("p")?.folded == false)
+        more.outdent("q1")
+        #expect(more.topic("q")?.folded == false)
+        more.removeKeepingChildren(["f1"])
+        #expect(more.topic("f")?.folded == false)
+    }
+
+    @Test func movingARunWithItsSummarysTopicSelectedKeepsTheSummary() throws {
+        var map = try read(Self.row([#""id": "s", "parent": "c", "summary": ["a", "b"]"#, #""id": "s1", "parent": "s""#]))
+        let moved = map.move(["a", "b", "s"], to: .child(of: "d", at: nil, side: nil))
+        #expect(moved)
+        #expect(map.children(of: "d") == ["a", "b"])
+        #expect(map.summaries(of: "d") == ["s"])
+        #expect(map.topic("s")?.summary == ["a", "b"])
+        #expect(map.children(of: "s") == ["s1"])
+    }
+
+    @Test func aSummarysTopicMovedWithOnlySomeOfItsTopicsBecomesAnOrdinaryOne() throws {
+        var map = try read(Self.row([#""id": "s", "parent": "c", "summary": ["a", "b"]"#]))
+        let moved = map.move(["a", "s"], to: .child(of: "d", at: nil, side: nil))
+        #expect(moved)
+        #expect(map.topic("s")?.summary == nil)
+        #expect(map.children(of: "d") == ["a", "s"])
     }
 
     @Test func aCopyOfAllThatASummarySumsUpTakesTheSummaryAndItsTopic() throws {
@@ -826,6 +858,10 @@ struct MindMapEditingTests {
         #expect(copy.summaries(of: "fragment") == ["sa"])
         #expect(copy.topic("sa")?.summary == ["a1", "a2"])
         #expect(copy.children(of: "sa") == ["sa1"])
+        let selected = map.fragment(of: ["a1", "a2", "sa"])
+        #expect(selected.children(of: "fragment") == ["a1", "a2"], "its topic selected with its run")
+        #expect(selected.summaries(of: "fragment") == ["sa"])
+        #expect(selected.topic("sa")?.summary == ["a1", "a2"])
         let some = map.fragment(of: ["a2", "a3"])
         #expect(some.summaries(of: "fragment") == [], "not when only some of its topics are copied")
 
@@ -970,11 +1006,19 @@ struct MindMapEditingTests {
             var random = SplitMix64(state: seed)
             let counter = Counter()
             var map = try #require(MindMapDocument(json: mindMapExample))
+            // Reading keeps `folded` as written, so a topic stored folded
+            // with nothing under it is let be.
+            let storedFolded = Set(map.topics.values.filter(\.folded).map(\.id))
             for step in 0..<40 {
                 let edit = Self.randomEdit(&map, &random, counter)
                 let back = MindMapDocument(json: map.json)
                 #expect(back == map, "seed \(seed), step \(step): \(edit)")
                 if back != map { return }
+                #expect(map.topic(map.rootID)?.folded == false, "seed \(seed), step \(step): \(edit): the centre is folded")
+                let foldedLeaves = map.topics.values.filter { topic in
+                    topic.folded && (map.childOrder[topic.id] ?? []).isEmpty && !storedFolded.contains(topic.id)
+                }
+                #expect(foldedLeaves.isEmpty, "seed \(seed), step \(step): \(edit): folded with nothing under it")
             }
         }
     }

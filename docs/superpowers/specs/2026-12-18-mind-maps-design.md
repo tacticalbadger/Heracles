@@ -590,7 +590,7 @@ What comes across from a file:
 |---|---|---|
 | XMind, both its current files (`content.json`) and XMind 8's (`content.xml`) | Topics in their order, titles, notes, labels, links to the web, pictures, folding, floating topics and where they float, summaries, boundaries, relationships and their words, the shape, and how many main topics are on the right | Styles and themes, links to another topic or to a file, attachments, comments, callouts (which become children), equations and audio. A map XMind drew clockwise has its left side read from the top here, where XMind read it from the bottom |
 | FreeMind and Freeplane (`.mm`) | Topics, titles, notes, and Freeplane's details as the first part of the note, links, folding, which side, arrows between topics as relationships, clouds as boundaries. The names HTML has for characters and XML has not (`&nbsp;` and the like) are read | Icons other than the common ones, fonts and colours, links to another topic, an arrow from a topic to itself, and Freeplane's summary nodes, which come in as ordinary topics |
-| OPML | Topics, titles, and `_note` as the note | Everything else |
+| OPML | Topics, titles, `_note` as the note, `url` or `htmlUrl` as a link to the web, and `_status` as a checkbox | Everything else |
 
 - **XMind's markers become emoji** where there is one that says the
   same: a priority its number, a flag, a star, a face, an arrow, a tick

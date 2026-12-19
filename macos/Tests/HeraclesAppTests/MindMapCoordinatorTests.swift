@@ -437,6 +437,70 @@ struct MindMapCoordinatorTests {
         #expect(map.typing == nil)
     }
 
+    // MARK: A topic's note
+
+    private var inNote: BlockTextView? { window.firstResponder as? BlockTextView }
+
+    private func typeInNote(_ string: String) {
+        for character in string {
+            guard let view = inNote else { return }
+            view.insertText(String(character), replacementRange: view.selectedRange())
+        }
+    }
+
+    @Test func aNoteBeingTypedIsSavedWithoutTheSheetClosing() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        map.select(["b"])
+        map.perform(.note)
+        let sheet = try #require(map.noteSheet)
+        let text = try #require(inNote)
+        typeInNote("Ring first")
+        #expect(await wait { (try? stored().topics["b"]?.note).map { BoardDocument.plainText(of: $0) } == "Ring first" })
+        #expect(map.noteSheet === sheet && window.firstResponder === text, "saving does not close the note")
+        // Another window's save elsewhere on the map leaves it open.
+        var theirs = try stored()
+        theirs.update(["d"]) { $0.color = .pink }
+        try saveElsewhere(theirs.json)
+        show()
+        #expect(map.document.topics["d"]?.color == .pink && map.noteSheet === sheet)
+    }
+
+    @Test func closingThePaneAndQuittingCloseTheNoteAndSaveIt() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        map.select(["b"])
+        map.perform(.note)
+        typeInNote("x")
+        coordinator.leave()
+        #expect(map.noteSheet == nil)
+        #expect(await wait { (try? stored().topics["b"]?.note).map { BoardDocument.plainText(of: $0) } == "x" })
+        // A topic just made, its note open and empty, is not saved.
+        show()
+        map.select(["d"])
+        map.perform(.addChild)
+        map.perform(.note)
+        #expect(map.noteSheet != nil && map.document.children(of: "d").count == 1)
+        await model.prepareToQuit()
+        #expect(map.noteSheet == nil && map.document.children(of: "d").isEmpty)
+        #expect(try stored().children(of: "d").isEmpty)
+    }
+
+    @Test func trashingTheNoteClosesTheSheetAndANoteIsThenRead() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        map.select(["b"])
+        map.perform(.note)
+        typeInNote("Ring")
+        model.trash(note.id)
+        show(editable: false)
+        #expect(map.noteSheet == nil)
+        #expect(await wait { (try? stored().topics["b"]?.note).map { BoardDocument.plainText(of: $0) } == "Ring" })
+        map.select(["b"])
+        map.perform(.note)
+        #expect(map.noteSheet?.editor.isEditable == false)
+    }
+
     // MARK: The note's name
 
     @Test func aNewMapTakesItsCentresFirstTitleAsItsName() async throws {

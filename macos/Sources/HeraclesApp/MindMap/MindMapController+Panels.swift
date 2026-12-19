@@ -76,12 +76,21 @@ extension MindMapController {
     /// with its step open until its panel closes. False otherwise, and
     /// nothing is done.
     func holdNewTopicForPanel() -> Bool {
-        guard let id = typing, typingIsNew, typingOwnsStep, isStepBegun, document.topics[id]?.hasNothing == true
-        else { return false }
-        stopTyping()
-        select([id])
+        guard let id = holdNewTopic() else { return false }
         panelTopic = id
         return true
+    }
+
+    /// The caret is in a topic just made, in the step made for it, and it
+    /// has nothing yet: the typing ends and the topic is kept, selected,
+    /// with its step open, for a panel or a note. `nil` otherwise, and
+    /// nothing is done.
+    func holdNewTopic() -> String? {
+        guard let id = typing, typingIsNew, typingOwnsStep, isStepBegun, document.topics[id]?.hasNothing == true
+        else { return nil }
+        stopTyping()
+        select([id])
+        return id
     }
 
     /// The panel closed: the topic that waited for it stays if it was
@@ -89,8 +98,18 @@ extension MindMapController {
     private func releasePanelTopic() {
         guard let id = panelTopic else { return }
         panelTopic = nil
-        guard let topic = document.topics[id] else { return endStep() }
-        guard topic.hasNothing, isEditable else { return endStep() }
+        settleHeldTopic(id)
+    }
+
+    /// What a panel or a note held a topic just made for is over: the topic
+    /// stays if it was given something, and goes with its step if not. True
+    /// when it was taken away.
+    @discardableResult
+    func settleHeldTopic(_ id: String) -> Bool {
+        guard let topic = document.topics[id], topic.hasNothing, isEditable else {
+            endStep()
+            return false
+        }
         var previous: String?
         if let at = layout.order.firstIndex(of: id) {
             previous = at > 0 ? layout.order[at - 1] : topic.parent
@@ -100,6 +119,7 @@ extension MindMapController {
         let wasAlone = selection == [id]
         if !revertStep() { changeWithinStep { $0.remove([id]) } }
         if wasAlone { select(previous.map { [$0] } ?? []) }
+        return true
     }
 
     /// Change the map for a panel: inside the step of the topic that waited

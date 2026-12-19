@@ -99,6 +99,7 @@ extension MindMapController {
         // before the press does anything: a transient popover says it
         // closed only after the click has acted.
         closeMenu()
+        closeNote()
         settlePanel()
         // Whatever a mouse-up that never came could have left.
         press = .none

@@ -84,6 +84,7 @@ final class MindMapController: NSObject {
         willSet {
             if !newValue {
                 endTyping()
+                closeNote()
                 closeMenu()
                 closePanel()
             }
@@ -198,6 +199,24 @@ final class MindMapController: NSObject {
     /// An open panel, unless a test says otherwise.
     @ObservationIgnored var choosePictureFile: (@escaping @MainActor (URL?) -> Void) -> Void = { _ in }
 
+    // MARK: A topic's note (`MindMapController+Note.swift`)
+
+    /// The note open in its sheet, while one is.
+    @ObservationIgnored var noteSheet: TopicNoteSheet?
+    /// The map, and the note, as they were when the sheet opened or another
+    /// window's map was last read in: what a step of the note goes back to.
+    @ObservationIgnored var noteBefore: MindMapDocument?
+    @ObservationIgnored var noteStart: [JSONValue] = []
+    /// Something was typed in the sheet since it opened, so that its note
+    /// wins over another window's.
+    @ObservationIgnored var noteTypedSinceOpen = false
+    /// A topic just made and still empty, kept with its step open while its
+    /// note is: given a note, it stays; given nothing, it goes.
+    @ObservationIgnored var noteTopic: String?
+    /// Whether the topic of the note open has gone out of sight is to be
+    /// asked once the scroll or zoom in hand is over.
+    @ObservationIgnored var isNoteSightCheckDue = false
+
     @ObservationIgnored private var history = History<MindMapDocument>()
     /// The last step kept is one `beginStep` kept, and nothing has been
     /// kept or undone since.
@@ -243,7 +262,10 @@ final class MindMapController: NSObject {
         }
         // The menu follows its topic as the map is scrolled, and goes
         // when the topic goes out of sight.
-        viewport.moved = { [weak self] in self?.menuFollowsScroll() }
+        viewport.moved = { [weak self] in
+            self?.menuFollowsScroll()
+            self?.noteFollowsScroll()
+        }
         viewport.resized = { [weak self] in
             guard let self else { return }
             // A scroll view lays out only the views it knows as its own.
@@ -263,6 +285,7 @@ final class MindMapController: NSObject {
         // Another map, or the same one read again: what was typed is in
         // the map that is going, which has been saved with it.
         stopTyping()
+        dropNote()
         closeMenu()
         // A panel was for a topic of the map that is going.
         closePanel()
@@ -298,6 +321,8 @@ final class MindMapController: NSObject {
         } else {
             relayout()
         }
+        // An open note stays, with its caret, unless its topic has gone.
+        noteWasRefreshed()
         return true
     }
 
@@ -309,6 +334,7 @@ final class MindMapController: NSObject {
     /// step.
     func change(_ work: (inout MindMapDocument) -> Void) {
         guard isEditable else { return }
+        closeNote()
         settlePanel()
         if typing != nil, typingOwnsStep, changeUnderNewTopic(work) { return }
         // What was typed so far is a step before this one, so that undoing
@@ -361,6 +387,7 @@ final class MindMapController: NSObject {
     /// parts: a drag. `forgetStep` throws it away if nothing came of it.
     func beginStep() {
         guard isEditable else { return }
+        closeNote()
         settlePanel()
         history.record(document)
         hasBegunStep = true
@@ -427,6 +454,17 @@ final class MindMapController: NSObject {
 
     func undo() {
         guard isEditable else { return }
+        // With a note open, its own history first, whatever the route; with
+        // nothing of its own left, the note closes, keeping what is left of
+        // it, and the map's step before is undone. A topic just made and
+        // given nothing is taken away by that closing, which is the undoing.
+        if let sheet = noteSheet {
+            if sheet.editor.canUndo {
+                sheet.editor.undo()
+                return
+            }
+            if closeNote() { return }
+        }
         // A topic held for its panel goes first, leaving nothing on either
         // history, and then the step before it is undone.
         settlePanel()
@@ -444,6 +482,13 @@ final class MindMapController: NSObject {
 
     func redo() {
         guard isEditable else { return }
+        if let sheet = noteSheet {
+            if sheet.editor.canRedo {
+                sheet.editor.redo()
+                return
+            }
+            closeNote()
+        }
         settlePanel()
         if typing != nil {
             redoInTitle()
@@ -562,6 +607,8 @@ final class MindMapController: NSObject {
         if typing != nil { placeTextView(restyling: !isSyncingTitle) }
         // The menu opened with `/` stays under its topic.
         if menu != nil { placeMenu() }
+        // So does an open note's sheet.
+        placeNoteSheet()
         for source in wanted { askForPicture(source) }
     }
 

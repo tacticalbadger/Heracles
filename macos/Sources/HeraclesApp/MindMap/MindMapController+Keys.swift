@@ -8,7 +8,8 @@ extension MindMapController {
     /// A key pressed with the canvas holding the keyboard. False when the
     /// key is not the map's, and goes on to whoever is next.
     func keyDown(_ event: NSEvent) -> Bool {
-        // A key on the canvas settles a panel still open, whatever it does.
+        // A key on the canvas settles a note or a panel still open, whatever it does.
+        closeNote()
         settlePanel()
         // With the caret in a title every key is the text view's.
         guard typing == nil else { return false }
@@ -127,6 +128,10 @@ extension MindMapController {
         switch command {
         case .selectAll, .zoomIn, .zoomOut, .actualSize, .zoomToFit:
             return true
+        case .note:
+            // A note that is not empty is read on a map that cannot be changed.
+            guard let id = selectedTopic else { return false }
+            return isEditable || document.topics[id]?.note.isEmpty == false
         default:
             break
         }
@@ -177,7 +182,6 @@ extension MindMapController {
             let topics = Set(selectedTopics.filter { document.topics[$0] != nil })
             return !topics.isEmpty && document.canGroup(topics)
         // Task 17: duplicate, copy, cut and paste are the clipboard's.
-        // Task 16: note.
         // Task 18: showBranchOnly, showWholeMap, outline and find.
         // Task 19: the three exports.
         default:
@@ -200,10 +204,13 @@ extension MindMapController {
         // listed was for the map as it was. The menu closes before it
         // performs what was chosen.
         closeMenu()
-        // A panel open is settled before the command finds its target: a
-        // topic held for the panel with nothing in it is not one.
+        // A note or a panel open is settled before the command finds its
+        // target: a topic held for either with nothing in it is not one.
+        if !keepsNoteOpen(command) { closeNote() }
         settlePanel()
         guard canPerform(command) else { return }
+        // A topic just made and given nothing, kept for its note.
+        var held: String?
         switch command {
         case .zoomIn, .zoomOut, .actualSize, .zoomToFit:
             // The view only, which a title being typed stays through.
@@ -225,6 +232,16 @@ extension MindMapController {
             closePanel()
             if !holdNewTopicForPanel() { endTyping() }
             guard canPerform(command) else { return }
+        case .note:
+            // The sheet takes the keyboard, which ends the typing. A topic
+            // just made with nothing in it lives while its note is open, and
+            // goes if the note is left empty.
+            held = holdNewTopic()
+            if held == nil { endTyping() }
+            guard canPerform(command) else {
+                if let held { settleHeldTopic(held) }
+                return
+            }
         default:
             // Everything else is done to the map with no caret in it.
             let removed = finishTyping(removingEmptyNew: true)
@@ -283,6 +300,9 @@ extension MindMapController {
             change { $0.update(topics) { $0.color = color } }
         case .checkbox, .marker, .label, .link, .picture, .relationship, .boundary, .summary:
             performCarried(command)
+        case .note:
+            guard let id = selectedTopic else { return }
+            openNote(of: id, holding: held == id)
         case .zoomIn:
             viewport.zoomIn()
         case .zoomOut:

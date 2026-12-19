@@ -92,6 +92,7 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
         }
         // Another map. What was typed and changed on the one before is
         // saved, and where the reader was on it is kept.
+        map.closeNote()
         map.endTyping()
         if let shown { keepPlace(shown.noteID, placeNow) }
         saveAfterUpdate()
@@ -103,9 +104,10 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
         if let kept = placeFor(noteID) { map.viewport.restore(origin: kept.place.origin, zoom: kept.place.zoom) }
     }
 
-    /// The pane is going away: end the typing, keep where the reader was,
-    /// and save.
+    /// The pane is going away: close an open note, end the typing, keep
+    /// where the reader was, and save.
     func leave() {
+        map.closeNote()
         map.endTyping()
         // A menu or a panel left open would act on a map no longer shown.
         map.closeMenu()
@@ -157,9 +159,10 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
         }
     }
 
-    /// End the typing, save, and wait for any save still on its way. The
-    /// app's quit sequence waits on this.
+    /// Close an open note, end the typing, save, and wait for any save
+    /// still on its way. The app's quit sequence waits on this.
     func flush() async {
+        map.closeNote()
         map.endTyping()
         save()
         await lastWrite?.value

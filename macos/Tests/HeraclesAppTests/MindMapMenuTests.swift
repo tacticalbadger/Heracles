@@ -643,7 +643,7 @@ struct MindMapMenuTests {
         // Greyed by the same answer the menus read.
         #expect(menu.item(withTitle: "Fold")?.isEnabled == false)
         #expect(menu.item(withTitle: "Summary")?.isEnabled == true)
-        #expect(menu.item(withTitle: "Note")?.isEnabled == false)
+        #expect(menu.item(withTitle: "Note")?.isEnabled == true)
         // Its items act as the commands do, each one step.
         let index = try #require(menu.items.firstIndex { $0.title == "Checkbox" })
         menu.performActionForItem(at: index)
@@ -765,10 +765,8 @@ struct MindMapMenuTests {
         return (harness, panels, id)
     }
 
-    @Test func noteOrRelationshipInATopicWithNothingTakesItAway() throws {
-        let (note, _, made) = newTopicChoosing("/no")
-        #expect(note.map.typing == nil && note.map.document.topics[made] == nil)
-        #expect(note.map.selection == ["b"] && !note.map.canUndo)
+    @Test func relationshipInATopicWithNothingTakesItAway() throws {
+        // Note keeps it while its sheet is open: `MindMapNoteSheetTests`.
         let (line, _, drawn) = newTopicChoosing("/rel")
         #expect(line.map.document.topics[drawn] == nil)
         #expect(line.map.isDrawingRelationship)

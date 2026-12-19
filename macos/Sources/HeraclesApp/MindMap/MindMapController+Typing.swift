@@ -26,8 +26,9 @@ extension MindMapController {
     func beginTyping(_ id: String, replacingWith text: String? = nil, at point: CGPoint? = nil, isNew: Bool = false) {
         guard isEditable, titleRect(of: id) != nil else { return }
         // The keys are the title's now: a menu opened with no caret is not,
-        // and a panel open is settled before the caret goes anywhere.
+        // and a note or a panel open is settled before the caret goes anywhere.
         closeMenu()
+        closeNote()
         settlePanel()
         if typing != id {
             endTyping()
@@ -216,11 +217,11 @@ extension MindMapController {
     }
 
     /// The document to store. A topic just made that still has nothing is
-    /// left out, whether the caret rests in it or its panel is open:
+    /// left out, whether the caret rests in it or its panel or its note is open:
     /// ending either would take it away, and a save made meanwhile must
     /// not keep what the map will not.
     var jsonToSave: String {
-        let unsettled = typing.flatMap { typingIsNew ? $0 : nil } ?? panelTopic
+        let unsettled = typing.flatMap { typingIsNew ? $0 : nil } ?? panelTopic ?? noteTopic
         guard let id = unsettled, let topic = document.topics[id], topic.hasNothing else { return json }
         var kept = document
         // A parent just made over a topic leaves that topic where it was.
@@ -405,6 +406,7 @@ extension MindMapController {
     /// step of the map's.
     var canUndoNow: Bool {
         guard isEditable else { return false }
+        if noteSheet != nil { return noteCanUndo }
         guard let id = typing else { return canUndo }
         if typingUndoManager.canUndo || canUndo { return true }
         let now = title(of: id) ?? []
@@ -412,12 +414,12 @@ extension MindMapController {
         return !typingOwnsStep && typingBefore != nil && now != typingStart
     }
 
-    /// Redo has something to do: the title's own typing, or a step of the
-    /// map's. Typing forgets the map's redo, so that is only there while
-    /// nothing has been typed since the caret arrived.
+    /// Redo has something to do: the title's or the note's own typing, or a
+    /// step of the map's. Typing forgets the map's redo, so that is only
+    /// there while nothing has been typed since the caret arrived.
     var canRedoNow: Bool {
         guard isEditable else { return false }
-        return (typing != nil && typingUndoManager.canRedo) || canRedo
+        return (typing != nil && typingUndoManager.canRedo) || noteSheet?.editor.canRedo == true || canRedo
     }
 
     /// Undo with the caret in a title, by whatever route it comes: the

@@ -122,11 +122,9 @@ extension MindMapController {
     /// What the open menu lists. `nil` with none open.
     var menuItems: [MapMenuItem]? { menu?.matches }
 
-    /// What can be chosen now. Note is listed for a topic though Task 16
-    /// gives it its sheet: the list is the design's, whole.
+    /// What can be chosen now.
     private var offeredItems: [MapMenuItem] {
-        let hasTopic = isEditable && selection.contains { document.topics[$0] != nil }
-        return MapMenuItem.all.filter { canPerform($0.command) || ($0.command == .note && hasTopic) }
+        MapMenuItem.all.filter { canPerform($0.command) }
     }
 
     /// Open the menu for what is selected, with no caret, under the first
@@ -330,9 +328,6 @@ extension MindMapController {
         let item = state.matches[index]
         closeMenu()
         if let start = state.slash, typing != nil { removeTypedRun(from: start) }
-        // Note cannot be performed until its sheet is built, and so would
-        // not end the typing by itself.
-        if item.command == .note, typing != nil { endTyping() }
         perform(item.command)
     }
 
@@ -408,6 +403,8 @@ extension MindMapController {
     /// put there. Its items act through `perform`, as every command does.
     func context(at point: CGPoint) -> NSMenu? {
         closeMenu()
+        // A right-click is a click elsewhere, which closes an open note.
+        closeNote()
         endTyping()
         let line = onMap(Self.lineReach)
         let hit = layout.topic(at: point) ?? document.relation(at: point, in: layout, within: line)

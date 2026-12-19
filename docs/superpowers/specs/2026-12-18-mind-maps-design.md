@@ -568,6 +568,11 @@ are drawn, and how lines are.
 - **Each main topic gets a colour of its own when it is made**: the
   first of the nine that the fewest of its siblings have. It is kept
   with the topic, so it does not change when branches are reordered.
+  A topic with no colour of its own that comes to hang from the centre
+  is made a main topic then, and gets one the same way: pasted,
+  dropped, duplicated, or dragged there. So is each main topic of a map
+  made from a file or from a page, where the file gave it none. A
+  summary's topic gets none.
 
 ## Finding and focus
 

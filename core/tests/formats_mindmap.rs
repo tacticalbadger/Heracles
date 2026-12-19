@@ -682,3 +682,21 @@ fn line_breaks_at_the_end_of_a_notes_paragraph_are_left_out() {
     let kinds: Vec<Vec<&str>> = note.iter().map(|block| block.content.iter().map(|run| run.kind.as_str()).collect()).collect();
     assert_eq!(kinds, [vec!["text"], vec!["text", "hardBreak", "text"]]);
 }
+
+#[test]
+fn a_picture_in_a_notes_html_is_left_out() {
+    let html = r#"<div>See <img src="https://example.invalid/pixel.png"> this</div><img src="x.png">"#;
+    let attached = json!([
+        {"title": "Words", "notes": {"realHTML": {"content": html}}},
+        {"title": "Only a picture", "notes": {"realHTML": {"content": r#"<div><img src="x.png"></div>"#}}}
+    ]);
+    let maps = xmind_maps(&xmind_json(&json_sheet("Notes", attached), &[]));
+    let map = &maps[0].1;
+    assert_eq!(note_text(&map.centre.children[0]).split_whitespace().collect::<Vec<_>>(), ["See", "this"]);
+    assert!(map.centre.children[1].note.is_empty(), "a note of nothing but a picture is no note");
+    let mut stack = vec![map.to_document().root];
+    while let Some(node) = stack.pop() {
+        assert_ne!(node.kind, "image", "{node:?}");
+        stack.extend(node.content);
+    }
+}

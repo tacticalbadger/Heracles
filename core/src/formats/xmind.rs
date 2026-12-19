@@ -13,7 +13,10 @@
 //! many main topics are on the right; and callouts, as further children.
 //!
 //! Left out: styles and themes, links to another topic or to a file,
-//! attachments, comments, equations, audio, and the other markers.
+//! attachments, comments, equations, audio, the other markers, and any
+//! picture in a note: the editor would fetch one from the web whenever the
+//! note was shown, and one named from the note means nothing outside the
+//! file.
 //!
 //! A current file is JSON, which `serde_json` reads by recursing. Its
 //! nesting is measured before anything is parsed and a file nested too deep
@@ -276,15 +279,57 @@ fn topic_of<N>(read: &Read<N>, centre: bool) -> Topic {
 /// A note's HTML as blocks. XMind ends a line of a note with a break, and
 /// a blank line with two, inside the line's division: the breaks at the
 /// end of a paragraph are left out, as the blank lines at the end of a
-/// plain note are.
+/// plain note are. A picture is left out, and a block it leaves empty.
 fn html_note(html: &str) -> Vec<Node> {
-    let mut blocks = html_to_doc(html, HtmlOptions { collapse_deep_headings: true }).root.content;
+    let mut blocks = without_pictures(html_to_doc(html, HtmlOptions { collapse_deep_headings: true }).root.content);
     for block in blocks.iter_mut().filter(|block| block.kind == "paragraph") {
         while block.content.last().is_some_and(|run| run.kind == "hardBreak") {
             block.content.pop();
         }
     }
     blocks
+}
+
+/// A node whose content is being sorted: what is still to be looked at,
+/// last first, what is kept, and whether a picture was taken out of it.
+struct Sorting {
+    node: Node,
+    pending: Vec<Node>,
+    kept: Vec<Node>,
+    lost: bool,
+}
+
+impl Sorting {
+    fn new(mut node: Node) -> Sorting {
+        let mut pending = std::mem::take(&mut node.content);
+        pending.reverse();
+        Sorting { node, pending, kept: Vec::new(), lost: false }
+    }
+}
+
+/// `blocks` with every `image` taken out at any depth, and every node
+/// left empty by that taken out too, walked with a stack of its own.
+fn without_pictures(blocks: Vec<Node>) -> Vec<Node> {
+    let mut stack = vec![Sorting::new(Node::new("doc").with_content(blocks))];
+    loop {
+        let top = stack.last_mut().expect("the root is the last to be finished");
+        if let Some(child) = top.pending.pop() {
+            if child.kind == "image" {
+                top.lost = true;
+            } else {
+                stack.push(Sorting::new(child));
+            }
+            continue;
+        }
+        let Sorting { mut node, kept, lost, .. } = stack.pop().expect("the stack is not empty");
+        let emptied = lost && kept.is_empty();
+        node.content = kept;
+        match stack.last_mut() {
+            Some(parent) if emptied => parent.lost = true,
+            Some(parent) => parent.kept.push(node),
+            None => return node.content,
+        }
+    }
 }
 
 fn image_node(src: &str) -> Node {

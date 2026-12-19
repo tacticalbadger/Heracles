@@ -437,7 +437,13 @@ things.
   A topic that only stands for a note, with no title of its own, opens
   it on a double-click.
 - **With several topics selected**, a checkbox, a marker, a label and a
-  colour are given to all of them.
+  colour are given to all of them. Labels are added to the ones each
+  topic has. With one topic selected, the field shows its labels and
+  what is typed takes their place.
+- **A topic just made and given nothing is taken away** when the caret
+  leaves it: no title, no marker, no label, no picture, no link and no
+  note. A checkbox or a colour alone is nothing. So a new topic can be
+  given a picture or a marker and no words, and stay.
 
 ## Between topics
 

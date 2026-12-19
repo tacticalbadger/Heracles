@@ -583,7 +583,15 @@ are drawn, and how lines are.
   rule Command-D follows.
 - **Mind Map ▸ Show Branch Only** shows the selected topic and what is
   under it as if it were the whole map, with a button to go back. It is
-  a way of looking, and nothing about it is stored.
+  a way of looking, and nothing about it is stored. The topic shown as
+  the whole map cannot be dragged or given a sibling or a parent, and
+  deleting it shows the whole map again. As an outline, a branch's
+  first row starts below the button.
+- **While the find field has the keyboard**, what is typed, Return,
+  Delete, Tab, the arrows, Escape and Command-Z are the field's. The
+  menus and their Command keys still act on the map whose field it is.
+  Unfolding a branch to show what was found is not a change: it is not
+  a step to undo and is not saved until something else is.
 - **Mind Map ▸ Fold All** and **Unfold All**.
 
 ## Pages, files and export
@@ -651,7 +659,9 @@ What comes across from a file:
   there first, and then goes on to the map. Steps are dropped when
   another window's change is read in.
 - **Where the reader was**, the scroll, the zoom and which view, is kept
-  for each map in each window while the app runs.
+  for each map in each window while the app runs. Going back from
+  the outline to the map fits the map again, so only the place in the
+  view left showing is kept.
 
 ## Menus
 

@@ -46,9 +46,11 @@ extension MindMapDocument {
         guard !isTaken(id) else { return nil }
         if parent == rootID { pinMainSides() }
         var topic = MapTopic(id: id, parent: parent)
-        if parent == rootID, isTwoSided {
-            topic.side = side ?? sideWithFewer(sideCounts())
+        // Every main topic gets a colour of its own, whatever the centre's
+        // shape; only a map has sides.
+        if parent == rootID {
             topic.color = branchColor()
+            if isTwoSided { topic.side = side ?? sideWithFewer(sideCounts()) }
         }
         topics[id] = topic
         insert([id], under: parent, at: index)
@@ -100,7 +102,7 @@ extension MindMapDocument {
             topic.position = old.position
             floating = floating.map { $0 == id ? new : $0 }
         }
-        if old.parent == rootID, isTwoSided {
+        if old.parent == rootID {
             topic.color = branchColor()
         }
         topics[new] = topic
@@ -143,6 +145,7 @@ extension MindMapDocument {
         for parent in parents {
             childOrder[parent] = childOrder[parent]?.filter { !gone.contains($0) }
         }
+        unfoldIfEmpty(parents)
         floating.removeAll(where: gone.contains)
         for id in gone {
             topics[id] = nil
@@ -345,6 +348,7 @@ extension MindMapDocument {
             topic.summary = old.summary
             topic.extraAttrs = old.extraAttrs
             topic.extraContent = old.extraContent
+            if id == rootID || (childOrder[id] ?? []).isEmpty { topic.folded = false }
             topic.position = topic.parent == nil && id != rootID ? topic.position.map(Self.held) : nil
             if topic.href?.isEmpty == true { topic.href = nil }
             if topic.image?["type"]?.stringValue != "image" { topic.image = nil }
@@ -411,6 +415,14 @@ extension MindMapDocument {
         }
     }
 
+    /// Unfold those of these topics left with nothing under them, which
+    /// nothing folds.
+    private mutating func unfoldIfEmpty(_ ids: some Sequence<String>) {
+        for id in ids where (childOrder[id] ?? []).isEmpty {
+            topics[id]?.folded = false
+        }
+    }
+
     /// How many main topics are on each side.
     private func sideCounts() -> (right: Int, left: Int) {
         let sides = mainSides
@@ -469,10 +481,11 @@ extension MindMapDocument {
         }
     }
 
-    /// Put topics that hang from nothing at a place: under a parent, the
-    /// side a main topic of a map takes being the place's, or the one it
-    /// had in `sides`, or the side with fewer; or floating, each 48 below
-    /// the one before.
+    /// Put topics that hang from nothing at a place: under the centre of a
+    /// map all on one side, the place's, or for one topic alone the side it
+    /// had in `sides`, or else the side with fewer counted without them;
+    /// under another parent with no side; or floating, each 48 below the
+    /// one before.
     mutating func put(_ ids: [String], at place: MapPlace, sides: [String: MapSide]) {
         switch place {
         case .floating(let point):
@@ -483,21 +496,21 @@ extension MindMapDocument {
             }
             floating += ids
         case .child(let parent, let index, let side):
+            // What is put down in one go lands on one side, so that a group
+            // that travels with it keeps all its topics. A main topic moved
+            // alone keeps its own side.
             let twoSided = parent == rootID && isTwoSided
-            var counts = twoSided ? sideCounts() : (right: 0, left: 0)
+            var batchSide: MapSide?
+            if twoSided {
+                batchSide = side ?? (ids.count == 1 ? sides[ids[0]] : nil) ?? sideWithFewer(sideCounts())
+            }
             for id in ids {
                 topics[id]?.position = nil
-                guard parent == rootID else {
+                if parent != rootID || topics[id]?.summary != nil {
                     topics[id]?.side = nil
-                    continue
+                } else {
+                    topics[id]?.side = twoSided ? batchSide : sides[id]
                 }
-                guard twoSided else {
-                    topics[id]?.side = sides[id]
-                    continue
-                }
-                let chosen = side ?? sides[id] ?? sideWithFewer(counts)
-                topics[id]?.side = chosen
-                if chosen == .right { counts.right += 1 } else { counts.left += 1 }
             }
             insert(ids, under: parent, at: index)
             topics[parent]?.folded = false
@@ -507,7 +520,7 @@ extension MindMapDocument {
     /// The topics of the summaries that sum up only topics among `moving`,
     /// and are not moving themselves, in their parents' order. Moved under
     /// a parent, these go with what they sum up.
-    private func summariesGoingWith(_ moving: Set<String>) -> [String] {
+    func summariesGoingWith(_ moving: Set<String>) -> [String] {
         var parents: [String] = []
         var seen = Set<String>()
         for id in moving.sorted() {
@@ -580,6 +593,7 @@ extension MindMapDocument {
         for parent in parents {
             childOrder[parent] = childOrder[parent]?.filter { !moving.contains($0) }
         }
+        unfoldIfEmpty(parents)
         floating.removeAll(where: moving.contains)
         for id in roots {
             topics[id]?.parent = nil
@@ -591,6 +605,7 @@ extension MindMapDocument {
         for id in travelling {
             guard let old = topics[id]?.parent, old != parent else { continue }
             childOrder[old] = childOrder[old]?.filter { $0 != id }
+            unfoldIfEmpty([old])
             topics[id]?.parent = parent
             topics[id]?.side = nil
             childOrder[parent, default: []].append(id)

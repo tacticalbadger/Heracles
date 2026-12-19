@@ -133,8 +133,20 @@ struct MindMapEditingTests {
         var oneSided = try read(mapJSON([#""id": "c", "structure": "org""#]))
         let madeMain = oneSided.addChild(of: "c", side: .left, newID: counter.next)
         let main = try #require(madeMain)
-        #expect(oneSided.topic(main)?.color == nil)
-        #expect(oneSided.topic(main)?.side == nil)
+        #expect(oneSided.topic(main)?.color == .blue, "a main topic gets a colour whatever the centre's shape")
+        #expect(oneSided.topic(main)?.side == nil, "only a map has sides")
+        let madeSibling = oneSided.addSibling(of: main, newID: counter.next)
+        let madeParent = oneSided.addParent(of: main, newID: counter.next)
+        let sibling = try #require(madeSibling)
+        let parent = try #require(madeParent)
+        #expect(oneSided.topic(sibling)?.color == .green)
+        #expect(oneSided.topic(parent)?.color == .blue, "counted once the old one is under it")
+        #expect(oneSided.topic(sibling)?.side == nil)
+        #expect(oneSided.topic(parent)?.side == nil)
+        let madeDeeper = oneSided.addChild(of: main, newID: counter.next)
+        let deeper = try #require(madeDeeper)
+        #expect(oneSided.topic(deeper)?.color == nil)
+        #expect(oneSided.topic(deeper)?.side == nil)
     }
 
     @Test func addingASiblingOfTheCentreAddsAChild() {
@@ -736,13 +748,92 @@ struct MindMapEditingTests {
         let copy = map.fragment(of: ["x", "y"])
         let ids = map.graft(copy, at: .child(of: "c", at: nil, side: nil), newID: counter.next)
         #expect(ids == ["n1", "n2"])
-        #expect(map.topic("n1")?.side == .left)
-        #expect(map.topic("n2")?.side == .right)
+        #expect(map.topic("n1")?.side == .left, "both take the side with fewer, counted without them")
+        #expect(map.topic("n2")?.side == .left)
         #expect(map.topic("n1")?.color == .red, "a grafted topic keeps its colour")
         #expect(map.topic("n2")?.color == nil)
         let given = map.graft(copy, at: .child(of: "c", at: 0, side: .left), newID: counter.next)
         #expect(given.map { map.topic($0)?.side } == [.left, .left])
         #expect(map.children(of: "c").prefix(2) == ["n3", "n4"])
+    }
+
+    @Test func severalTopicsPutOnTheCentreInOneGoLandOnOneSide() throws {
+        let counter = Counter()
+        var map = try read(mapJSON([
+            #""id": "c""#, #""id": "m", "parent": "c", "side": "right""#, #""id": "m2", "parent": "c", "side": "left""#,
+            #""id": "m3", "parent": "c", "side": "right""#, #""id": "x", "parent": "m""#, #""id": "y", "parent": "m""#,
+            #""id": "z", "parent": "m3""#,
+        ]))
+        // Right 2, left 1: both go left.
+        let first = map.move(["x", "y"], to: .child(of: "c", at: nil, side: nil))
+        #expect(first)
+        #expect(map.side(of: "x") == .left)
+        #expect(map.side(of: "y") == .left)
+        // A main topic moved alone keeps its side.
+        let alone = map.move(["m2"], to: .child(of: "c", at: 0, side: nil))
+        #expect(alone)
+        #expect(map.side(of: "m2") == .left)
+        // Moved with another, it takes the batch's side: right 2 and left 2
+        // without them, so right.
+        let together = map.move(["m2", "z"], to: .child(of: "c", at: nil, side: nil))
+        #expect(together)
+        #expect(map.side(of: "m2") == .right)
+        #expect(map.side(of: "z") == .right)
+        // Right 4, left 2: a graft of two goes left.
+        let ids = map.graft(map.fragment(of: ["x", "y"]), at: .child(of: "c", at: nil, side: nil), newID: counter.next)
+        #expect(ids.count == 2)
+        #expect(ids.map { map.side(of: $0) } == [.left, .left])
+    }
+
+    @Test func aSummaryAndABoundaryOfTwoMovedToTheCentreStillHoldBoth() throws {
+        var map = try read(mapJSON(
+            [#""id": "c""#, #""id": "p", "parent": "c", "side": "right""#, #""id": "a", "parent": "p""#,
+             #""id": "b", "parent": "p""#, #""id": "s", "parent": "p", "summary": ["a", "b"]"#],
+            [boundaryJSON("g", ["a", "b"])]))
+        let moved = map.move(["a", "b"], to: .child(of: "c", at: nil, side: nil))
+        #expect(moved)
+        #expect(map.side(of: "a") == map.side(of: "b"))
+        #expect(map.topic("s")?.parent == "c")
+        #expect(map.topic("s")?.summary == ["a", "b"])
+        #expect(map.boundaries == [MapBoundary(id: "g", topics: ["a", "b"])])
+    }
+
+    @Test func nothingFoldsTheCentreOrATopicWithNothingUnderIt() throws {
+        var map = try read(mapJSON([#""id": "c""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+                                    #""id": "b", "parent": "c""#, #""id": "b1", "parent": "b""#, #""id": "d", "parent": "c""#]))
+        map.update(["c", "a", "d"]) { $0.folded = true }
+        #expect(map.topic("c")?.folded == false)
+        #expect(map.topic("a")?.folded == true)
+        #expect(map.topic("d")?.folded == false)
+
+        // A folded topic left with nothing under it is unfolded.
+        map.remove(["a1"])
+        #expect(map.topic("a")?.folded == false)
+        map.setFolded(["b"], true)
+        let moved = map.move(["b1"], to: .child(of: "d", at: nil, side: nil))
+        #expect(moved)
+        #expect(map.topic("b")?.folded == false)
+    }
+
+    @Test func aCopyOfAllThatASummarySumsUpTakesTheSummaryAndItsTopic() throws {
+        let counter = Counter()
+        var map = try read(mapJSON(
+            [#""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+             #""id": "a2", "parent": "a""#, #""id": "a3", "parent": "a""#, #""id": "sa", "parent": "a", "summary": ["a1", "a2"]"#,
+             #""id": "sa1", "parent": "sa""#, #""id": "b", "parent": "c""#]))
+        let copy = map.fragment(of: ["a1", "a2"])
+        #expect(copy.children(of: "fragment") == ["a1", "a2"])
+        #expect(copy.summaries(of: "fragment") == ["sa"])
+        #expect(copy.topic("sa")?.summary == ["a1", "a2"])
+        #expect(copy.children(of: "sa") == ["sa1"])
+        let some = map.fragment(of: ["a2", "a3"])
+        #expect(some.summaries(of: "fragment") == [], "not when only some of its topics are copied")
+
+        let ids = map.graft(copy, at: .child(of: "b", at: nil, side: nil), newID: counter.next)
+        #expect(ids == ["n1", "n2"])
+        #expect(map.summaries(of: "b") == ["n3"])
+        #expect(map.topic("n3")?.summary == ["n1", "n2"])
+        #expect(map.children(of: "n3") == ["n4"])
     }
 
     // MARK: Limits
@@ -894,6 +985,7 @@ struct MindMapEditingTests {
         let names = map.allTopics + map.boundaries.map(\.id) + map.relations.map(\.id) + ["ghost"]
         func any() -> String { names.randomElement(using: &random) ?? "ghost" }
         func some() -> Set<String> {
+            if Int.random(in: 0..<8, using: &random) == 0 { return [] }
             var set: Set<String> = [any()]
             for _ in 0..<Int.random(in: 0...3, using: &random) { set.insert(any()) }
             return set
@@ -914,7 +1006,7 @@ struct MindMapEditingTests {
             return .child(of: parent, at: at, side: side())
         }
 
-        switch Int.random(in: 0..<22, using: &random) {
+        switch Int.random(in: 0..<23, using: &random) {
         case 0, 1:
             let parent = any()
             map.addChild(of: parent, at: Bool.random(using: &random) ? nil : Int.random(in: 0...4, using: &random),
@@ -944,12 +1036,21 @@ struct MindMapEditingTests {
             let to = place(for: ids)
             let roots = Set(map.roots(of: ids.subtracting([map.rootID])))
             let wholly = map.boundaries.filter { !$0.topics.isEmpty && $0.topics.allSatisfy(roots.contains) }
+            let summed = map.topics.values.filter { topic in
+                guard let names = topic.summary, !names.isEmpty, !roots.contains(topic.id) else { return false }
+                return names.allSatisfy(roots.contains)
+            }
             let moved = map.move(ids, to: to)
             if moved, case .child = to {
                 for boundary in wholly {
                     let after = map.boundaries.first { $0.id == boundary.id }
                     #expect(after.map { Set(boundary.topics).isSubset(of: $0.topics) } == true,
                             "a boundary goes with its topics when all of them are moved")
+                }
+                for summary in summed {
+                    let after = map.topic(summary.id)?.summary
+                    #expect(after.map { Set(summary.summary ?? []).isSubset(of: $0) } == true,
+                            "a summary goes with its topics when all of them are moved")
                 }
             }
             return "move \(ids.sorted()) to \(to)"
@@ -1009,6 +1110,25 @@ struct MindMapEditingTests {
             let ids = some()
             map.addSummary(of: ids, newID: counter.next)
             return "addSummary \(ids.sorted())"
+        case 22:
+            // Two new topics with a boundary and a summary of both, put on
+            // the centre in one go: the groups still hold both.
+            let parent = any()
+            guard let x = map.addChild(of: parent, newID: counter.next),
+                let y = map.addChild(of: parent, newID: counter.next)
+            else { return "group under \(parent): no room" }
+            let boundary = map.addBoundary(around: [x, y], newID: counter.next)
+            let summary = map.addSummary(of: [x, y], newID: counter.next)
+            let at: Int? = Bool.random(using: &random) ? nil : Int.random(in: -1...3, using: &random)
+            let moved = map.move([x, y], to: .child(of: map.rootID, at: at, side: nil))
+            if moved, let boundary {
+                let held = map.boundaries.first { $0.id == boundary }?.topics ?? []
+                #expect(Set([x, y]).isSubset(of: held), "the boundary still holds both")
+            }
+            if moved, let summary {
+                #expect(Set([x, y]).isSubset(of: map.topic(summary)?.summary ?? []), "the summary still sums up both")
+            }
+            return "group under \(parent) moved to the centre"
         default:
             let ids = some()
             let copy = map.fragment(of: ids)

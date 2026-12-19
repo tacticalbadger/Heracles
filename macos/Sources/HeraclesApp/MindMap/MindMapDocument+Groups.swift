@@ -114,13 +114,20 @@ extension MindMapDocument {
         let roots = roots(of: ids)
         var copy = MindMapDocument(newID: { "fragment" })
         copy.look = look
+        // Its children are one list with no sides, so that a boundary or a
+        // summary across several of them is not split by the sides a map's
+        // centre would give them.
+        copy.topics[copy.rootID]?.structure = .right
         var copied = Set<String>()
-        for root in roots {
+        // A summary all of whose topics are copied lies wholly inside the
+        // copy, and comes with them, its own topic and what is under it too.
+        let summaries = summariesGoingWith(Set(roots))
+        for root in roots + summaries {
             guard var topic = topics[root] else { continue }
             topic.parent = copy.rootID
             topic.side = nil
             topic.position = nil
-            topic.summary = nil
+            if !summaries.contains(root) { topic.summary = nil }
             copy.topics[root] = topic
             copied.insert(root)
             copy.childOrder[root] = childOrder[root]
@@ -130,7 +137,7 @@ extension MindMapDocument {
                 copied.insert(id)
             }
         }
-        if !roots.isEmpty { copy.childOrder[copy.rootID] = roots }
+        if !roots.isEmpty { copy.childOrder[copy.rootID] = roots + summaries }
         copy.boundaries = boundaries.filter { !$0.topics.isEmpty && $0.topics.allSatisfy(copied.contains) }
         copy.relations = relations.filter { copied.contains($0.from) && copied.contains($0.to) }
         copy.makeWhole()
@@ -139,11 +146,12 @@ extension MindMapDocument {
 
     /// Put a copy of a fragment's centre's children at `place`. Every topic,
     /// boundary and relationship gets a new id from `newID`, in the
-    /// fragment's order; the topics keep what they carry, and a root that
-    /// becomes a main topic of a map takes the place's side, or the side
-    /// with fewer. Returns the roots' new ids: `[]`, with nothing changed,
-    /// when the place's parent is not there, when a topic would lie deeper
-    /// than the limit, or when `newID` gives a name that is taken.
+    /// fragment's order; the topics keep what they carry, and the roots that
+    /// become main topics of a map take one side together: the place's, or
+    /// the side with fewer. Returns the new ids of the ordinary children:
+    /// `[]`, with nothing changed, when the place's parent is not there,
+    /// when a topic would lie deeper than the limit, or when `newID` gives
+    /// a name that is taken.
     @discardableResult
     mutating func graft(_ fragment: MindMapDocument, at place: MapPlace, newID: () -> String) -> [String] {
         let roots = fragment.childOrder[fragment.rootID] ?? []
@@ -168,7 +176,9 @@ extension MindMapDocument {
         }
         var newRelations: [MapRelation] = []
         for relation in fragment.relations {
-            guard let new = name(), let from = names[relation.from], let to = names[relation.to] else { return [] }
+            // One that names a topic the fragment does not hold is let go.
+            guard let from = names[relation.from], let to = names[relation.to] else { continue }
+            guard let new = name() else { return [] }
             newRelations.append(MapRelation(id: new, from: from, to: to, title: relation.title))
         }
 
@@ -186,6 +196,7 @@ extension MindMapDocument {
         boundaries += newBoundaries
         relations += newRelations
         makeWhole()
-        return grafted
+        // A summary's topic that came with them is not one of what was put.
+        return roots.filter { fragment.topics[$0]?.summary == nil }.compactMap { names[$0] }
     }
 }

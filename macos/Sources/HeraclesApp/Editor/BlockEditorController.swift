@@ -98,7 +98,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     /// What the host was last told of the table the caret is in. `nil`
     /// until it has been told anything.
     var saidTableContext: TableContext??
-    private var popover: NSPopover?
+    private(set) var popover: NSPopover?
     /// Shows a small panel beside part of a view: a popover, which goes
     /// away at a click anywhere else. A test puts its own in its place.
     var showPanel: (NSViewController, NSRect, NSView) -> Void = { _, _, _ in }
@@ -146,7 +146,7 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
     }
 
     /// Take away the panel that `showPanel` put up.
-    private func closePanel() {
+    func closePanel() {
         popover?.close()
         popover = nil
     }

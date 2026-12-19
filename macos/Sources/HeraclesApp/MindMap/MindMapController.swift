@@ -201,8 +201,9 @@ final class MindMapController: NSObject {
 
     // MARK: A topic's note (`MindMapController+Note.swift`)
 
-    /// The note open in its sheet, while one is.
-    @ObservationIgnored var noteSheet: TopicNoteSheet?
+    /// The note open in its sheet, while one is. Set only through
+    /// `setNoteSheet`, by opening and closing a note.
+    @ObservationIgnored private(set) var noteSheet: TopicNoteSheet?
     /// The map, and the note, as they were when the sheet opened or another
     /// window's map was last read in: what a step of the note goes back to.
     @ObservationIgnored var noteBefore: MindMapDocument?
@@ -274,6 +275,12 @@ final class MindMapController: NSObject {
             if floatingView.frame != scrollView.bounds { floatingView.frame = scrollView.bounds }
         }
         relayout()
+    }
+
+    /// For `openNote` and `finishNote` alone, which open and close the
+    /// sheet with everything that goes with it: nothing else sets it.
+    func setNoteSheet(_ sheet: TopicNoteSheet?) {
+        noteSheet = sheet
     }
 
     // MARK: The document

@@ -190,10 +190,19 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
     /// lacks what another has not yet saved: without this, two views
     /// changed within a third of a second of each other would each save a
     /// map without the other's change, and the later would win.
+    ///
+    /// Each other view first settles what it has open: a note, a panel, and
+    /// a new topic held behind either. Settled late, after this view had
+    /// changed the map, they would be saved over what was done here.
     func mindMapWillBeUsed(_ map: MindMapController) {
         guard let shown else { return }
+        let others = model.editors(MindMapCoordinator.self).filter { $0 !== self && $0.shown?.noteID == shown.noteID }
+        for other in others {
+            other.map.closeNote()
+            other.map.settlePanel()
+        }
         var handedOver = false
-        for other in model.editors(MindMapCoordinator.self) where other !== self && other.shown?.noteID == shown.noteID && other.isDirty {
+        for other in others where other.isDirty {
             other.save()
             handedOver = true
         }

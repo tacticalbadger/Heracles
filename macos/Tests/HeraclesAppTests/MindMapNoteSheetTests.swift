@@ -380,6 +380,8 @@ struct MindMapNoteSheetTests {
         map.perform(.zoomIn)
         map.perform(.zoomIn)
         map.closeNoteIfOutOfSight()
+        // And the checks the zooms put off have run, and closed nothing.
+        #expect(await settle())
         #expect(map.noteSheet === sheet)
         #expect(sheet.frame.size == size, "not magnified")
         let topic = harness.floatingFrame("b")
@@ -492,6 +494,49 @@ struct MindMapNoteSheetTests {
         // The window left holding the keyboard is outside.
         harness.window.makeFirstResponder(nil)
         #expect(await wait { map.noteSheet == nil })
+    }
+
+    /// The note's text, with the caret's block's first five letters selected.
+    private func selectFirstWord(in sheet: TopicNoteSheet) throws {
+        let block = try #require(sheet.editor.document.blocks.first?.id)
+        sheet.editor.select(.text(block: block, range: 0..<5))
+    }
+
+    /// The text field in a panel's view.
+    private func field(in popover: NSPopover?) -> NSTextField? {
+        popover?.contentViewController?.view.subviews.compactMap { $0 as? NSTextField }.first
+    }
+
+    @Test func theNotesOwnLinkFieldIsItsOwnAndClosesItself() async throws {
+        let harness = openOnB()
+        let map = harness.map
+        var mapPanels = 0
+        map.showPanel = { _, _, _ in mapPanels += 1 }
+        let sheet = try #require(map.noteSheet)
+        harness.typeInNote("Ferry times")
+        try selectFirstWord(in: sheet)
+        sheet.editor.editLink()
+        let popover = try #require(sheet.editor.popover, "a real popover, the editor's own")
+        #expect(popover.isShown)
+        #expect(mapPanels == 0 && map.popover == nil, "never the map's panel")
+        let address = try #require(field(in: popover))
+        address.stringValue = "example.com"
+        address.sendAction(address.action, to: address.target)
+        #expect(sheet.editor.popover == nil, "applied, it closes itself")
+        #expect(await wait { !popover.isShown })
+        let note = JSONValue.array(map.document.topics["b"]?.note ?? []).text
+        #expect(note.contains("https://example.com"), "and the link is in the note: \(note)")
+        #expect(map.noteSheet === sheet)
+
+        // A field left open goes with its note.
+        try selectFirstWord(in: sheet)
+        sheet.editor.editLink()
+        let left = try #require(sheet.editor.popover)
+        #expect(left.isShown)
+        map.closeNote()
+        #expect(sheet.editor.popover == nil)
+        #expect(await wait { !left.isShown })
+        #expect(mapPanels == 0)
     }
 
     @Test func theNoteSignIsASwitch() async throws {

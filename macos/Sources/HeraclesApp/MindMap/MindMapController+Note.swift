@@ -56,7 +56,7 @@ extension MindMapController {
             canRedo: { [weak self] in self?.canRedoNow ?? false }, redo: { [weak self] in self?.redo() })
         sheet.show(blocks: topic.note)
 
-        noteSheet = sheet
+        setNoteSheet(sheet)
         noteBefore = document
         noteStart = topic.note
         noteTypedSinceOpen = false
@@ -107,7 +107,7 @@ extension MindMapController {
         let before = noteBefore
         let start = noteStart
         let held = noteTopic == id
-        noteSheet = nil
+        setNoteSheet(nil)
         noteBefore = nil
         noteStart = []
         noteTypedSinceOpen = false
@@ -115,7 +115,13 @@ extension MindMapController {
         noteKeyboardWatch?.invalidate()
         noteKeyboardWatch = nil
         let editor = sheet.editor
+        // Whether the keyboard was in the note, or in what the editor shows
+        // over the map, before anything is done: only then is it given to
+        // the map. Wherever else it is, it stays.
+        let hadKeyboard = canvas.window.map { isNoteOwn($0.firstResponder, sheet: sheet) } ?? false
         editor.closeSlashMenu()
+        // A link field or an emoji picker left open goes with its note.
+        editor.closePanel()
         editor.onEscape = nil
         editor.outerUndo = nil
         // Nothing the editor says from now on is the map's.
@@ -130,7 +136,7 @@ extension MindMapController {
                 recordStep(before)
             }
         }
-        if let window = canvas.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: sheet) {
+        if hadKeyboard, let window = canvas.window, window.firstResponder !== canvas {
             window.makeFirstResponder(canvas)
         }
         sheet.removeFromSuperview()
@@ -175,7 +181,7 @@ extension MindMapController {
     /// it: the editor's slash menu and any field it puts there, whose field
     /// editor is inside the field. A responder that is no view, such as the
     /// window, is not.
-    private func isNoteOwn(_ responder: NSResponder?, sheet: TopicNoteSheet) -> Bool {
+    func isNoteOwn(_ responder: NSResponder?, sheet: TopicNoteSheet) -> Bool {
         guard let view = responder as? NSView else { return false }
         return view.isDescendant(of: sheet) || (view !== floatingView && view.isDescendant(of: floatingView))
     }

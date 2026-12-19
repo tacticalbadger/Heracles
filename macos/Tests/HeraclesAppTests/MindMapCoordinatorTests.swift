@@ -204,6 +204,113 @@ struct MindMapCoordinatorTests {
         return other
     }
 
+    // MARK: Two views, and what one has open
+
+    /// A click on a topic's checkbox in a view: the click gives that view's
+    /// canvas the keyboard, and then the press acts, as the mouse does it.
+    private func clickCheckbox(of id: String, in view: MindMapController) throws {
+        let box = try #require(view.box(of: id)?.checkbox)
+        let frame = try #require(view.layout.frames[id])
+        let point = CGPoint(x: frame.minX + box.midX, y: frame.minY + box.midY)
+        window.makeFirstResponder(view.canvas)
+        view.pointerDown(at: point, modifiers: [], clicks: 1)
+        view.pointerUp(at: point, modifiers: [])
+    }
+
+    /// Here, a child of `a1` just made and given nothing, held behind what
+    /// `open` opens for it; then a box ticked in the other view, and `late`
+    /// done here, as a popover says late that it closed. Neither view's
+    /// work is saved over the other's, and the empty topic is nowhere.
+    private func heldTopicThenABoxTickedElsewhere(
+        _ open: (MindMapController) -> Void, late: (MindMapController) -> Void = { _ in }
+    ) async throws {
+        try saveElsewhere(tripMap())
+        show()
+        let other = splitPanes()
+        map.select(["a1"])
+        map.perform(.addChild)
+        let made = try #require(map.typing)
+        open(map)
+        #expect(map.typing == nil && map.document.topics[made] != nil, "held")
+        try clickCheckbox(of: "a2", in: other.map)
+        late(map)
+        #expect(other.map.document.topics["a2"]?.check == .todo)
+        // Everything either view holds is saved, and each reads the other.
+        await other.flush()
+        await coordinator.flush()
+        show()
+        other.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+        let kept = try stored()
+        #expect(kept.topics["a2"]?.check == .todo)
+        #expect(kept.topics[made] == nil && kept.children(of: "a1").isEmpty)
+        for view in [map, other.map] {
+            #expect(view.document.topics["a2"]?.check == .todo)
+            #expect(view.document.topics[made] == nil && view.document.children(of: "a1").isEmpty)
+        }
+        #expect(map.noteSheet == nil && map.panelTargets == nil && map.panelTopic == nil)
+        #expect(window.firstResponder === other.map.canvas, "the keyboard is where the click put it")
+    }
+
+    @Test func aHeldTopicWithItsEmptyNoteIsSettledBeforeAnotherViewIsUsed() async throws {
+        try await heldTopicThenABoxTickedElsewhere { $0.perform(.note) }
+    }
+
+    @Test func aHeldTopicWithItsPanelIsSettledBeforeAnotherViewIsUsed() async throws {
+        try await heldTopicThenABoxTickedElsewhere({ map in
+            map.showPanel = { _, _, _ in }
+            map.perform(.label)
+        }, late: { map in map.closePanel() })
+    }
+
+    @Test func aNoteTypedInHereIsHandedOverWithItsStepWhenAnotherViewIsUsed() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        let other = splitPanes()
+        #expect(!map.canUndo)
+        map.select(["b"])
+        map.perform(.note)
+        typeInNote("Ring first")
+        // The other view is clicked in: this one closes its note and hands
+        // the map over before anything is done there.
+        #expect(window.makeFirstResponder(other.map.canvas))
+        #expect(map.noteSheet == nil)
+        #expect(window.firstResponder === other.map.canvas)
+        #expect(BoardDocument.plainText(of: other.map.document.topics["b"]?.note ?? []) == "Ring first")
+        // The note is one step here.
+        map.undo()
+        #expect(map.document.topics["b"]?.note == [] && !map.canUndo)
+        map.redo()
+        coordinator.save()
+        // Something is changed there.
+        other.map.change { $0.update(["d"]) { $0.color = .pink } }
+        other.save()
+        show()
+        let kept = try stored()
+        #expect(BoardDocument.plainText(of: kept.topics["b"]?.note ?? []) == "Ring first" && kept.topics["d"]?.color == .pink)
+        for view in [map, other.map] {
+            #expect(BoardDocument.plainText(of: view.document.topics["b"]?.note ?? []) == "Ring first")
+            #expect(view.document.topics["d"]?.color == .pink)
+        }
+    }
+
+    @Test func aBarCommandInAnotherViewLeavesTheKeyboardOnThisCanvas() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        let other = splitPanes()
+        map.select(["b"])
+        map.perform(.note)
+        typeInNote("Ring first")
+        other.map.select(["d"])
+        // A button in the other view's bar does not take the keyboard.
+        other.map.perform(.color(.pink))
+        #expect(map.noteSheet == nil)
+        #expect(window.firstResponder === map.canvas, "the keyboard was in this note, and stays in this view")
+        other.save()
+        show()
+        let kept = try stored()
+        #expect(BoardDocument.plainText(of: kept.topics["b"]?.note ?? []) == "Ring first" && kept.topics["d"]?.color == .pink)
+    }
+
     @Test func aCommandFromAnotherPanesBarKeepsWhatWasJustTypedHere() async throws {
         try saveElsewhere(treeMap)
         show()

@@ -38,9 +38,9 @@ final class TopicNoteSheet: NSView, BlockEditorHost {
         editor.host = self
         // The editor's slash menu is drawn above the sheet, not clipped by it.
         editor.floatingHost = { [weak controller] in controller?.floatingView }
-        // Its panels go where the map's go, which a test can catch, and its
-        // clipboard and remembered emoji are the map's.
-        editor.showPanel = { [weak controller] panel, anchor, view in controller?.showPanel(panel, anchor, view) }
+        // Its own panels, the link field and the emoji picker, are its own,
+        // as a card's are: they close themselves, and the map's panel never
+        // holds one. Its clipboard and remembered emoji are the map's.
         editor.pasteboard = controller.pasteboard
         editor.emojiMemory = controller.emojiMemory
         editor.onHeight = { [weak self] height in

@@ -40,6 +40,19 @@ final class CanvasViewport: NSObject {
         }
     }
 
+    /// A canvas that is a list, laid out from (0, 0): its first row this
+    /// far in from the pane's top left, as wide as the pane, and scrolled
+    /// only up and down, as far as there is anything. `nil` for the
+    /// endless canvas.
+    var listInset: CGSize? {
+        didSet {
+            guard listInset != oldValue else { return }
+            scrollView.hasHorizontalScroller = listInset == nil
+            scrollView.horizontalScrollElasticity = listInset == nil ? .automatic : .none
+            fitExtent()
+        }
+    }
+
     /// The part of the canvas there is room for.
     private(set) var extent = CGRect.zero
     /// Where the canvas is still to be put in view, once its pane has a
@@ -97,18 +110,38 @@ final class CanvasViewport: NSObject {
     func fitExtent(covering more: CGRect? = nil, screen ahead: CGSize? = nil) {
         let visible = visible
         let screen = ahead ?? self.screen
-        var needed = contentBounds() ?? CGRect(origin: visible.origin, size: .zero)
-        if !visible.isEmpty { needed = needed.union(visible) }
-        if let more { needed = needed.union(more) }
-        needed = needed.insetBy(dx: -screen.width, dy: -screen.height).integral
+        var needed: CGRect
+        if let inset = listInset {
+            // A list: from its top left to below its last row, and never
+            // shorter than the pane.
+            let top = -inset.height
+            let bottom = max((contentBounds()?.maxY ?? 0) + inset.height, top + screen.height)
+            needed = CGRect(x: -inset.width, y: top, width: screen.width, height: bottom - top).integral
+        } else {
+            needed = contentBounds() ?? CGRect(origin: visible.origin, size: .zero)
+            if !visible.isEmpty { needed = needed.union(visible) }
+            if let more { needed = needed.union(more) }
+            needed = needed.insetBy(dx: -screen.width, dy: -screen.height).integral
+        }
         guard needed != extent else { return }
         extent = needed
         canvas.setFrameSize(needed.size)
         canvas.setBoundsOrigin(needed.origin)
         extentChanged(needed)
         // What was in view stays in view.
-        if !visible.isEmpty { canvas.scroll(visible.origin) }
+        if !visible.isEmpty { scroll(to: visible.origin) }
         canvas.needsDisplay = true
+    }
+
+    /// Scroll so that a point of the canvas is at the pane's top left. A
+    /// list is kept to its left edge and to the rows it has.
+    private func scroll(to origin: CGPoint) {
+        var origin = origin
+        if listInset != nil {
+            origin.x = extent.minX
+            origin.y = min(max(origin.y, extent.minY), max(extent.maxY - screen.height, extent.minY))
+        }
+        canvas.scroll(origin)
     }
 
     /// Move what is in view by this much of the canvas.
@@ -116,7 +149,7 @@ final class CanvasViewport: NSObject {
         let visible = visible
         let origin = CGPoint(x: visible.minX + delta.width, y: visible.minY + delta.height)
         fitExtent(covering: CGRect(origin: origin, size: visible.size))
-        canvas.scroll(origin)
+        scroll(to: origin)
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
@@ -125,7 +158,7 @@ final class CanvasViewport: NSObject {
         let screen = screen
         let origin = CGPoint(x: point.x - screen.width / 2, y: point.y - screen.height / 2)
         fitExtent(covering: CGRect(origin: origin, size: screen))
-        canvas.scroll(origin)
+        scroll(to: origin)
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
@@ -145,7 +178,7 @@ final class CanvasViewport: NSObject {
             y: along(rect.minY, rect.maxY, visible.minY, visible.height))
         guard origin != visible.origin else { return }
         fitExtent(covering: CGRect(origin: origin, size: visible.size))
-        canvas.scroll(origin)
+        scroll(to: origin)
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
@@ -156,7 +189,7 @@ final class CanvasViewport: NSObject {
         let scale = max(scrollView.magnification, Self.zoomRange.lowerBound)
         let origin = CGPoint(x: point.x - screen.x / scale, y: point.y - screen.y / scale)
         fitExtent(covering: CGRect(origin: origin, size: self.screen))
-        canvas.scroll(origin)
+        scroll(to: origin)
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
@@ -197,7 +230,7 @@ final class CanvasViewport: NSObject {
         case .back(let origin, let scale):
             setZoom(scale)
             fitExtent(covering: CGRect(origin: origin, size: screen))
-            canvas.scroll(origin)
+            scroll(to: origin)
             scrollView.reflectScrolledClipView(scrollView.contentView)
         }
     }

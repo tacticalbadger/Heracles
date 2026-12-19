@@ -225,6 +225,16 @@ final class MindMapController: NSObject {
     /// Watches where the keyboard is in the note's window while it is open.
     @ObservationIgnored var noteKeyboardWatch: NSKeyValueObservation?
 
+    // MARK: Ways of looking (`MindMapController+Views.swift`)
+
+    /// Which view shows the map, the branch shown alone, and what Find
+    /// marks. None of it is in the document.
+    var viewState = MapViewState()
+    /// The bar's field for Find in Mind Map, which the bar shows while finding.
+    @ObservationIgnored let findField = MapFindField()
+    /// Shown over the pane while a branch is shown alone.
+    @ObservationIgnored let wholeMapButton = WholeMapButton()
+
     @ObservationIgnored private var history = History<MindMapDocument>()
     /// The last step kept is one `beginStep` kept, and nothing has been
     /// kept or undone since.
@@ -257,6 +267,7 @@ final class MindMapController: NSObject {
         floatingView.frame = scrollView.bounds
         scrollView.addSubview(floatingView)
         setUpMenuAndPanels()
+        setUpViews()
 
         measurer.noteNamed = { [weak self] noteID in
             guard let self, let note = host?.mindMap(self, titleAndIconOf: noteID) else { return nil }
@@ -278,6 +289,8 @@ final class MindMapController: NSObject {
             guard let self else { return }
             // A scroll view lays out only the views it knows as its own.
             if floatingView.frame != scrollView.bounds { floatingView.frame = scrollView.bounds }
+            // The outline is as wide as its pane.
+            paneWidthMayHaveChanged()
         }
         relayout()
     }
@@ -306,6 +319,8 @@ final class MindMapController: NSObject {
         document = loaded
         history.clear()
         hasBegunStep = false
+        // Another map opens as a map, whole, with nothing found.
+        resetViews()
         centreWasTitled = loaded.topics[loaded.rootID].map { !$0.title.isEmpty } ?? false
         selection = selection.filter(isInDocument)
         relayout()
@@ -395,6 +410,18 @@ final class MindMapController: NSObject {
         closePanelIfItsTopicsAreGone()
         relayout()
         host?.mindMapDidChange(self)
+    }
+
+    /// Change the map with no step and without telling the host: what a
+    /// way of looking needs of it, such as unfolding what hides a topic
+    /// found. It is saved with the next change that is one, and that
+    /// change's step begins from the map as it is now, so that undoing it
+    /// does not fold anything again.
+    func changeQuietly(_ work: (inout MindMapDocument) -> Void) {
+        let before = document
+        work(&document)
+        guard document != before else { return }
+        relayout()
     }
 
     /// Keep the map as it is, for a change that is made in many small
@@ -599,21 +626,14 @@ final class MindMapController: NSObject {
         boxes[id]
     }
 
-    /// Lay the map out again from the document, give the canvas room for
-    /// it, and draw it. Only topics that changed are measured again.
+    /// Lay the map out again from the document, in the view it is shown
+    /// in, give the canvas room for it, and draw it. Only topics that
+    /// changed are measured again.
     func relayout() {
-        let document = document
-        var boxes: [String: TopicBox] = [:]
-        var wanted: [String] = []
-        layout = MapLayout.make(document) { id in
-            guard let topic = document.topics[id] else { return .zero }
-            let level = measurer.level(of: id, in: document, outline: false)
-            let box = measurer.box(of: topic, level: level, look: document.look, isRoot: id == document.rootID)
-            boxes[id] = box
-            if let source = TopicMeasurer.pictureSource(of: topic), !askedForPictures.contains(source) { wanted.append(source) }
-            return box.size
-        }
-        self.boxes = boxes
+        let lostBranch = viewsWillLayout()
+        let made = makeLayout(root: branch, outlineWidth: isOutline ? outlineWidth : nil)
+        layout = made.layout
+        boxes = made.boxes
         measurer.keepOnlyBoxesUsedSinceLastTime()
         viewport.fitExtent()
         canvas.needsDisplay = true
@@ -623,7 +643,36 @@ final class MindMapController: NSObject {
         if menu != nil { placeMenu() }
         // So does an open note's sheet.
         placeNoteSheet()
-        for source in wanted { askForPicture(source) }
+        for source in made.pictures where !askedForPictures.contains(source) { askForPicture(source) }
+        viewsDidLayout(lostBranch: lostBranch)
+    }
+
+    /// The map laid out from the document, with the box of every topic
+    /// that shows and the source of every picture it shows, without
+    /// changing what the pane shows. `root` is the topic shown as the whole map,
+    /// the centre when `nil`; with `outlineWidth` it is the outline, each
+    /// topic measured as a row given the room its depth leaves.
+    func makeLayout(root: String?, outlineWidth: CGFloat?) -> (layout: MapLayout, boxes: [String: TopicBox], pictures: [String]) {
+        let document = document
+        var boxes: [String: TopicBox] = [:]
+        var wanted: [String] = []
+        let shown = root ?? document.rootID
+        let layout = MapLayout.make(document, root: root, outlineWidth: outlineWidth) { id in
+            guard let topic = document.topics[id] else { return .zero }
+            let level = measurer.level(of: id, in: document, outline: outlineWidth != nil)
+            var widest: CGFloat?
+            if let outlineWidth {
+                // Counted from the root shown, or from a floating topic.
+                let above = document.ancestors(of: id)
+                let depth = id == shown ? 0 : above.firstIndex(of: shown).map { $0 + 1 } ?? above.count
+                widest = max(outlineWidth - CGFloat(depth) * MapMetrics.standard.listIndent - 2 * MapLook.named(document.look).style(for: level).padding.width, 40)
+            }
+            let box = measurer.box(of: topic, level: level, look: document.look, isRoot: id == document.rootID, widest: widest)
+            boxes[id] = box
+            if let source = TopicMeasurer.pictureSource(of: topic) { wanted.append(source) }
+            return box.size
+        }
+        return (layout, boxes, wanted)
     }
 
     // MARK: Pictures

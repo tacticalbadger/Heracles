@@ -19,6 +19,9 @@ extension MindMapController {
         // Held down, the keys that make a topic would make one at every
         // repeat: a topic is made for each press.
         if event.isARepeat, [36, 48, 76].contains(event.keyCode) { return true }
+        // The outline's own keys: the arrows go by rows and fold, and Tab
+        // moves a row in and out.
+        if let used = outlineKey(event, modifiers: modifiers) { return used }
         switch (event.keyCode, modifiers) {
         case (48, []):  // Tab
             return performIfPossible(.addChild)
@@ -89,7 +92,9 @@ extension MindMapController {
     /// the centre with none.
     private func goToNearest(toward way: MapGrowth) {
         guard let from = layout.order.first(where: selection.contains) else {
-            if layout.frames[document.rootID] != nil { select([document.rootID]) }
+            // The root shown: the centre, or a branch shown alone.
+            let start = branch ?? document.rootID
+            if layout.frames[start] != nil { select([start]) }
             return
         }
         guard let next = layout.nearest(from: from, toward: way) else { return }
@@ -126,8 +131,18 @@ extension MindMapController {
 
     func canPerform(_ command: MapCommand) -> Bool {
         switch command {
-        case .selectAll, .zoomIn, .zoomOut, .actualSize, .zoomToFit:
+        case .selectAll, .find:
             return true
+        case .zoomIn, .zoomOut, .actualSize, .zoomToFit:
+            // The outline is always at its true size.
+            return !isOutline
+        case .outline(let on):
+            return on != isOutline
+        case .showBranchOnly:
+            guard let id = selectedTopic else { return false }
+            return id != document.rootID && id != branch
+        case .showWholeMap:
+            return branch != nil
         case .copy:
             // A map that cannot be changed is still copied from.
             return !copiedTopics.isEmpty
@@ -143,10 +158,12 @@ extension MindMapController {
         case .addChild:
             return selectedTopic != nil
         case .addSibling, .addSiblingAbove:
-            guard let id = selectedTopic else { return false }
+            // Nothing is added beside a branch shown alone, where it could
+            // not be seen.
+            guard let id = selectedTopic, id != branch else { return false }
             return document.topics[id]?.summary == nil
         case .addParent:
-            guard let id = selectedTopic else { return false }
+            guard let id = selectedTopic, id != branch else { return false }
             return id != document.rootID && document.topics[id]?.summary == nil
         case .editTitle:
             return selection.count == 1
@@ -156,7 +173,8 @@ extension MindMapController {
         case .deleteTopicOnly:
             return selection.contains { $0 != document.rootID && document.topics[$0] != nil }
         case .moveUp, .moveDown:
-            guard let id = selectedTopic else { return false }
+            // The root shown stays where it is, as the centre does.
+            guard let id = selectedTopic, id != branch else { return false }
             let run = document.run(of: id)
             guard let at = run.firstIndex(of: id) else { return false }
             return command == .moveUp ? at > 0 : at < run.count - 1
@@ -184,11 +202,13 @@ extension MindMapController {
         case .boundary, .summary:
             let topics = Set(selectedTopics.filter { document.topics[$0] != nil })
             return !topics.isEmpty && document.canGroup(topics)
-        case .cut, .duplicate:
+        case .cut:
             return !copiedTopics.isEmpty
+        case .duplicate:
+            // A copy of the root shown would land beside it, out of sight.
+            return !copiedTopics.isEmpty && !(branch.map(selection.contains) ?? false)
         case .paste:
             return canPaste(from: pasteboard)
-        // Task 18: showBranchOnly, showWholeMap, outline and find.
         // Task 19: the three exports.
         default:
             return false
@@ -218,8 +238,9 @@ extension MindMapController {
         // A topic just made and given nothing, kept for its note.
         var held: String?
         switch command {
-        case .zoomIn, .zoomOut, .actualSize, .zoomToFit:
-            // The view only, which a title being typed stays through.
+        case .zoomIn, .zoomOut, .actualSize, .zoomToFit, .outline:
+            // The view only, which a title being typed stays through: in
+            // the outline the caret stays on its row.
             break
         case .editTitle:
             break
@@ -326,6 +347,15 @@ extension MindMapController {
             viewport.actualSize()
         case .zoomToFit:
             viewport.zoomToFit()
+        case .outline(let on):
+            setOutline(on)
+        case .find:
+            beginFinding()
+        case .showBranchOnly:
+            guard let id = selectedTopic else { return }
+            showBranch(id)
+        case .showWholeMap:
+            showWholeMap()
         default:
             break
         }

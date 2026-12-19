@@ -454,7 +454,7 @@ extension MindMapController {
     private func canvasMenu(at point: CGPoint) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.addItem(actionItem("Add Floating Topic Here", enabled: isEditable) { [weak self] in
+        menu.addItem(actionItem("Add Floating Topic Here", enabled: isEditable && letsTopicsFloat) { [weak self] in
             guard let self else { return }
             // As a command does: any other view of the map hands over first.
             host?.mindMapWillBeUsed(self)

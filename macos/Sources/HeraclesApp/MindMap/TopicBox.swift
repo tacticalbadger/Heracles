@@ -3,6 +3,8 @@ import AppKit
 /// A topic's parts, each a rectangle from the topic's own top left.
 struct TopicBox: Equatable {
     var size: CGSize
+    /// The word "Summary" before a summary's title, in the outline.
+    var summaryTag: CGRect?
     var picture: CGRect?
     var checkbox: CGRect?
     var markers: [CGRect] = []
@@ -57,6 +59,7 @@ final class TopicMeasurer {
         var look: MapLookName
         var isRoot: Bool
         var widest: CGFloat?
+        var isSummaryRow: Bool
         /// The name of the note it stands for, and whether that note is gone.
         var noteTitle: String?
         var noteIcon: String?
@@ -155,7 +158,7 @@ final class TopicMeasurer {
             title: topic.title, labels: topic.labels, markers: topic.markers, check: topic.check,
             hasNote: !topic.note.isEmpty, hasLink: !(topic.href ?? "").isEmpty, picture: picture,
             pictureWidth: loaded?.width, pictureHeight: loaded?.height, level: level, look: look, isRoot: isRoot,
-            widest: widest, noteTitle: note??.title, noteIcon: note??.icon, noteIsMissing: note.map { $0 == nil } ?? false)
+            widest: widest, isSummaryRow: Self.isSummaryRow(topic, level), noteTitle: note??.title, noteIcon: note??.icon, noteIsMissing: note.map { $0 == nil } ?? false)
         if let known = boxes[key] {
             used[key] = known
             return known
@@ -166,6 +169,15 @@ final class TopicMeasurer {
         boxes[key] = box
         used[key] = box
         return box
+    }
+
+    /// The word an outline's row puts before a summary's title, in its type.
+    static let summaryWord = "Summary"
+
+    /// A summary's topic, as a row of the outline: it says what it is,
+    /// because the outline draws no bracket.
+    static func isSummaryRow(_ topic: MapTopic, _ level: TopicLevel) -> Bool {
+        level == .row && topic.summary != nil
     }
 
     /// A picture's size on the map: as it is, or made smaller to fit the
@@ -196,15 +208,30 @@ final class TopicMeasurer {
         let limit = max(widest ?? (level == .centre ? Self.centreTitleWidth : Self.titleWidth), 1)
         let gap = Self.gap
         let line = EditorTheme.lineHeight(of: style.font)
+        let hasNote = !topic.note.isEmpty, hasLink = !(topic.href ?? "").isEmpty
+        let tag = Self.isSummaryRow(topic, level)
+            ? ceil(NSAttributedString(string: Self.summaryWord, attributes: [.font: style.font]).size().width) : nil
 
+        // A row of the outline is given the room left in its pane, and its
+        // title wraps in what the other parts of its line leave of that.
+        var textLimit = limit
+        if level == .row, widest != nil {
+            let parts = (tag.map { $0 + gap } ?? 0) + (topic.check != nil ? Self.checkboxSide + gap : 0)
+                + CGFloat(topic.markers.count) * (line + gap) + CGFloat((hasNote ? 1 : 0) + (hasLink ? 1 : 0)) * (Self.signSide + gap)
+            textLimit = max(limit - parts, 40)
+        }
         let title = title(of: topic, level: level, look: look, isRoot: isRoot)
-        let textWidth = min(max(text.naturalWidth(of: title), 1), limit)
+        let textWidth = min(max(text.naturalWidth(of: title), 1), textLimit)
         let textHeight = text.height(of: title, width: textWidth)
 
         // The one line, as widths from its left; each part is centred on
         // the title's first line.
         var widths: [CGFloat] = []
         var heights: [CGFloat] = []
+        if let tag {
+            widths.append(tag)
+            heights.append(line)
+        }
         if topic.check != nil {
             widths.append(Self.checkboxSide)
             heights.append(Self.checkboxSide)
@@ -216,7 +243,6 @@ final class TopicMeasurer {
         let textIndex = widths.count
         widths.append(textWidth)
         heights.append(textHeight)
-        let hasNote = !topic.note.isEmpty, hasLink = !(topic.href ?? "").isEmpty
         for _ in 0..<((hasNote ? 1 : 0) + (hasLink ? 1 : 0)) {
             widths.append(Self.signSide)
             heights.append(Self.signSide)
@@ -225,7 +251,10 @@ final class TopicMeasurer {
 
         let pictureSize = picture.map(Self.fitted)
         let labelSizes = topic.labels.map { Self.labelSize($0, within: limit) }
-        let content = max(lineWidth, pictureSize?.width ?? 0, labelSizes.map(\.width).max() ?? 0)
+        var content = max(lineWidth, pictureSize?.width ?? 0, labelSizes.map(\.width).max() ?? 0)
+        // A row of the outline has its pane's room, and its labels share
+        // lines across it rather than standing one under another.
+        let labelRoom = level == .row && widest != nil ? max(content, limit) : content
 
         var box = TopicBox(size: .zero, text: .zero)
         var y = padding.height
@@ -246,6 +275,10 @@ final class TopicMeasurer {
             x += width + gap
         }
         var at = 0
+        if tag != nil {
+            box.summaryTag = parts[at]
+            at += 1
+        }
         if topic.check != nil {
             box.checkbox = parts[at]
             at += 1
@@ -266,13 +299,14 @@ final class TopicMeasurer {
             var rows: [[CGSize]] = [[]]
             var rowWidth: CGFloat = 0
             for size in labelSizes {
-                if !rows[rows.count - 1].isEmpty, rowWidth + gap + size.width > content {
+                if !rows[rows.count - 1].isEmpty, rowWidth + gap + size.width > labelRoom {
                     rows.append([])
                     rowWidth = 0
                 }
                 rowWidth += (rows[rows.count - 1].isEmpty ? 0 : gap) + size.width
                 rows[rows.count - 1].append(size)
             }
+            content = max(content, rows.map { $0.map(\.width).reduce(0, +) + gap * CGFloat($0.count - 1) }.max() ?? 0)
             for row in rows {
                 y += gap
                 let width = row.map(\.width).reduce(0, +) + gap * CGFloat(row.count - 1)

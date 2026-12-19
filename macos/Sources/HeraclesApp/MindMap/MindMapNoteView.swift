@@ -58,6 +58,18 @@ struct MindMapBar: View {
     let editable: Bool
 
     var body: some View {
+        VStack(spacing: 0) {
+            tools
+            // Find in Mind Map: a row of the bar of its own while it lasts,
+            // so that it crowds none of the tools in a narrow pane.
+            if map.isFinding {
+                Divider()
+                findRow
+            }
+        }
+    }
+
+    private var tools: some View {
         HStack(spacing: 10) {
             HStack(spacing: 2) {
                 button("Add Child", "arrow.turn.down.right", .addChild, help: "Add a child (Tab)")
@@ -175,9 +187,39 @@ struct MindMapBar: View {
         .disabled(!can(.look(.classic)))
     }
 
+    /// The field, what it found, the one before and after, and Done. The
+    /// field is the map's own, which takes the keyboard when Find is chosen.
+    private var findRow: some View {
+        HStack(spacing: 8) {
+            MapFindFieldHolder(field: map.findField)
+                .frame(minWidth: 140, idealWidth: 220, maxWidth: 260)
+                .help("Find in this map. Return for the next, Shift-Return for the one before.")
+            Text(map.foundCount)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            HStack(spacing: 2) {
+                Button("Previous", systemImage: "chevron.up") { map.findNext(backward: true) }
+                    .frame(width: 28, height: 24)
+                    .help("The one before (Shift-Return)")
+                Button("Next", systemImage: "chevron.down") { map.findNext() }
+                    .frame(width: 28, height: 24)
+                    .help("The next (Return)")
+            }
+            .labelStyle(.iconOnly)
+            .disabled(map.found.isEmpty)
+            Spacer(minLength: 12)
+            Button("Done") { map.endFinding() }
+                .help("Stop finding (Escape)")
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 32)
+        .padding(.vertical, 6)
+    }
+
     /// The map, or the same topics as an outline.
     private var viewSwitch: some View {
-        let isOutline = map.layout.isOutline
+        let isOutline = map.isOutline
         return Picker("View", selection: Binding(get: { isOutline }, set: { map.perform(.outline($0)) })) {
             Label("Map", systemImage: "point.3.connected.trianglepath.dotted").tag(false)
             Label("Outline", systemImage: "list.bullet.indent").tag(true)
@@ -188,6 +230,15 @@ struct MindMapBar: View {
         .help("Show the map, or the same topics as an outline")
         .disabled(!can(.outline(!isOutline)))
     }
+}
+
+/// Puts the map's own find field in the bar.
+private struct MapFindFieldHolder: NSViewRepresentable {
+    let field: MapFindField
+
+    func makeNSView(context: Context) -> MapFindField { field }
+
+    func updateNSView(_ field: MapFindField, context: Context) {}
 }
 
 /// Puts the map's own scroll view in the pane.

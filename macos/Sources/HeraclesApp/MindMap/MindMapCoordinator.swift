@@ -2,8 +2,10 @@ import AppKit
 import Foundation
 import HeraclesCore
 
-/// What is kept for each map in each window while the app runs. Task 18
-/// fills in the last two.
+/// What is kept for each map in each window while the app runs, so that
+/// a map shown again comes back as it was left: where the reader was in
+/// the view shown, its scroll and its zoom; whether that was the outline;
+/// and the branch shown alone, if any. Finding is not kept.
 struct MapPlaceKept: Equatable, Sendable {
     var place: BoardPlace
     var isOutline = false
@@ -101,7 +103,11 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
         map.noteID = noteID
         map.load(json: document.content)
         shown = (noteID, editable, document.revision)
-        if let kept = placeFor(noteID) { map.viewport.restore(origin: kept.place.origin, zoom: kept.place.zoom) }
+        if let kept = placeFor(noteID) {
+            // The view first, which the place is a place in.
+            map.restoreViews(isOutline: kept.isOutline, branch: kept.branch)
+            map.viewport.restore(origin: kept.place.origin, zoom: kept.place.zoom)
+        }
     }
 
     /// The pane is going away: close an open note, end the typing, keep
@@ -119,7 +125,7 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
     /// Where the reader is now, to keep.
     private var placeNow: MapPlaceKept {
         let place = map.viewport.place
-        return MapPlaceKept(place: BoardPlace(origin: place.origin, zoom: place.zoom))
+        return MapPlaceKept(place: BoardPlace(origin: place.origin, zoom: place.zoom), isOutline: map.isOutline, branch: map.branch)
     }
 
     /// The library changed: a note a topic stands for may have another

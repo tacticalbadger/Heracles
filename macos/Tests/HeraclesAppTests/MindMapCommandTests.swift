@@ -72,13 +72,14 @@ struct MindMapCommandTests {
         try openMap()
         // Nothing selected: the view, the look, and the map's shape.
         var can = try state().can
-        #expect(can.isSuperset(of: ["zoomIn", "zoomOut", "actualSize", "zoomToFit", "selectAll", "foldAll", "look.bold", "shape.org"]))
+        #expect(can.isSuperset(of: ["zoomIn", "zoomOut", "actualSize", "zoomToFit", "selectAll", "foldAll", "look.bold", "shape.org",
+                                    "find", "outline.on"]))
         #expect(can.isDisjoint(with: ["shape.same", "color.red", "color.none", "addChild", "delete", "editTitle", "undo"]))
         // Not built yet, and so never offered; and with nothing selected,
-        // nothing a topic carries.
+        // nothing a topic carries and no branch to show alone.
         #expect(can.isDisjoint(with: [
             "duplicate", "boundary", "summary", "checkbox", "marker", "label", "link", "picture", "note",
-            "showBranchOnly", "find", "outline.on", "exportPDF", "exportPNG", "exportOPML",
+            "showBranchOnly", "showWholeMap", "outline.off", "exportPDF", "exportPNG", "exportOPML",
         ]))
         #expect(try state().shape == .right)
         let fresh = try state()
@@ -114,12 +115,33 @@ struct MindMapCommandTests {
         #expect(!can.contains("delete"))
     }
 
+    @Test func theMenusFollowTheOutlineAndABranch() throws {
+        try openMap()
+        map.select(["a"])
+        #expect(try state().can.isSuperset(of: ["showBranchOnly", "outline.on"]))
+        map.perform(.outline(true))
+        var shown = try state()
+        #expect(shown.isOutline, "View, as Outline is ticked")
+        #expect(shown.can.contains("outline.off") && !shown.can.contains("outline.on"))
+        #expect(shown.can.isDisjoint(with: ["zoomIn", "zoomOut", "actualSize", "zoomToFit"]), "the outline does not zoom")
+        map.perform(.showBranchOnly)
+        shown = try state()
+        #expect(shown.can.contains("showWholeMap") && !shown.can.contains("showBranchOnly"), "the root shown is not shown again")
+        map.select(["a1"])
+        #expect(try state().can.contains("showBranchOnly"))
+        map.perform(.showWholeMap)
+        map.perform(.outline(false))
+        shown = try state()
+        #expect(!shown.isOutline && shown.can.contains("zoomIn") && !shown.can.contains("showWholeMap"))
+    }
+
     @Test func aMapInTheTrashOffersOnlyItsView() throws {
         try openMap(editable: false)
         map.select(["a"])
         let can = try state().can
-        // And it is copied from.
-        #expect(can == ["zoomIn", "zoomOut", "actualSize", "zoomToFit", "selectAll", "copy"])
+        // And it is copied from, found in, and looked at as an outline or
+        // a branch at a time.
+        #expect(can == ["zoomIn", "zoomOut", "actualSize", "zoomToFit", "selectAll", "copy", "find", "outline.on", "showBranchOnly"])
     }
 
     @Test func commandDIsTheMapsWhileAMapHasTheKeyboard() throws {

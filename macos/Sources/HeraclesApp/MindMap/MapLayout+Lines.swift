@@ -399,7 +399,7 @@ extension MapLayout {
 
     /// A topic's children as rows: each summary's topic after the last of
     /// the topics it sums up, and one that sums up none of them at the end.
-    private static func outlineRows(_ under: [String], in document: MindMapDocument) -> [String] {
+    static func outlineRows(_ under: [String], in document: MindMapDocument) -> [String] {
         let ordinary = under.filter { document.topics[$0]?.summary == nil }
         let summaries = under.filter { document.topics[$0]?.summary != nil }
         guard !summaries.isEmpty else { return ordinary }

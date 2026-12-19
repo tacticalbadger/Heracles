@@ -135,7 +135,7 @@ extension Workspace {
     var mindMapState: MindMapState? {
         guard let map = focusedMap else { return nil }
         let can = Set(MapCommand.all.filter(map.canPerform).map(\.name))
-        return MindMapState(can: can, zoom: map.zoom, isOutline: map.layout.isOutline, look: map.document.look,
+        return MindMapState(can: can, zoom: map.zoom, isOutline: map.isOutline, look: map.document.look,
                             shape: map.currentShape)
     }
 

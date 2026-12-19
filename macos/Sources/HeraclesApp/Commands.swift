@@ -154,19 +154,19 @@ struct HeraclesCommands: Commands {
             Toggle("as Outline", isOn: Binding(get: { mapState?.isOutline ?? false }, set: { workspace?.sendToMap(MapCommand.outline($0)) }))
                 .keyboardShortcut(mapState != nil ? KeyboardShortcut("o", modifiers: [.command, .shift]) : nil)
                 .disabled(mapState?.can.contains(MapCommand.outline(!(mapState?.isOutline ?? false)).name) != true)
-            // A whiteboard's zoom, or a mind map's.
+            // A whiteboard's zoom, or a mind map's, which its outline has not.
             Button("Zoom In") { workspace?.zoom(.zoomIn, .zoomIn) }
                 .keyboardShortcut("=")
-                .disabled(workspace?.whiteboardState == nil && mapState == nil)
+                .disabled(!canZoom(.zoomIn, mapState))
             Button("Zoom Out") { workspace?.zoom(.zoomOut, .zoomOut) }
                 .keyboardShortcut("-")
-                .disabled(workspace?.whiteboardState == nil && mapState == nil)
+                .disabled(!canZoom(.zoomOut, mapState))
             Button("Actual Size") { workspace?.zoom(.actualSize, .actualSize) }
                 .keyboardShortcut("0")
-                .disabled(workspace?.whiteboardState == nil && mapState == nil)
+                .disabled(!canZoom(.actualSize, mapState))
             Button("Zoom to Fit") { workspace?.zoom(.zoomToFit, .zoomToFit) }
                 .keyboardShortcut("9")
-                .disabled(workspace?.whiteboardState == nil && mapState == nil)
+                .disabled(!canZoom(.zoomToFit, mapState))
             Divider()
             Button("Split Right") { workspace?.splitFocused(.right) }
                 .keyboardShortcut("\\")
@@ -297,6 +297,13 @@ extension HeraclesCommands {
         item("Fold All", .foldAll)
         item("Unfold All", .unfoldAll)
         item("Show Branch Only", .showBranchOnly)
+        item("Show Whole Map", .showWholeMap)
+    }
+
+    /// Whether a View menu zoom item can be chosen: with a whiteboard, or a
+    /// mind map shown as a map, in the pane with the keyboard.
+    func canZoom(_ command: MapCommand, _ map: MindMapState?) -> Bool {
+        workspace?.whiteboardState != nil || map?.can.contains(command.name) == true
     }
 
     /// The table menu, as the editor lists it. Its items act on the table

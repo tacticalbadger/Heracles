@@ -483,6 +483,13 @@ extension MindMapController {
             // A run of topics is typed with Return between them.
             if isTopic, wasNew, !removed { perform(.addSibling) }
             return true
+        case #selector(NSResponder.insertTab(_:)) where isTopic && layout.isOutline:
+            // In the outline Tab moves the row in, and the caret stays in it.
+            moveRow(id, outward: false)
+            return true
+        case #selector(NSResponder.insertBacktab(_:)) where isTopic && layout.isOutline:
+            moveRow(id, outward: true)
+            return true
         case #selector(NSResponder.insertTab(_:)):
             // An empty topic just made is kept, to hold the child.
             finishTyping(removingEmptyNew: false)

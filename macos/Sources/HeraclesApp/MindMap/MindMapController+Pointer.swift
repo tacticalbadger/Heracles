@@ -70,7 +70,8 @@ extension MindMapController {
     /// the side its children grow from. `nil` unless one topic alone is
     /// selected on a map that can be changed.
     var plusPoint: CGPoint? {
-        guard isEditable, selection.count == 1, let id = selection.first, let frame = layout.frames[id] else { return nil }
+        // The outline makes rows with Return and Tab, and has no ＋.
+        guard isEditable, !layout.isOutline, selection.count == 1, let id = selection.first, let frame = layout.frames[id] else { return nil }
         let distance = MapMetrics.standard.toggleDistance
         let toggle: CGPoint
         let way: CGPoint
@@ -146,7 +147,8 @@ extension MindMapController {
             return
         }
         if clicks >= 2, isEditable {
-            addFloatingTopic(at: point)
+            // Not where a floating topic could not be seen, or in a list.
+            if letsTopicsFloat { addFloatingTopic(at: point) }
             return
         }
         if !modifiers.contains(.shift) { select([]) }
@@ -203,8 +205,9 @@ extension MindMapController {
         // case it is the first of a drag of them all.
         let narrows = selection.contains(id) && selection.count > 1
         if !selection.contains(id) { select([id]) }
-        // The centre is never dragged, and on a map in the trash nothing is.
-        if isEditable, id != document.rootID {
+        // The centre is never dragged, nor a branch shown alone, and on a
+        // map in the trash nothing is.
+        if isEditable, id != document.rootID, id != branch {
             press = .pending(id: id, start: point, narrows: narrows)
         } else if narrows {
             select([id])
@@ -271,7 +274,9 @@ extension MindMapController {
     /// is changed in the map until it is.
     private func updateDrop(at point: CGPoint) {
         guard case .drag(let ids, let size) = press else { return }
-        drop = document.drop(of: ids, at: point, in: layout, reach: onMap(Self.dropReach), size: size)
+        // In the outline a row goes by rows, and nothing floats from a
+        // branch shown alone.
+        drop = document.drop(of: ids, at: point, in: layout, reach: onMap(Self.dropReach), size: size, floats: letsTopicsFloat)
     }
 
     // MARK: Up

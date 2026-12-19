@@ -96,6 +96,9 @@ extension MindMapController {
         let place: MapPlace
         if point == nil, let parent = selectedTopic {
             place = .child(of: parent, at: nil, side: nil)
+        } else if let branch {
+            // Floating, it would not be seen beside a branch shown alone.
+            place = .child(of: branch, at: nil, side: nil)
         } else {
             if pastedChange != pasteboard.changeCount {
                 pastedChange = pasteboard.changeCount
@@ -326,7 +329,7 @@ extension MindMapController {
             probe.image = Self.imageNode("heracles-image://pending")
         }
         let size = measurer.box(of: probe, level: .other, look: document.look).size
-        return document.drop(of: [], at: point, in: layout, reach: onMap(Self.dropReach), size: size, floats: !layout.isOutline)
+        return document.drop(of: [], at: point, in: layout, reach: onMap(Self.dropReach), size: size, floats: letsTopicsFloat)
     }
 
     /// What a command does before it changes the map, for what changes it

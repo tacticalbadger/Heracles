@@ -37,6 +37,7 @@ struct MapDrawing {
 
     func draw() {
         if !layout.isOutline { drawBoundaries() }
+        drawRule()
         drawLines()
         drawBraces()
         for id in layout.order {
@@ -97,6 +98,18 @@ struct MapDrawing {
         style.lineBreakMode = .byTruncatingTail
         return style
     }()
+
+    // MARK: The outline's rule
+
+    /// A hairline above the outline's floating topics, across the outline.
+    private func drawRule() {
+        guard layout.isOutline, let y = layout.rule, let width = layout.outlineWidth else { return }
+        let hairline = 1 / max(controller.canvas.window?.backingScaleFactor ?? 2, 1)
+        let line = CGRect(x: 0, y: y - hairline / 2, width: max(width, 0), height: hairline)
+        guard line.insetBy(dx: 0, dy: -1).intersects(dirty) else { return }
+        NSColor.separatorColor.setFill()
+        line.fill()
+    }
 
     // MARK: Lines
 
@@ -277,6 +290,17 @@ struct MapDrawing {
         for (marker, rect) in zip(topic.markers, box.markers.map(placed)) { drawMarker(marker, in: rect) }
 
         let text = placed(box.text)
+        // Find's mark, behind the words, and stronger on the one gone to.
+        if !isExporting, let wash = controller.findWash(of: id) {
+            NSColor.systemYellow.withAlphaComponent(wash).setFill()
+            NSBezierPath(roundedRect: text.insetBy(dx: -3, dy: -1), xRadius: 3, yRadius: 3).fill()
+        }
+        if let rect = box.summaryTag.map(placed) {
+            let word = NSAttributedString(string: TopicMeasurer.summaryWord, attributes: [
+                .font: style.font, .foregroundColor: NSColor.secondaryLabelColor,
+            ])
+            word.draw(at: CGPoint(x: rect.minX, y: rect.minY + (rect.height - word.size().height) / 2))
+        }
         if controller.typing == id && !isExporting {
             // The text view over it shows the title being typed.
         } else if !isExporting, MindMapCanvasView.drawsAsBar(fontSize: style.font.pointSize, zoom: zoom) {

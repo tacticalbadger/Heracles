@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 /// Each entry moves the schema one version forward. `PRAGMA user_version`
 /// records how many have run. Never edit an entry that has shipped: add one.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
 
 const V1: &str = r#"
 CREATE TABLE notes (
@@ -244,6 +244,18 @@ CREATE TABLE whiteboards (
 ) WITHOUT ROWID;
 "#;
 
+/// Mind maps. It adds a table and alters none.
+///
+/// A mind map is a `page` underneath. Its document holds the topics side by
+/// side, each naming its parent, as nodes the core keeps without knowing
+/// them, so it is saved, searched and copied as a page's is. What makes it
+/// a mind map is its row here.
+const V5: &str = r#"
+CREATE TABLE mind_maps (
+    note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+"#;
+
 /// Configure a fresh connection and bring the schema up to date.
 pub(crate) fn prepare(connection: &mut Connection) -> Result<()> {
     // WAL lets a crash lose at most the write in flight, never the file.
@@ -281,6 +293,8 @@ mod tests {
     const SECOND: &[&str] = &["github_board", "github_columns", "github_repos", "github_issues", "github_comments"];
     /// What the third added.
     const THIRD: &[&str] = &["files", "note_files"];
+    /// What the fourth added.
+    const FOURTH: &[&str] = &["whiteboards"];
 
     /// Everything in `tables`, as text: how each of them, and each index
     /// and trigger on them, is defined, and every row in every one.
@@ -312,7 +326,12 @@ mod tests {
             named.join(", ")
         ));
         for table in tables {
-            dump(&format!("SELECT * FROM {table} ORDER BY 1, 2"));
+            // By every column, so a table of one is ordered too.
+            let columns: i64 = connection
+                .query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{table}')"), [], |row| row.get(0))
+                .unwrap();
+            let order: Vec<String> = (1..=columns).map(|column| column.to_string()).collect();
+            dump(&format!("SELECT * FROM {table} ORDER BY {}", order.join(", ")));
         }
         dump("SELECT rowid, title, body FROM notes_fts ORDER BY rowid");
         lines
@@ -367,7 +386,7 @@ mod tests {
         assert_eq!(everything(&connection, FIRST), before);
         // What the GitHub board needs is there beside it, and empty, and so
         // is what a kept file needs.
-        for table in SECOND.iter().chain(THIRD).chain(&["whiteboards"]) {
+        for table in SECOND.iter().chain(THIRD).chain(FOURTH).chain(&["mind_maps"]) {
             assert_eq!(count(&connection, table), 0, "{table}");
         }
         // Opened again, nothing is run a second time.
@@ -415,8 +434,8 @@ mod tests {
         assert_eq!(everything(&connection, &both), before);
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
         assert_eq!(version as usize, MIGRATIONS.len());
-        // What a kept file and a whiteboard need is there beside it, and empty.
-        for table in THIRD.iter().chain(&["whiteboards"]) {
+        // What a kept file, a whiteboard and a mind map need is there beside it, and empty.
+        for table in THIRD.iter().chain(FOURTH).chain(&["mind_maps"]) {
             assert_eq!(count(&connection, table), 0, "{table}");
         }
     }
@@ -454,8 +473,47 @@ mod tests {
 
         assert_eq!(everything(&connection, &all), before);
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version as usize, MIGRATIONS.len());
         assert_eq!(count(&connection, "whiteboards"), 0);
+        assert_eq!(count(&connection, "mind_maps"), 0);
+    }
+
+    #[test]
+    fn a_library_from_the_fourth_schema_comes_forward_with_everything_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("heracles.db");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.pragma_update(None, "foreign_keys", true).unwrap();
+            for migration in [V1, V2, V3, V4] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection.pragma_update(None, "user_version", 4).unwrap();
+            connection
+                .execute_batch(
+                    "INSERT INTO notes (id, kind, parent_id, title, position, created_at, updated_at) VALUES
+                         ('nb', 'notebook', NULL, 'Notebook', 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+                         ('pg', 'page', 'nb', 'Garden plan', 0, '2026-01-02T00:00:00.000Z', '2026-01-03T00:00:00.000Z'),
+                         ('wb', 'page', 'nb', 'Trip board', 1, '2026-01-02T00:00:00.000Z', '2026-01-03T00:00:00.000Z');
+                     INSERT INTO documents (note_id, content, revision) VALUES ('wb', '{\"type\":\"doc\"}', 2);
+                     UPDATE notes_fts SET body = 'Ferry at 07:40' WHERE rowid = (SELECT key FROM notes WHERE id = 'wb');
+                     INSERT INTO whiteboards (note_id) VALUES ('wb');",
+                )
+                .unwrap();
+        }
+        let all: Vec<&str> = FIRST.iter().chain(SECOND).chain(THIRD).chain(FOURTH).copied().collect();
+        let before = everything(&Connection::open(&path).unwrap(), &all);
+        assert!(before.iter().any(|line| line.contains("wb") && line.contains("Trip board")));
+        assert!(before.iter().any(|line| line.contains("Ferry at 07:40")));
+
+        let mut connection = Connection::open(&path).unwrap();
+        prepare(&mut connection).unwrap();
+
+        assert_eq!(everything(&connection, &all), before);
+        let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, 5);
+        assert_eq!(count(&connection, "whiteboards"), 1);
+        assert_eq!(count(&connection, "mind_maps"), 0);
     }
 
     #[test]

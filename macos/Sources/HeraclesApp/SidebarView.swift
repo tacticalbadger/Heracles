@@ -12,6 +12,7 @@ extension Note {
         case .githubBoard: "rectangle.split.3x1"
         case .pdf: "doc.richtext"
         case .whiteboard: "rectangle.3.group"
+        case .mindMap: "point.3.connected.trianglepath.dotted"
         }
     }
 

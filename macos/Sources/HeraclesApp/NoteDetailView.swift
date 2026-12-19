@@ -69,6 +69,9 @@ struct NoteDetailView: View {
                 PDFNoteView(note: note, workspace: workspace, leafID: leafID)
             } else if note.kind == .whiteboard {
                 WhiteboardNoteView(note: note, workspace: workspace, leafID: leafID)
+            } else if note.kind == .mindMap {
+                // Never the page editor: the map's own view comes later.
+                Color.clear
             } else {
                 NoteEditor(
                     noteID: note.id, editable: !note.trashed,

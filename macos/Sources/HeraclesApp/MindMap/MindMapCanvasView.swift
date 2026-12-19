@@ -1,0 +1,146 @@
+import AppKit
+
+/// The canvas of a mind map: the document view of a scroll view that
+/// magnifies. Its own coordinates are the layout's. It draws every topic,
+/// line and frame itself from the layout, and answers for every click on
+/// it: what is under the pointer is worked out from the layout, never from
+/// a view.
+final class MindMapCanvasView: NSView {
+    weak var controller: MindMapController?
+
+    /// True while the map is drawn to be written out: the fold dots and
+    /// what shows the selection are the screen's, and are left out.
+    var isExporting = false
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        // A note from the sidebar, and picture files from the Finder.
+        registerForDraggedTypes([.sidebarNote, .fileURL])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    /// A title whose type would be under 4 points on the screen is drawn as
+    /// a bar: text that small cannot be read, and costs the most to draw.
+    static func drawsAsBar(fontSize: CGFloat, zoom: CGFloat) -> Bool {
+        fontSize * zoom < 4
+    }
+
+    // MARK: Drags from outside
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        controller?.dragOperation(for: sender.draggingPasteboard) ?? []
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        controller?.dragOperation(for: sender.draggingPasteboard) ?? []
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        controller?.takeDrop(from: sender.draggingPasteboard, at: convert(sender.draggingLocation, from: nil)) ?? false
+    }
+
+    // MARK: The window
+
+    override func becomeFirstResponder() -> Bool {
+        controller?.canvasDidFocus()
+        return true
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let window { NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        controller?.canvasDidMoveToWindow()
+        // A click in a window that is not in front makes it so before it
+        // reaches the canvas, which may have had that window's keyboard
+        // all along and so hears of nothing else.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowBecameKey(_:)), name: NSWindow.didBecomeKeyNotification, object: window)
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        controller?.windowBecameKey()
+    }
+
+    // MARK: The mouse
+
+    private func mapPoint(_ event: NSEvent) -> CGPoint {
+        convert(event.locationInWindow, from: nil)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        controller?.pointerDown(at: mapPoint(event), modifiers: event.modifierFlags, clicks: event.clickCount)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        controller?.pointerDragged(to: mapPoint(event), modifiers: event.modifierFlags)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        controller?.pointerUp(at: mapPoint(event), modifiers: event.modifierFlags)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        // With Command the wheel zooms, about the place under the pointer.
+        guard event.modifierFlags.contains(.command), let controller else {
+            super.scrollWheel(with: event)
+            return
+        }
+        controller.scrollZoom(by: event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.01 : 0.1), at: mapPoint(event))
+    }
+
+    // MARK: The keyboard
+
+    override func keyDown(with event: NSEvent) {
+        if controller?.keyDown(event) != true { super.keyDown(with: event) }
+    }
+
+    // The Edit menu's items arrive here by the chain of responders, while
+    // the canvas has the keyboard.
+    @objc func copy(_ sender: Any?) { controller?.perform(.copy) }
+    @objc func cut(_ sender: Any?) { controller?.perform(.cut) }
+    @objc func paste(_ sender: Any?) { controller?.perform(.paste) }
+    @objc func delete(_ sender: Any?) { controller?.perform(.delete) }
+    @objc func undo(_ sender: Any?) { controller?.perform(.undo) }
+    @objc func redo(_ sender: Any?) { controller?.perform(.redo) }
+    override func selectAll(_ sender: Any?) { controller?.perform(.selectAll) }
+
+    // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        WhiteboardCanvasView.paper.setFill()
+        dirtyRect.fill()
+        guard let controller else { return }
+        MapDrawing(controller: controller, dirty: dirtyRect, isExporting: isExporting).draw()
+    }
+}
+
+extension MindMapCanvasView: NSUserInterfaceValidations {
+    func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        guard let controller else { return false }
+        switch item.action {
+        case #selector(copy(_:)): return controller.canPerform(.copy)
+        case #selector(cut(_:)): return controller.canPerform(.cut)
+        case #selector(paste(_:)): return controller.canPerform(.paste)
+        case #selector(delete(_:)): return controller.canPerform(.delete)
+        case #selector(undo(_:)): return controller.canPerform(.undo)
+        case #selector(redo(_:)): return controller.canPerform(.redo)
+        case #selector(selectAll(_:)): return controller.canPerform(.selectAll)
+        default: return true
+        }
+    }
+}

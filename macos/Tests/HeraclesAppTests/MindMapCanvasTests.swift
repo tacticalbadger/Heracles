@@ -1,0 +1,270 @@
+import AppKit
+import Foundation
+import Testing
+
+@testable import HeraclesApp
+
+/// A mind map's canvas in a window nobody sees, 900 by 700, with the test
+/// standing in for the app around it. Built as `BoardHarness` is.
+@MainActor
+final class MapHarness: MindMapHost {
+    let map: MindMapController
+    let window: NSWindow
+    var changes = 0
+    var focuses = 0
+    var titles: [String: String] = ["note-1": "Trip plan"]
+    var editorHost: BlockEditorHost? { pictures }
+    let pictures = TestHost()
+
+    init(_ json: String? = nil, width: CGFloat = 900, height: CGFloat = 700) {
+        _ = NSApplication.shared
+        var made = 0
+        map = MindMapController(ids: {
+            made += 1
+            return "n\(made)"
+        })
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = map.scrollView
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderBack(nil)
+        window.layoutIfNeeded()
+        map.host = self
+        // Never the system's clipboard, whatever a test goes on to ask.
+        map.pasteboard = BoardHarness.clipboard()
+        if let json { map.load(json: json) }
+    }
+
+    func mindMapDidChange(_ map: MindMapController) { changes += 1 }
+    func mindMapDidFocus(_ map: MindMapController) { focuses += 1 }
+
+    func mindMap(_ map: MindMapController, titleAndIconOf noteID: String) -> (title: String, icon: String?, symbol: String)? {
+        titles[noteID].map { ($0, nil, "doc.text") }
+    }
+
+    /// What can be seen of the map, in the canvas's own coordinates.
+    var visible: CGRect { map.canvas.visibleRect }
+
+    func frame(_ id: String) -> CGRect { map.layout.frames[id] ?? .null }
+}
+
+/// A document of topics, each given as its attributes, and other nodes after.
+func mindMapJSON(_ topics: [String], _ others: [String] = [], look: MapLookName? = nil) -> String {
+    var nodes = topics.map { attrs -> String in
+        // A topic's title is its id, the value after the first key.
+        let id = attrs.split(separator: "\"").dropFirst(2).first.map(String.init) ?? "?"
+        return #"{"type": "mindTopic", "attrs": {\#(attrs)}, "content": [{"type": "mindTitle", "content": [{"type": "text", "text": "\#(id)"}]}]}"#
+    } + others
+    if let look { nodes.insert(#"{"type": "mindMap", "attrs": {"theme": "\#(look.rawValue)"}}"#, at: 0) }
+    return #"{"type": "doc", "content": ["# + nodes.joined(separator: ",") + "]}"
+}
+
+/// A centre `c` with three main topics, the first with two of its own and
+/// the last folded over one, a summary of the first two, a boundary round
+/// the second, a relationship, and a floating topic.
+func tripMap(structure: MapStructure = .map, look: MapLookName? = nil) -> String {
+    mindMapJSON([
+        #""id": "c", "structure": "\#(structure.rawValue)""#,
+        #""id": "a", "parent": "c", "color": "blue""#, #""id": "a1", "parent": "a""#, #""id": "a2", "parent": "a", "check": "done""#,
+        #""id": "b", "parent": "c", "color": "green""#,
+        #""id": "d", "parent": "c", "color": "orange", "folded": true"#, #""id": "d1", "parent": "d""#,
+        #""id": "s", "parent": "c", "summary": ["a", "b"]"#,
+        #""id": "f", "x": 300, "y": 260"#,
+    ], [
+        #"{"type": "mindBoundary", "attrs": {"id": "bb", "topics": ["b"], "color": "purple"}, "content": [{"type": "mindTitle", "content": [{"type": "text", "text": "Later"}]}]}"#,
+        #"{"type": "mindRelation", "attrs": {"id": "r", "from": "a1", "to": "b"}, "content": [{"type": "mindTitle", "content": [{"type": "text", "text": "then"}]}]}"#,
+    ], look: look)
+}
+
+@MainActor
+struct MindMapCanvasTests {
+    @Test func aLoadedMapHasAFrameForEveryTopicThatShows() throws {
+        let harness = MapHarness(tripMap())
+        let map = harness.map
+        #expect(Set(map.layout.frames.keys) == ["c", "a", "a1", "a2", "b", "d", "s", "f"], "d1 is folded away")
+        for id in map.layout.frames.keys {
+            let box = try #require(map.box(of: id), "\(id)")
+            #expect(box.size == harness.frame(id).size, "\(id)")
+        }
+        #expect(map.box(of: "d1") == nil)
+        #expect(map.layout.boundaries["bb"] != nil && map.layout.braces["s"] != nil)
+        // The canvas has room for all of it.
+        let bounds = try #require(map.layout.bounds)
+        #expect(map.canvas.frame.width >= bounds.width && map.canvas.bounds.contains(bounds))
+        #expect(map.canvas.isFlipped && map.canvas.acceptsFirstResponder)
+        #expect(map.canvas.hitTest(map.canvas.convert(CGPoint(x: harness.frame("a").midX, y: harness.frame("a").midY), to: map.canvas.superview)) === map.canvas)
+    }
+
+    @Test func aNewMapOpensWithItsCentreInTheMiddleAtTrueSize() throws {
+        var made = 0
+        let fresh = MindMapDocument(newID: {
+            made += 1
+            return "new\(made)"
+        })
+        let harness = MapHarness(fresh.json)
+        #expect(harness.map.zoom == 1)
+        let centre = harness.frame(harness.map.document.rootID)
+        #expect(!centre.isNull)
+        #expect(abs(harness.visible.midX - centre.midX) < 2 && abs(harness.visible.midY - centre.midY) < 2)
+    }
+
+    @Test func anOldOneOpensFittedAndNoCloserThanTrueSize() throws {
+        // A small map is shown at its true size.
+        let small = MapHarness(tripMap())
+        #expect(small.map.zoom == 1)
+        #expect(small.visible.contains(try #require(small.map.layout.bounds)))
+        // A big one is fitted to the pane.
+        let topics = [#""id": "c""#] + (1...60).map { #""id": "main\#($0)", "parent": "c""# }
+        let big = MapHarness(mindMapJSON(topics))
+        #expect(big.map.zoom < 1)
+        let bounds = try #require(big.map.layout.bounds)
+        #expect(big.visible.insetBy(dx: -1, dy: -1).contains(bounds))
+    }
+
+    @Test func aChangeIsAStepAndUndoPutsTheMapBack() throws {
+        let harness = MapHarness(tripMap())
+        let map = harness.map
+        let before = map.document
+        let beforeLayout = map.layout
+        var added: String?
+        map.change { added = $0.addChild(of: "b", newID: map.newID) }
+        let id = try #require(added)
+        #expect(map.canUndo && !map.canRedo)
+        #expect(harness.changes == 1)
+        #expect(map.layout.frames[id] != nil && map.box(of: id) != nil, "laid out again")
+        map.undo()
+        #expect(map.document == before)
+        #expect(map.layout == beforeLayout)
+        #expect(map.box(of: id) == nil)
+        #expect(map.canRedo && !map.canUndo)
+        map.redo()
+        #expect(map.document.topics[id] != nil && map.layout.frames[id] != nil)
+
+        // A step begun and added to is one step.
+        map.beginStep()
+        map.changeWithinStep { $0.update(["a"]) { $0.color = .red } }
+        map.changeWithinStep { $0.update(["a"]) { $0.color = .pink } }
+        map.undo()
+        #expect(map.document.topics["a"]?.color == .blue)
+        // And one that came to nothing is forgotten.
+        map.beginStep()
+        map.forgetStep()
+        map.undo()
+        #expect(map.document == before)
+    }
+
+    @Test func aChangeThatChangesNothingIsNoStep() {
+        let harness = MapHarness(tripMap())
+        let map = harness.map
+        let measured = map.measurer.measured
+        map.change { _ in }
+        map.change { $0.update(["a"]) { $0.color = .blue } }
+        #expect(!map.canUndo)
+        #expect(harness.changes == 0)
+        // Changing one topic measures only that one again.
+        map.change { $0.setTitle("a1", MindMapDocument.inline("Ferry 07:40")) }
+        #expect(map.measurer.measured == measured + 1)
+    }
+
+    @Test func aRefreshDropsTheStepsAndKeepsTheSelectionThatIsStillThere() throws {
+        let harness = MapHarness(tripMap())
+        let map = harness.map
+        map.select(["a", "b", "r", "bb", "nothing"])
+        #expect(map.selection == ["a", "b", "r", "bb"], "only what the map holds")
+        map.change { $0.update(["a"]) { $0.color = .red } }
+        #expect(map.canUndo)
+
+        var elsewhere = try #require(MindMapDocument(json: map.json))
+        elsewhere.remove(["b"])
+        #expect(map.refresh(json: elsewhere.json))
+        #expect(!map.canUndo && !map.canRedo)
+        #expect(map.selection == ["a"], "b went, and with it its boundary and the relationship to it")
+        #expect(map.layout.frames["b"] == nil)
+        #expect(!map.refresh(json: "not a map"))
+        #expect(map.document == elsewhere)
+    }
+
+    @Test func everyLookAndShapeIsDrawn() throws {
+        let harness = MapHarness()
+        let map = harness.map
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            harness.window.appearance = NSAppearance(named: appearance)
+            for look in MapLookName.allCases {
+                for structure in MapStructure.allCases {
+                    #expect(map.load(json: tripMap(structure: structure, look: look)))
+                    let centre = harness.frame("c")
+                    let rep = try #require(map.canvas.bitmapImageRepForCachingDisplay(in: centre))
+                    map.canvas.cacheDisplay(in: centre, to: rep)
+                    var colours = Set<String>()
+                    for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
+                        for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+                            guard let colour = rep.colorAt(x: x, y: y) else { continue }
+                            colours.insert(String(format: "%.2f %.2f %.2f", colour.redComponent, colour.greenComponent, colour.blueComponent))
+                        }
+                    }
+                    #expect(colours.count > 1, "\(appearance.rawValue) \(look) \(structure)")
+                }
+            }
+        }
+    }
+
+    /// Not a check: pictures of every look and of some shapes, in light and
+    /// dark, for a person to look at, written only when
+    /// `HERACLES_MAP_PICTURES` names a folder.
+    @Test func picturesAreWrittenWhenAskedFor() throws {
+        guard let folder = ProcessInfo.processInfo.environment["HERACLES_MAP_PICTURES"] else { return }
+        let harness = MapHarness()
+        let map = harness.map
+        let note = [JSONValue(text: #"{"type":"paragraph","content":[{"type":"text","text":"Ring first"}]}"#)!]
+        var shots: [(MapLookName, MapStructure)] = MapLookName.allCases.map { ($0, .map) }
+        shots += [(.classic, .org), (.classic, .fishbone), (.boxes, .org), (.soft, .timeline), (.classic, .tree), (.bold, .left)]
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            harness.window.appearance = NSAppearance(named: appearance)
+            for (look, structure) in shots {
+                #expect(map.load(json: tripMap(structure: structure, look: look)))
+                map.change {
+                    $0.setTitle("c", MindMapDocument.inline("Trip to the coast"))
+                    $0.setTitle("a1", MindMapDocument.inline("Ferry 07:40, and a title long enough to wrap onto a second line here"))
+                    $0.update(["a2"]) {
+                        $0.markers = ["🥾"]
+                        $0.labels = ["Saturday", "Coast"]
+                        $0.note = note
+                        $0.href = "https://example.com"
+                    }
+                    $0.update(["b"]) { $0.title = []; $0.href = "heracles://note/note-1" }
+                    _ = $0.addChild(of: "b", newID: map.newID)
+                }
+                map.select(["a2"])
+                map.hovered = "a"
+                let bounds = try #require(map.layout.bounds).insetBy(dx: -40, dy: -40).integral
+                let rep = try #require(map.canvas.bitmapImageRepForCachingDisplay(in: bounds))
+                map.canvas.cacheDisplay(in: bounds, to: rep)
+                let name = "\(look.rawValue)-\(structure.rawValue)-\(appearance == .aqua ? "light" : "dark").png"
+                try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
+            }
+        }
+    }
+
+    @Test func smallTextIsDrawnAsABar() {
+        #expect(MindMapCanvasView.drawsAsBar(fontSize: 13, zoom: 0.2))
+        #expect(MindMapCanvasView.drawsAsBar(fontSize: 15, zoom: 0.2))
+        #expect(!MindMapCanvasView.drawsAsBar(fontSize: 20, zoom: 0.2), "the centre's 20 points are 4 on the screen")
+        for size: CGFloat in [11, 13, 14, 15, 20] {
+            #expect(!MindMapCanvasView.drawsAsBar(fontSize: size, zoom: 1))
+        }
+    }
+
+    @Test func aTrashedMapChangesNothing() {
+        let harness = MapHarness(tripMap())
+        let map = harness.map
+        map.isEditable = false
+        let before = map.document
+        map.change { $0.remove(["a"]) }
+        map.beginStep()
+        map.changeWithinStep { $0.remove(["b"]) }
+        #expect(map.document == before)
+        #expect(harness.changes == 0)
+        #expect(map.layout.frames["a"] != nil)
+    }
+}

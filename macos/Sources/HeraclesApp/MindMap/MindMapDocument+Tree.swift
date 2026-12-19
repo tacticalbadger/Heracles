@@ -142,3 +142,13 @@ extension MindMapDocument {
         return ancestors(of: id).lazy.compactMap { self.topics[$0]?.color }.first
     }
 }
+
+extension MapTopic {
+    /// Nothing a person gave it: no title, marker, label, picture, link or
+    /// note. A checkbox or a colour alone is nothing. A topic just made is
+    /// taken away when its typing ends with nothing, and is not saved while
+    /// it has nothing: one answer for both, so they cannot disagree.
+    var hasNothing: Bool {
+        title.isEmpty && markers.isEmpty && labels.isEmpty && image == nil && (href ?? "").isEmpty && note.isEmpty
+    }
+}

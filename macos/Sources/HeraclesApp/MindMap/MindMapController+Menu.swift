@@ -23,7 +23,7 @@ struct MapMenuItem: Equatable, Sendable {
             MapMenuItem(title: "Marker…", detail: "An emoji on the topic", symbol: "face.smiling",
                         otherNames: ["emoji", "icon", "priority", "flag", "star"], command: .marker),
             MapMenuItem(title: "Label…", detail: "Words to sort by", symbol: "tag", otherNames: ["tag"], command: .label),
-            MapMenuItem(title: "Link…", detail: "A web address or a note", symbol: "link", otherNames: ["url", "web", "note"],
+            MapMenuItem(title: "Link…", detail: "An address or a note", symbol: "link", otherNames: ["url", "web", "note"],
                         command: .link),
             MapMenuItem(title: "Picture…", detail: "A picture file", symbol: "photo", otherNames: ["image", "photo"], command: .picture),
             MapMenuItem(title: "Note", detail: "Words under the topic", symbol: "note.text", otherNames: ["text", "details"],
@@ -102,9 +102,14 @@ extension MindMapController {
         floatingView.addSubview(menuView)
         showPanel = { [weak self] controller, anchor, view in
             guard let self else { return }
-            closePanel()
+            // One panel at a time. The one going is let go of first, so
+            // that its closing is not taken for this one's.
+            let previous = popover
+            popover = nil
+            previous?.close()
             let popover = NSPopover()
             popover.behavior = .transient
+            popover.delegate = self
             popover.contentViewController = controller
             self.popover = popover
             popover.show(relativeTo: anchor, of: view, preferredEdge: .maxY)
@@ -206,6 +211,24 @@ extension MindMapController {
         menuView.frame = NSRect(origin: NSPoint(x: x, y: y), size: size)
     }
 
+    /// The map was scrolled: the menu goes with its topic, and closes when
+    /// the topic has gone out of sight.
+    func menuFollowsScroll() {
+        guard menu != nil else { return }
+        let target = typing ?? selectionInOrder.first { layout.frames[$0] != nil } ?? selectionInOrder.first
+        if let rect = target.flatMap({ layout.frames[$0] ?? titleRect(of: $0) }), !rect.intersects(visibleMap) {
+            closeMenu()
+            return
+        }
+        placeMenu()
+    }
+
+    /// The canvas gave the keyboard to something else: the menu opened
+    /// there with no caret goes, as it would at a click.
+    func canvasLostKeyboard() {
+        if menu != nil, menu?.slash == nil { closeMenu() }
+    }
+
     private func moveMenuSelection(by step: Int) {
         let count = menuView.items.count
         guard count > 0 else { return }
@@ -219,8 +242,9 @@ extension MindMapController {
     /// matching, Return and Tab close the menu and are the title's again.
     /// False for what the menu leaves to the title.
     func handleMenuCommand(_ selector: Selector) -> Bool {
-        // With an input method composing, Return only confirms it.
-        guard !textView.hasMarkedText() else { return false }
+        // Only the menu opened in this title; with an input method
+        // composing, Return only confirms it.
+        guard menu?.slash != nil, !textView.hasMarkedText() else { return false }
         switch selector {
         case #selector(NSResponder.moveDown(_:)):
             moveMenuSelection(by: 1)
@@ -242,8 +266,10 @@ extension MindMapController {
 
     /// A key with no caret while the menu is open. Letters narrow it,
     /// Delete shortens what was typed and closes the menu when nothing is
-    /// left; the arrows, Return, Tab and Escape are as in a title. Any
-    /// other key closes it and goes on to mean what it means with no menu.
+    /// left; the arrows move, Return and Tab choose, Escape closes. With
+    /// nothing matching, Return and Tab only close it: a sibling or a child
+    /// made then would be a surprise. Any other key closes it and goes on
+    /// to mean what it means with no menu.
     func handleMenuKey(_ event: NSEvent) -> Bool {
         guard let state = menu, state.slash == nil else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -255,11 +281,11 @@ extension MindMapController {
             moveMenuSelection(by: -1)
             return true
         case (36, []), (76, []), (48, []):  // Return, Enter, Tab
-            guard !state.matches.isEmpty else {
+            if state.matches.isEmpty {
                 closeMenu()
-                return false
+            } else {
+                chooseMenuItem(at: menuView.selected)
             }
-            chooseMenuItem(at: menuView.selected)
             return true
         case (53, []), (117, []):  // Escape; Forward Delete, which must not delete what the menu is for
             closeMenu()
@@ -296,28 +322,30 @@ extension MindMapController {
 
     /// Take an item: the slash and what followed it go out of the title,
     /// and the command is done. A checkbox, a colour and a shape leave the
-    /// caret where it was; everything else ends the typing first, keeping
-    /// a topic just made even if it is empty, since what was chosen is for it.
+    /// caret where it was. Everything else ends the typing, by `perform`'s
+    /// rule: a topic just made with nothing in it goes, except that one
+    /// waits for the panel of Marker…, Label…, Link… or Picture….
     func chooseMenuItem(at index: Int) {
         guard let state = menu, state.matches.indices.contains(index) else { return }
         let item = state.matches[index]
         closeMenu()
         if let start = state.slash, typing != nil { removeTypedRun(from: start) }
-        switch item.command {
-        case .checkbox, .color, .shape:
-            break
-        default:
-            if typing != nil { finishTyping(removingEmptyNew: false) }
-        }
+        // Note cannot be performed until its sheet is built, and so would
+        // not end the typing by itself.
+        if item.command == .note, typing != nil { endTyping() }
         perform(item.command)
     }
 
     /// Take the run from the slash to the caret out of the title, as a
     /// step of the title's own history, and put the title in the map as
-    /// every keystroke does, with no step of the map's.
-    private func removeTypedRun(from start: Int) {
-        guard let storage = textView.textStorage, start < storage.length else { return }
-        let end = min(max(textView.selectedRange().location, start + 1), storage.length)
+    /// every keystroke does, with no step of the map's. A run at the end of
+    /// the title takes the space before its slash too, which was typed only
+    /// to open the menu.
+    private func removeTypedRun(from slash: Int) {
+        guard let storage = textView.textStorage, slash < storage.length else { return }
+        let end = min(max(textView.selectedRange().location, slash + 1), storage.length)
+        let text = storage.string as NSString
+        let start = end == storage.length && slash > 0 && text.character(at: slash - 1) == 32 ? slash - 1 : slash
         let without = NSMutableAttributedString(attributedString: storage)
         without.deleteCharacters(in: NSRange(location: start, length: end - start))
         textView.replaceAll(with: without, selecting: NSRange(location: start, length: 0))
@@ -429,7 +457,7 @@ extension MindMapController {
     private func canvasMenu(at point: CGPoint) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.addItem(actionItem("Add Floating Topic", enabled: isEditable) { [weak self] in
+        menu.addItem(actionItem("Add Floating Topic Here", enabled: isEditable) { [weak self] in
             guard let self else { return }
             // As a command does: any other view of the map hands over first.
             host?.mindMapWillBeUsed(self)
@@ -469,6 +497,8 @@ extension MindMapController {
         return item
     }
 }
+
+extension MindMapController: NSPopoverDelegate {}
 
 /// What a right-click menu's item does when chosen.
 @MainActor

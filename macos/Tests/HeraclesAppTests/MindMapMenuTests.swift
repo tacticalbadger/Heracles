@@ -194,7 +194,7 @@ struct MindMapMenuTests {
         harness.press(tabKey)
         #expect(map.menuItems == nil)
         #expect(panels.picker != nil)
-        #expect(harness.title("b") == "b ")
+        #expect(harness.title("b") == "b", "the space typed to open the menu goes with it")
         #expect(harness.children("b").isEmpty, "Tab chose, and made no child")
     }
 
@@ -204,19 +204,27 @@ struct MindMapMenuTests {
         harness.type(" /ch")
         harness.press(returnKey)
         #expect(map.menuItems == nil)
-        #expect(harness.title("b") == "b ")
+        // The run was at the end, and takes the space before its slash.
+        #expect(harness.title("b") == "b")
         #expect(map.document.topics["b"]?.check == .todo)
         // The caret stays where it was, in the title.
         #expect(map.typing == "b" && harness.typingIn != nil)
-        #expect(harness.typingIn?.selectedRange() == NSRange(location: 2, length: 0))
+        #expect(harness.typingIn?.selectedRange() == NSRange(location: 1, length: 0))
         #expect(harness.children("b").isEmpty, "Return chose, and made no sibling")
         harness.press(escapeKey)
-        // The checkbox is one step, and what was typed is one before it.
+        // The checkbox is one step.
         map.undo()
         #expect(map.document.topics["b"]?.check == nil)
-        #expect(harness.title("b") == "b ")
-        map.undo()
         #expect(harness.title("b") == "b")
+        #expect(!map.canUndo)
+
+        // A run in the middle of a title keeps the space before it.
+        harness.key(36, "\r", .command)
+        harness.typingIn?.setSelectedRange(NSRange(location: 0, length: 0))
+        harness.type("x /pur")
+        harness.press(returnKey)
+        #expect(harness.title("b") == "x b")
+        #expect(map.document.topics["b"]?.color == .purple)
     }
 
     @Test func choosingAColourOrAShapeLeavesTheCaretAndARelationshipEndsTheTyping() throws {
@@ -225,16 +233,16 @@ struct MindMapMenuTests {
         harness.type(" /pur")
         harness.press(returnKey)
         #expect(map.document.topics["b"]?.color == .purple)
-        #expect(map.typing == "b" && harness.title("b") == "b ")
-        harness.type("/org")
+        #expect(map.typing == "b" && harness.title("b") == "b")
+        harness.type(" /org")
         harness.press(returnKey)
         #expect(map.document.topics["b"]?.structure == .org)
         #expect(map.typing == "b")
-        harness.type("/rel")
+        harness.type(" /rel")
         harness.press(returnKey)
         #expect(map.typing == nil)
         #expect(map.isDrawingRelationship)
-        #expect(harness.title("b") == "b ")
+        #expect(harness.title("b") == "b")
     }
 
     @Test func escapeClosesItAndKeepsWhatWasTyped() throws {
@@ -369,6 +377,18 @@ struct MindMapMenuTests {
         let point = CGPoint(x: frame.minX + star.midX, y: frame.minY + star.midY)
         map.select(["d"])
         let shown = panels.all.count
+        // On a topic not selected alone, a click on a marker is a click on its topic.
+        harness.click(point)
+        #expect(map.selection == ["b"])
+        #expect(panels.all.count == shown)
+        harness.click(point, .shift)
+        #expect(map.selection.isEmpty && panels.all.count == shown)
+        harness.click(harness.middle("b"))
+        harness.click(point, .command)
+        harness.click(point, clicks: 2)
+        #expect(panels.all.count == shown, "only a plain single click")
+        map.endTyping()
+        map.select(["b"])
         harness.click(point)
         #expect(map.selection == ["b"])
         #expect(panels.all.count == shown + 1)
@@ -413,12 +433,20 @@ struct MindMapMenuTests {
         #expect(map.document.topics["a"]?.labels == ["trip", "Trip", "later"])
         map.undo()
         #expect(map.document.topics["a"]?.labels == ["urgent", "home"], "one step")
-        // Every topic selected is given them.
+        // Several selected: the field starts empty, and what it hands over
+        // is added to each topic's own labels.
         map.select(["b", "d"])
-        map.setLabels("one, two")
-        #expect(map.document.topics["b"]?.labels == ["one", "two"] && map.document.topics["d"]?.labels == ["one", "two"])
+        map.perform(.label)
+        let several = try #require(panels.last as? MapLabelField)
+        #expect(several.field.stringValue == "")
+        several.field.stringValue = "one, work, two"
+        several.commit()
+        #expect(map.document.topics["b"]?.labels == ["work", "one", "two"])
+        #expect(map.document.topics["d"]?.labels == ["one", "work", "two"])
+        map.undo()
+        #expect(map.document.topics["b"]?.labels == ["work"] && map.document.topics["d"]?.labels == [], "one step")
         map.setLabels("  ")
-        #expect(map.document.topics["b"]?.labels == [] && map.document.topics["d"]?.labels == [])
+        #expect(map.document.topics["b"]?.labels == ["work"] && map.document.topics["d"]?.labels == [])
     }
 
     @Test func aLinkIsAnAddressOrALinkToANote() throws {
@@ -635,7 +663,7 @@ struct MindMapMenuTests {
         // Empty canvas: a floating topic there, paste, and the look.
         let empty = CGPoint(x: harness.frame("b").maxX + 300, y: harness.frame("b").maxY + 200)
         let canvasMenu = try #require(map.context(at: empty))
-        #expect(canvasMenu.items.map(\.title) == ["Add Floating Topic", "Paste", "", "Look"])
+        #expect(canvasMenu.items.map(\.title) == ["Add Floating Topic Here", "Paste", "", "Look"])
         #expect(canvasMenu.item(withTitle: "Paste")?.isEnabled == false)
         #expect(canvasMenu.item(withTitle: "Look")?.submenu?.items.map(\.title) == MapLookName.allCases.map(\.title))
         canvasMenu.performActionForItem(at: 0)
@@ -649,6 +677,211 @@ struct MindMapMenuTests {
             windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         #expect(map.canvas.menu(for: event) != nil)
         #expect(map.selection == ["d"])
+    }
+
+    // MARK: What closes the menu
+
+    @Test func aTitleBegunAnotherWayIsNotTheMenus() throws {
+        let harness = MapHarness(treeMap)
+        let map = harness.map
+        map.select(["b"])
+        harness.key(44, "/")
+        #expect(map.menuItems != nil)
+        // Edit Title from the menu bar, as Command-Return there sends it.
+        map.perform(.editTitle)
+        #expect(map.typing == "b")
+        #expect(map.menuItems == nil)
+        harness.press(returnKey)
+        #expect(map.typing == nil, "Return ends the title")
+        #expect(map.document.topics["b"]?.check == nil, "and chooses nothing")
+    }
+
+    @Test func theMenuWithNoCaretClosesWhenTheMapMovesOn() throws {
+        let harness = MapHarness(treeMap)
+        let map = harness.map
+        func open() {
+            map.select(["b"])
+            harness.key(44, "/")
+            #expect(map.menuItems != nil)
+        }
+        open()
+        map.select(["d"])
+        #expect(map.menuItems == nil, "the selection changed")
+        open()
+        map.perform(.selectAll)
+        #expect(map.menuItems == nil, "a command from elsewhere")
+        open()
+        map.perform(.addChild)
+        map.endTyping()
+        open()
+        map.perform(.undo)
+        #expect(map.menuItems == nil)
+        open()
+        harness.window.makeFirstResponder(map.canvas)
+        harness.window.makeFirstResponder(nil)
+        #expect(map.menuItems == nil, "the canvas lost the keyboard")
+        open()
+        map.refresh(json: mindMapJSON([#""id": "c", "structure": "right""#, #""id": "b", "parent": "c""#]))
+        #expect(map.menuItems == nil, "another window's map was read in")
+        open()
+        map.load(json: treeMap)
+        #expect(map.menuItems == nil)
+        // Nothing matching: Return and Tab only close it.
+        for key: (UInt16, String) in [(36, "\r"), (48, "\t")] {
+            open()
+            harness.key(6, "z")
+            harness.key(6, "z")
+            #expect(map.menuItems == [])
+            #expect(harness.key(key.0, key.1))
+            #expect(map.menuItems == nil && map.typing == nil)
+            #expect(harness.children("b").isEmpty && harness.children("c") == ["a", "b", "d"])
+        }
+    }
+
+    @Test func theMenuFollowsItsTopicAndClosesWhenItScrollsAway() throws {
+        let harness = MapHarness(treeMap)
+        let map = harness.map
+        map.select(["b"])
+        harness.key(44, "/")
+        let before = map.menuView.frame
+        map.viewport.pan(by: CGSize(width: 40, height: 0))
+        #expect(abs(map.menuView.frame.minX - (before.minX - 40 * map.zoom)) < 1)
+        #expect(map.menuItems != nil)
+        map.viewport.pan(by: CGSize(width: 5_000, height: 0))
+        #expect(map.menuItems == nil)
+    }
+
+    // MARK: A topic just made, left with nothing
+
+    /// A new child of `b`, its caret in it, with `typed` typed and Return pressed.
+    private func newTopicChoosing(_ typed: String) -> (MapHarness, MapPanels, String) {
+        let harness = MapHarness(treeMap)
+        let panels = harness.keepPanels()
+        harness.map.select(["b"])
+        harness.key(48, "\t")
+        let id = harness.map.typing ?? ""
+        harness.type(typed)
+        harness.press(returnKey)
+        return (harness, panels, id)
+    }
+
+    @Test func noteOrRelationshipInATopicWithNothingTakesItAway() throws {
+        let (note, _, made) = newTopicChoosing("/no")
+        #expect(note.map.typing == nil && note.map.document.topics[made] == nil)
+        #expect(note.map.selection == ["b"] && !note.map.canUndo)
+        let (line, _, drawn) = newTopicChoosing("/rel")
+        #expect(line.map.document.topics[drawn] == nil)
+        #expect(line.map.isDrawingRelationship)
+        line.map.cancelPointer()
+        #expect(line.children("b").isEmpty && !line.map.canUndo)
+    }
+
+    @Test func boundaryOrSummaryInATopicWithNothingDoesNothing() throws {
+        for typed in ["/bou", "/sum"] {
+            let (harness, _, made) = newTopicChoosing(typed)
+            let map = harness.map
+            #expect(map.document.topics[made] == nil, "\(typed)")
+            #expect(map.document.boundaries.isEmpty, "\(typed)")
+            #expect(map.document.topics.values.allSatisfy { $0.summary == nil }, "\(typed)")
+            #expect(map.typing == nil && !map.canUndo, "\(typed)")
+        }
+    }
+
+    @Test func aTopicWithNothingLivesWhileItsPanelIsOpen() throws {
+        for typed in ["/mark", "/lab", "/lin", "/pic"] {
+            let (harness, _, made) = newTopicChoosing(typed)
+            let map = harness.map
+            harness.map.choosePictureFile = { _ in }
+            #expect(map.typing == nil, "\(typed)")
+            #expect(map.document.topics[made] != nil, "\(typed): kept while the panel is open")
+            #expect(map.selection == [made], "\(typed)")
+            // Saved without it meanwhile: it has nothing yet.
+            #expect(MindMapDocument(json: map.jsonToSave, newID: { "x" })?.topics[made] == nil, "\(typed)")
+            // Closed with nothing given: it goes, with no step left behind.
+            map.closePanel()
+            #expect(map.document.topics[made] == nil, "\(typed)")
+            #expect(map.selection == ["b"] && !map.canUndo, "\(typed)")
+        }
+        // A checkbox alone is nothing.
+        let (ticked, _, box) = newTopicChoosing("/ch")
+        #expect(ticked.map.document.topics[box]?.check == .todo)
+        ticked.press(escapeKey)
+        #expect(ticked.map.document.topics[box] == nil && !ticked.map.canUndo)
+    }
+
+    @Test func aTopicGivenAMarkerThroughTheMenuIsKeptInOneStep() throws {
+        let (harness, panels, made) = newTopicChoosing("/mark")
+        let map = harness.map
+        try #require(panels.picker).choose("🚩")
+        #expect(map.document.topics[made]?.markers == ["🚩"])
+        #expect(map.document.topics[made]?.title == [])
+        #expect(MindMapDocument(json: map.jsonToSave, newID: { "x" })?.topics[made]?.markers == ["🚩"], "saved")
+        #expect(map.selection == [made])
+        map.undo()
+        #expect(map.document.topics[made] == nil, "one step: the topic and its marker")
+        #expect(!map.canUndo)
+        map.redo()
+        #expect(map.document.topics[made]?.markers == ["🚩"])
+    }
+
+    // MARK: Panels act on what they were opened for
+
+    @Test func aPanelActsOnlyOnItsOwnTopicsWhileItIsOpen() throws {
+        let harness = MapHarness(treeMap)
+        let map = harness.map
+        let panels = harness.keepPanels()
+        map.select(["b"])
+        map.perform(.label)
+        let field = try #require(panels.last as? MapLabelField)
+        // Another selection meanwhile: the panel's topic is still the one given them.
+        map.select(["a"])
+        field.field.stringValue = "trip"
+        field.commit()
+        #expect(map.document.topics["b"]?.labels == ["trip"] && map.document.topics["a"]?.labels == [])
+        #expect(map.panelTargets == nil)
+        // Its topic deleted: the panel closes, and does nothing.
+        map.select(["d"])
+        map.perform(.link)
+        let link = try #require(panels.last as? MapLinkField)
+        map.perform(.delete)
+        #expect(map.panelTargets == nil)
+        link.field.stringValue = "example.com"
+        link.commit()
+        #expect(map.document.topics.values.allSatisfy { $0.href == nil })
+        // Another map read in.
+        map.select(["b"])
+        map.perform(.marker)
+        let picker = try #require(panels.picker)
+        map.load(json: treeMap)
+        picker.choose("🚩")
+        #expect(map.document.topics["b"]?.markers == [])
+    }
+
+    @Test func aLongLinkAndABigOrStrangeFileAreRefused() throws {
+        #expect(MindMapController.topicLink("https://example.com/" + String(repeating: "a", count: 1_990)) == nil)
+        #expect(MindMapController.topicLink("https://example.com/" + String(repeating: "a", count: 1_900)) != nil)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let small = folder.appendingPathComponent("small.png")
+        try MapHarness.png(width: 4, height: 4).write(to: small)
+        #expect(MindMapController.pictureFile(at: small)?.1 == "image/png")
+        let text = folder.appendingPathComponent("notes.txt")
+        try Data("hello".utf8).write(to: text)
+        #expect(MindMapController.pictureFile(at: text) == nil)
+        // Past the limit, told by its size and never read: a sparse file.
+        let big = folder.appendingPathComponent("big.png")
+        FileManager.default.createFile(atPath: big.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: big)
+        try handle.truncate(atOffset: UInt64(MindMapController.largestPictureFile + 1))
+        try handle.close()
+        #expect(MindMapController.pictureFile(at: big) == nil)
+    }
+
+    @Test func everyDetailFitsTheMenu() {
+        for item in MapMenuItem.all {
+            #expect(item.detail.count <= 22, "\(item.title): \(item.detail)")
+        }
     }
 
     /// Not a check: pictures of the menu and of what a topic carries, for a

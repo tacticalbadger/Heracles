@@ -176,8 +176,10 @@ final class TopicMeasurer {
 
     /// The parts laid out in the design's order: the picture above; then
     /// one line of checkbox, markers, title, note sign and link sign; then
-    /// the labels beneath, wrapping; all inside the padding, and each row
-    /// centred in the topic.
+    /// the labels beneath, wrapping; all inside the padding. The line and
+    /// the rows of labels start at the leading edge, so that a title reads
+    /// from where its labels do; only the centre's are centred, as it is
+    /// the middle of the map. A picture is centred over the topic.
     private func measure(_ topic: MapTopic, level: TopicLevel, look: MapLookName, isRoot: Bool, widest: CGFloat?,
                          picture: CGSize?) -> TopicBox {
         let style = MapLook.named(look).style(for: level)
@@ -226,7 +228,8 @@ final class TopicMeasurer {
         // The first line's middle: room for the tallest small part.
         let small = heights.enumerated().filter { $0.offset != textIndex }.map(\.element).max() ?? 0
         let middle = y + max(line, small) / 2
-        var x = padding.width + (content - lineWidth) / 2
+        let centres = level == .centre
+        var x = padding.width + (centres ? (content - lineWidth) / 2 : 0)
         var parts: [CGRect] = []
         for (index, width) in widths.enumerated() {
             let top = index == textIndex ? middle - line / 2 : middle - heights[index] / 2
@@ -249,7 +252,7 @@ final class TopicMeasurer {
         if hasLink { box.linkSign = parts[at] }
         y = parts.map(\.maxY).max() ?? y
 
-        // The labels in rows as wide as the topic, each row centred.
+        // The labels in rows as wide as the topic.
         if !labelSizes.isEmpty {
             var rows: [[CGSize]] = [[]]
             var rowWidth: CGFloat = 0
@@ -264,7 +267,7 @@ final class TopicMeasurer {
             for row in rows {
                 y += gap
                 let width = row.map(\.width).reduce(0, +) + gap * CGFloat(row.count - 1)
-                var x = padding.width + (content - width) / 2
+                var x = padding.width + (centres ? (content - width) / 2 : 0)
                 for size in row {
                     box.labels.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
                     x += size.width + gap

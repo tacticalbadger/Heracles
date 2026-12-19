@@ -107,6 +107,9 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
     /// and save.
     func leave() {
         map.endTyping()
+        // A menu or a panel left open would act on a map no longer shown.
+        map.closeMenu()
+        map.closePanel()
         if let shown { keepPlace(shown.noteID, placeNow) }
         saveAfterUpdate()
     }

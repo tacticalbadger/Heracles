@@ -83,6 +83,25 @@ struct TopicBoxTests {
         #expect(loaded.picture?.size == CGSize(width: 240, height: 80))
     }
 
+    @Test func aTopicsLinesStartAtItsLeadingEdgeAndOnlyTheCentresAreCentred() throws {
+        let measurer = TopicMeasurer()
+        var topic = titled("a2")
+        topic.labels = ["home", "a much longer label"]
+        measurer.setPictureSize(CGSize(width: 200, height: 100), for: "heracles-image://local/wide")
+        topic.image = .object(["type": .string("image"), "attrs": .object(["src": .string("heracles-image://local/wide")])])
+        for level in [TopicLevel.main, .other, .row] {
+            let box = measurer.box(of: topic, level: level, look: .classic)
+            let padding = MapLook.named(.classic).style(for: level).padding.width
+            #expect(box.text.minX == padding, "\(level): the title starts at the padding")
+            #expect(box.labels.map(\.minX).min() == padding, "\(level): so does each row of labels")
+            let picture = try #require(box.picture)
+            #expect(abs(picture.midX - box.size.width / 2) < 0.5, "\(level): the picture is centred")
+        }
+        let centre = measurer.box(of: topic, level: .centre, look: .classic)
+        #expect(abs(centre.text.midX - centre.size.width / 2) < 0.5, "the centre's title is centred")
+        #expect(centre.text.minX > MapLook.named(.classic).style(for: .centre).padding.width)
+    }
+
     @Test func aTitleWrapsAtThreeHundredAndTheCentresAtThreeSixty() {
         let measurer = TopicMeasurer()
         let long = titled(Array(repeating: "Ferry to the island at dawn", count: 8).joined(separator: " "))

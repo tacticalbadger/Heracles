@@ -194,6 +194,10 @@ extension MindMapController {
         // button in a bar does not take the keyboard, so nothing else says
         // so. It costs nothing when no other view holds anything.
         host?.mindMapWillBeUsed(self)
+        // A command from anywhere but the menu itself closes it: what it
+        // listed was for the map as it was. The menu closes before it
+        // performs what was chosen.
+        closeMenu()
         guard canPerform(command) else { return }
         switch command {
         case .zoomIn, .zoomOut, .actualSize, .zoomToFit:
@@ -210,14 +214,18 @@ extension MindMapController {
             // `change` makes what was typed a step of its own first.
             break
         case .marker, .label, .link, .picture:
-            // The panel takes the keyboard, which ends the typing. It is
-            // ended here, and a topic just made is kept even if empty:
-            // what the panel gives is for it.
-            finishTyping(removingEmptyNew: false)
+            // The panel takes the keyboard, which ends the typing. A topic
+            // just made with nothing in it lives while its panel is open,
+            // and goes if the panel gives it nothing.
+            closePanel()
+            if !holdNewTopicForPanel() { endTyping() }
             guard canPerform(command) else { return }
         default:
             // Everything else is done to the map with no caret in it.
-            endTyping()
+            let removed = finishTyping(removingEmptyNew: true)
+            // A boundary or a summary of a topic just made with nothing in
+            // it: the topic has gone, and there is nothing to go round.
+            if removed, command == .boundary || command == .summary { return }
             // Ending it may have taken away an empty topic that was selected.
             guard canPerform(command) else { return }
         }

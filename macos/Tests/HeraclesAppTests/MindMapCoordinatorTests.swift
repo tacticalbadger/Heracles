@@ -388,6 +388,23 @@ struct MindMapCoordinatorTests {
         #expect(await wait { (try? titles(under: "d", in: stored())) == ["Ferry"] })
     }
 
+    @Test func closingThePaneClosesTheMenuAndThePanel() async throws {
+        try saveElsewhere(treeMap)
+        show()
+        var shown: [NSViewController] = []
+        map.showPanel = { controller, _, _ in shown.append(controller) }
+        map.select(["b"])
+        map.perform(.label)
+        let field = try #require(shown.last as? MapLabelField)
+        map.openMenu()
+        coordinator.leave()
+        #expect(map.panelTargets == nil && map.menuItems == nil)
+        // What the closed panel hands over afterwards is nobody's.
+        field.field.stringValue = "late"
+        field.commit()
+        #expect(map.document.topics["b"]?.labels == [])
+    }
+
     @Test func closingThePaneSavesWhatWasBeingTyped() async throws {
         try saveElsewhere(treeMap)
         show()

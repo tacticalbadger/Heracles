@@ -180,6 +180,13 @@ final class MindMapController: NSObject {
     /// away at a click anywhere else. Tests put their own in its place.
     @ObservationIgnored var showPanel: (NSViewController, NSRect, NSView) -> Void = { _, _, _ in }
     @ObservationIgnored var popover: NSPopover?
+    /// The topics the panel that is open acts on, fixed when it opened:
+    /// what it hands over never goes to another selection. `nil` with no
+    /// panel open.
+    @ObservationIgnored var panelTargets: Set<String>?
+    /// A topic just made and still empty, kept with its step open while its
+    /// panel is: given something, it stays; given nothing, it goes.
+    @ObservationIgnored var panelTopic: String?
     /// Where the emoji chosen lately and the skin tone are kept, and the
     /// emoji there are: the app's own, unless a test says otherwise.
     @ObservationIgnored var emojiMemory = EmojiMemory.standard
@@ -231,6 +238,9 @@ final class MindMapController: NSObject {
             self?.canvas.needsDisplay = true
             self?.placeMenu()
         }
+        // The menu follows its topic as the map is scrolled, and goes
+        // when the topic goes out of sight.
+        viewport.moved = { [weak self] in self?.menuFollowsScroll() }
         viewport.resized = { [weak self] in
             guard let self else { return }
             // A scroll view lays out only the views it knows as its own.
@@ -251,6 +261,8 @@ final class MindMapController: NSObject {
         // the map that is going, which has been saved with it.
         stopTyping()
         closeMenu()
+        // A panel was for a topic of the map that is going.
+        closePanel()
         document = loaded
         history.clear()
         hasBegunStep = false
@@ -269,10 +281,15 @@ final class MindMapController: NSObject {
     func refresh(json: String) -> Bool {
         guard let loaded = MindMapDocument(json: json, newID: newID) else { return false }
         guard loaded != document else { return true }
+        closeMenu()
         document = loaded
         history.clear()
         hasBegunStep = false
         selection = selection.filter(isInDocument)
+        // The steps were forgotten: a topic held for its panel is no
+        // longer the last step, and the panel's topic may have gone.
+        panelTopic = nil
+        closePanelIfItsTopicsAreGone()
         if typing != nil {
             typingWasRefreshed()
         } else {
@@ -328,7 +345,10 @@ final class MindMapController: NSObject {
 
     /// The map was changed. Make everything else match, and say so.
     private func afterChange() {
-        selection = selection.filter(isInDocument)
+        let kept = selection.filter(isInDocument)
+        if kept != selection { closeMenu() }
+        selection = kept
+        closePanelIfItsTopicsAreGone()
         relayout()
         host?.mindMapDidChange(self)
     }
@@ -396,6 +416,9 @@ final class MindMapController: NSObject {
 
     var canUndo: Bool { history.canUndo }
     var canRedo: Bool { history.canRedo }
+    /// A step `beginStep` kept is still the last, with nothing kept or
+    /// undone since.
+    var isStepBegun: Bool { hasBegunStep }
 
     func undo() {
         guard isEditable else { return }
@@ -434,6 +457,8 @@ final class MindMapController: NSObject {
     func select(_ ids: Set<String>) {
         let present = ids.filter(isInDocument)
         guard present != selection else { return }
+        // The menu was for what was selected.
+        closeMenu()
         var changed = present.symmetricDifference(selection)
         // The ＋ shows only beside a topic selected alone, which may stay
         // selected while it comes or goes.

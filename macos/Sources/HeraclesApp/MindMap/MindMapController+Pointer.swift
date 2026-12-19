@@ -169,10 +169,11 @@ extension MindMapController {
         }
         // One click on a marker changes it or takes it away. A second
         // click of a double-click is the topic's, as anywhere else on it.
-        if clicks == 1, isEditable, !modifiers.contains(.shift), let index = box.markers.firstIndex(where: on),
-            topic.markers.indices.contains(index)
+        // Only a plain single click, on a topic that is already the only
+        // thing selected: any other click on a marker is one on its topic.
+        if clicks == 1, isEditable, modifiers.intersection([.shift, .command, .option, .control]).isEmpty, selection == [id],
+            let index = box.markers.firstIndex(where: on), topic.markers.indices.contains(index)
         {
-            select([id])
             showMarkerPicker(replacing: index, of: id, beside: box.markers[index].offsetBy(dx: frame.minX, dy: frame.minY))
             return
         }

@@ -167,7 +167,9 @@ final class MindMapCanvasView: NSView {
     override func resignFirstResponder() -> Bool {
         // A Space let go of somewhere else is never heard of here.
         controller?.isSpaceDown = false
-        return super.resignFirstResponder()
+        let resigned = super.resignFirstResponder()
+        if resigned { controller?.canvasLostKeyboard() }
+        return resigned
     }
 
     // The Edit menu's items arrive here by the chain of responders, while

@@ -4,104 +4,234 @@ import UniformTypeIdentifiers
 // The panels the menu's items show beside a topic: the emoji panel for a
 // marker, the fields for labels and a link, and the open panel for a
 // picture; and what each hands over, which is one step.
+//
+// A panel acts on the topics it was opened for, fixed then, and on nothing
+// else: it is closed with nothing done when one of them goes, when another
+// map is shown and when the pane goes. A topic just made and still empty
+// when its panel opens lives while the panel is open, with its step kept
+// open, so that what the panel gives it is the same step; when the panel
+// closes having given it nothing, it goes, as it would at Escape.
 extension MindMapController {
+    /// The biggest picture file read.
+    static let largestPictureFile = 64 * 1024 * 1024
+    /// The longest link a topic takes.
+    static let longestLink = 2_000
+
+    // MARK: Showing and closing
+
+    /// Show a panel for these topics beside a rectangle of the canvas.
+    private func showPanel(_ controller: NSViewController, for targets: Set<String>, beside rect: CGRect) {
+        panelTargets = targets
+        showPanel(controller, rect, canvas)
+    }
+
+    /// Take away the panel that is open, with nothing more done, and settle
+    /// a topic just made that waited for it.
+    func closePanel() {
+        let shown = popover
+        popover = nil
+        panelTargets = nil
+        shown?.close()
+        releasePanelTopic()
+    }
+
+    /// The default popover closed by itself: Escape, or a click elsewhere.
+    func popoverDidClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSPopover, closed === popover else { return }
+        closePanel()
+    }
+
+    /// A map changed or read in again: a panel for a topic that has gone
+    /// is closed, and does nothing.
+    func closePanelIfItsTopicsAreGone() {
+        if let held = panelTopic, document.topics[held] == nil {
+            panelTopic = nil
+            endStep()
+        }
+        guard let targets = panelTargets, !targets.allSatisfy({ document.topics[$0] != nil }) else { return }
+        closePanel()
+    }
+
+    /// A panel's topics, while it is still the panel open and every one of
+    /// them is still on the map. A panel closed already does nothing.
+    private func livePanelTargets(_ targets: Set<String>) -> Set<String>? {
+        guard isEditable, !targets.isEmpty, panelTargets == targets, targets.allSatisfy({ document.topics[$0] != nil })
+        else { return nil }
+        return targets
+    }
+
+    /// The caret is in a topic just made, in the step made for it, and it
+    /// has nothing yet: the typing ends and the topic is kept, selected,
+    /// with its step open until its panel closes. False otherwise, and
+    /// nothing is done.
+    func holdNewTopicForPanel() -> Bool {
+        guard let id = typing, typingIsNew, typingOwnsStep, isStepBegun, document.topics[id]?.hasNothing == true
+        else { return false }
+        stopTyping()
+        select([id])
+        panelTopic = id
+        return true
+    }
+
+    /// The panel closed: the topic that waited for it stays if it was
+    /// given something, and goes with its step if not.
+    private func releasePanelTopic() {
+        guard let id = panelTopic else { return }
+        panelTopic = nil
+        guard let topic = document.topics[id] else { return endStep() }
+        guard topic.hasNothing, isEditable else { return endStep() }
+        var previous: String?
+        if let at = layout.order.firstIndex(of: id) {
+            previous = at > 0 ? layout.order[at - 1] : topic.parent
+        }
+        if !revertStep() { changeWithinStep { $0.remove([id]) } }
+        select(previous.map { [$0] } ?? [])
+    }
+
+    /// Change the map for a panel: inside the step of the topic that waited
+    /// for it, or as a step of its own.
+    private func changeForPanel(_ work: (inout MindMapDocument) -> Void) {
+        if let held = panelTopic, document.topics[held] != nil, isStepBegun {
+            changeWithinStep(work)
+        } else {
+            change(work)
+        }
+    }
+
+    // MARK: Markers
+
     /// Give every topic of `ids` the emoji chosen, beside `rect` of the canvas.
     func showMarkerPicker(adding ids: Set<String>, beside rect: CGRect) {
         let picker = EmojiPickerController(purpose: .text, catalog: emojiCatalog, memory: emojiMemory) { [weak self] emoji in
             guard let self else { return }
+            if let emoji, let ids = livePanelTargets(ids) {
+                changeForPanel { $0.update(ids) { if !$0.markers.contains(emoji) { $0.markers.append(emoji) } } }
+            }
             closePanel()
-            guard let emoji else { return }
-            change { $0.update(ids) { if !$0.markers.contains(emoji) { $0.markers.append(emoji) } } }
         }
-        showPanel(picker, rect, canvas)
+        showPanel(picker, for: ids, beside: rect)
     }
 
     /// A click on a topic's marker: the picker, showing that marker, puts
     /// another in its place or takes it away.
     func showMarkerPicker(replacing index: Int, of id: String, beside rect: CGRect) {
         guard let markers = document.topics[id]?.markers, markers.indices.contains(index) else { return }
+        closePanel()
         let old = markers[index]
         let picker = EmojiPickerController(
             purpose: .text, current: old, canRemove: true, catalog: emojiCatalog, memory: emojiMemory
         ) { [weak self] emoji in
             guard let self else { return }
-            closePanel()
-            change { document in
-                document.update([id]) { topic in
-                    // The marker it was shown for, if it is still there.
-                    guard topic.markers.indices.contains(index), topic.markers[index] == old else { return }
-                    if let emoji, emoji == old || !topic.markers.contains(emoji) {
-                        topic.markers[index] = emoji
-                    } else {
-                        // Removed, or changed to one the topic has already.
-                        topic.markers.remove(at: index)
+            if livePanelTargets([id]) != nil {
+                change { document in
+                    document.update([id]) { topic in
+                        // The marker it was shown for, if it is still there.
+                        guard topic.markers.indices.contains(index), topic.markers[index] == old else { return }
+                        if let emoji, emoji == old || !topic.markers.contains(emoji) {
+                            topic.markers[index] = emoji
+                        } else {
+                            // Removed, or changed to one the topic has already.
+                            topic.markers.remove(at: index)
+                        }
                     }
                 }
             }
+            closePanel()
         }
-        showPanel(picker, rect, canvas)
+        showPanel(picker, for: [id], beside: rect)
     }
 
-    /// The labels of the first topic selected, with the map's labels
-    /// offered beneath.
+    // MARK: Labels
+
+    /// One topic selected: its labels, which what is handed over replaces.
+    /// Several: an empty field, whose labels are added to each topic's own.
+    /// The map's labels are offered beneath.
     func showLabelField() {
-        guard let first = selectedTopicsInOrder.first, let frame = layout.frames[first] else { return }
+        let topics = selectedTopicsInOrder
+        guard let first = topics.first, let frame = layout.frames[first] else { return }
+        let targets = Set(topics)
         let used = Set(document.topics.values.flatMap(\.labels))
         let offered = used.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        let field = MapLabelField(labels: document.topics[first]?.labels ?? [], offered: offered) { [weak self] text in
-            self?.closePanel()
-            self?.setLabels(text)
+        let shown = targets.count == 1 ? document.topics[first]?.labels ?? [] : []
+        let field = MapLabelField(labels: shown, offered: offered) { [weak self] text in
+            guard let self else { return }
+            if let targets = livePanelTargets(targets) { applyLabels(text, to: targets) }
+            closePanel()
         }
-        showPanel(field, frame, canvas)
+        showPanel(field, for: targets, beside: frame)
     }
 
-    /// What the label field hands over: split at commas, trimmed, with no
-    /// empties and no repeats, given to every topic selected, as one step.
+    /// What the label field hands over, for the topics selected.
     func setLabels(_ text: String) {
-        let topics = Set(selection.filter { document.topics[$0] != nil })
+        applyLabels(text, to: Set(selection.filter { document.topics[$0] != nil }))
+    }
+
+    /// Split at commas, trimmed, with no empties and no repeats, as one
+    /// step: for one topic, its labels; for several, added to each one's own.
+    private func applyLabels(_ text: String, to topics: Set<String>) {
         guard !topics.isEmpty else { return }
         var labels: [String] = []
         for part in text.split(separator: ",") {
             let label = part.trimmingCharacters(in: .whitespacesAndNewlines)
             if !label.isEmpty, !labels.contains(label) { labels.append(label) }
         }
-        change { $0.update(topics) { $0.labels = labels } }
+        let adding = topics.count > 1
+        changeForPanel { document in
+            document.update(topics) { topic in
+                topic.labels = adding ? topic.labels + labels.filter { !topic.labels.contains($0) } : labels
+            }
+        }
     }
+
+    // MARK: A link
 
     /// The link of the one topic selected, to change.
     func showLinkField() {
         guard let id = selectedTopic, let frame = layout.frames[id] else { return }
         let field = MapLinkField(address: document.topics[id]?.href ?? "") { [weak self] text in
-            guard let self, setLink(text) else { return false }
+            guard let self else { return false }
+            guard livePanelTargets([id]) != nil else {
+                closePanel()
+                return true
+            }
+            guard applyLink(text, to: id) else { return false }
             closePanel()
             return true
         }
-        showPanel(field, frame, canvas)
+        showPanel(field, for: [id], beside: frame)
     }
 
-    /// What the link field hands over, for the one topic selected: a web
-    /// or mail address, or a link to a note, as one step; nothing takes the
-    /// link away. False for anything else, which sets nothing.
+    /// What the link field hands over, for the one topic selected. False
+    /// for what is no link, which sets nothing.
     @discardableResult
     func setLink(_ text: String) -> Bool {
         guard isEditable, let id = selectedTopic else { return false }
+        return applyLink(text, to: id)
+    }
+
+    /// A web or mail address, or a link to a note, as one step; nothing
+    /// takes the link away. False for anything else, which sets nothing.
+    private func applyLink(_ text: String, to id: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            change { $0.update([id]) { $0.href = nil } }
+            changeForPanel { $0.update([id]) { $0.href = nil } }
             return true
         }
         guard let link = Self.topicLink(trimmed) else { return false }
-        change { $0.update([id]) { $0.href = link } }
+        changeForPanel { $0.update([id]) { $0.href = link } }
         return true
     }
 
     /// A link a topic can carry: an `http`, `https` or `mailto` address; a
     /// domain or a path with a dot in it and no scheme, which is taken to
     /// be `https`; or a link to a note, as Copy Link makes. `nil` for every
-    /// other scheme: a script, a file, data, or one nobody knows.
+    /// other scheme, a script, a file, data or one nobody knows, and for a
+    /// link longer than any address a person types.
     static func topicLink(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let clean = BlockEditorController.cleanAddress(trimmed), let url = URL(string: clean) else { return nil }
+        guard trimmed.count <= longestLink, let clean = BlockEditorController.cleanAddress(trimmed), clean.count <= longestLink,
+            let url = URL(string: clean)
+        else { return nil }
         // `https://` was put before it: only for what looks like a domain.
         if clean != trimmed { return trimmed.contains(".") && url.host?.isEmpty == false ? clean : nil }
         switch url.scheme?.lowercased() {
@@ -116,16 +246,30 @@ extension MindMapController {
         }
     }
 
-    /// Ask for a picture file for the one topic selected.
+    // MARK: A picture
+
+    /// Ask for a picture file for the one topic selected. The open panel is
+    /// this topic's panel while it is up.
     func choosePicture() {
         guard let id = selectedTopic else { return }
+        panelTargets = [id]
         choosePictureFile { [weak self] url in
-            guard let self, let url, let mime = BlockEditorController.imageType(of: url),
-                let data = try? Data(contentsOf: url), data.count <= 64 * 1024 * 1024, document.topics[id] != nil
-            else { return }
-            select([id])
-            setPicture(data, mime: mime)
+            guard let self else { return }
+            if let url, livePanelTargets([id]) != nil, let (data, mime) = Self.pictureFile(at: url) {
+                applyPicture(data, mime: mime, to: id)
+            }
+            closePanel()
         }
+    }
+
+    /// A picture file's bytes and kind, when it is a picture no bigger
+    /// than the largest read. Its size is asked before it is read.
+    static func pictureFile(at url: URL) -> (Data, String)? {
+        guard let mime = BlockEditorController.imageType(of: url),
+            let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= largestPictureFile,
+            let data = try? Data(contentsOf: url), data.count <= largestPictureFile
+        else { return nil }
+        return (data, mime)
     }
 
     func runPictureOpenPanel(_ done: @escaping @MainActor (URL?) -> Void) {
@@ -149,21 +293,16 @@ extension MindMapController {
     /// make it the one topic selected's, as one step. It is loaded for
     /// drawing as every picture is, and the map laid out again when it comes.
     func setPicture(_ data: Data, mime: String) {
-        guard isEditable, let id = selectedTopic,
-            let source = host?.editorHost?.editor(askingEditor, storeImage: data, mime: mime)
-        else { return }
+        guard isEditable, let id = selectedTopic else { return }
+        applyPicture(data, mime: mime, to: id)
+    }
+
+    private func applyPicture(_ data: Data, mime: String, to id: String) {
+        guard let source = host?.editorHost?.editor(askingEditor, storeImage: data, mime: mime) else { return }
         let image = JSONValue.object([
             "type": .string("image"), "attrs": .object(["src": .string(source), "alt": .null, "title": .null]),
         ])
-        change { $0.update([id]) { $0.image = image } }
-    }
-
-    // MARK: Panels
-
-    /// Take away the panel that `showPanel` put up.
-    func closePanel() {
-        popover?.close()
-        popover = nil
+        changeForPanel { $0.update([id]) { $0.image = image } }
     }
 }
 

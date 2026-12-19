@@ -25,6 +25,8 @@ extension MindMapController {
     /// topic just made in a step begun for it.
     func beginTyping(_ id: String, replacingWith text: String? = nil, at point: CGPoint? = nil, isNew: Bool = false) {
         guard isEditable, titleRect(of: id) != nil else { return }
+        // The keys are the title's now: a menu opened with no caret is not.
+        closeMenu()
         if typing != id {
             endTyping()
             // Ending one typing can take an empty topic away and change
@@ -189,7 +191,7 @@ extension MindMapController {
         }
         // The steps are settled before the keyboard is given back: taking
         // it can make the host read in another window's map.
-        let removing = wasNew && removingEmptyNew && ending.isEmpty && document.topics[id] != nil && isEditable
+        let removing = wasNew && removingEmptyNew && document.topics[id]?.hasNothing == true && isEditable
         if removing {
             // Undo afterwards must not bring the empty topic back.
             if !revertStep() { changeWithinStep { $0.remove([id]) } }
@@ -211,11 +213,13 @@ extension MindMapController {
         return false
     }
 
-    /// The document to store. A topic just made whose title is still empty
-    /// is left out: ending the typing would take it away, and a save made
-    /// while the caret rests in it must not keep what the map will not.
+    /// The document to store. A topic just made that still has nothing is
+    /// left out, whether the caret rests in it or its panel is open:
+    /// ending either would take it away, and a save made meanwhile must
+    /// not keep what the map will not.
     var jsonToSave: String {
-        guard let id = typing, typingIsNew, let topic = document.topics[id], topic.title.isEmpty else { return json }
+        let unsettled = typing.flatMap { typingIsNew ? $0 : nil } ?? panelTopic
+        guard let id = unsettled, let topic = document.topics[id], topic.hasNothing else { return json }
         var kept = document
         // A parent just made over a topic leaves that topic where it was.
         if document.childOrder[id]?.isEmpty == false {
@@ -402,7 +406,7 @@ extension MindMapController {
         guard let id = typing else { return canUndo }
         if typingUndoManager.canUndo || canUndo { return true }
         let now = title(of: id) ?? []
-        if typingIsNew, now.isEmpty, document.topics[id] != nil { return true }
+        if typingIsNew, document.topics[id]?.hasNothing == true { return true }
         return !typingOwnsStep && typingBefore != nil && now != typingStart
     }
 
@@ -518,7 +522,7 @@ extension MindMapController: NSTextViewDelegate {
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard textView === self.textView else { return false }
         // While the menu is open, the arrows, Return, Tab and Escape are its own.
-        if menu != nil, handleMenuCommand(commandSelector) { return true }
+        if menu?.slash != nil, handleMenuCommand(commandSelector) { return true }
         return command(commandSelector)
     }
 

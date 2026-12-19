@@ -153,7 +153,8 @@ struct MapLayoutTests {
         let line = try #require(layout.lines.first { $0.topic == "a" })
         #expect(line.kind == .elbow && line.growth == .down)
         #expect(line.points == [CGPoint(x: 0, y: 15), CGPoint(x: 0, y: 35), CGPoint(x: -96, y: 35), CGPoint(x: -96, y: 55)])
-        #expect(layout.toggles["c"] == CGPoint(x: 0, y: 28))
+        // The centre never folds, and has no fold dot.
+        #expect(layout.toggles["c"] == nil)
     }
 
     @Test func aListIndentsEachLevel() throws {
@@ -218,7 +219,121 @@ struct MapLayoutTests {
         #expect(layout.toggles["a"] == CGPoint(x: a.maxX + 13, y: a.midY))
         // Stored folded with nothing under it, `b` is a leaf.
         #expect(layout.toggles["b"] == nil)
-        #expect(Set(layout.toggles.keys) == ["c", "a"])
+        #expect(Set(layout.toggles.keys) == ["a"])
+    }
+
+    @Test func aTreeToASideNeverGrowsBackTowardItsParent() throws {
+        let map = try read(mapJSON([
+            #""id": "c""#, #""id": "r", "parent": "c", "side": "right""#,
+            #""id": "l", "parent": "c", "side": "left", "structure": "right""#, #""id": "l1", "parent": "l""#,
+            #""id": "l11", "parent": "l1""#, #""id": "l2", "parent": "l""#,
+            #""id": "r2", "parent": "c", "side": "right", "structure": "left""#, #""id": "r21", "parent": "r2""#,
+            #""id": "r22", "parent": "r2""#,
+        ]))
+        let layout = layOut(map)
+        let l = try #require(layout.frames["l"]), r2 = try #require(layout.frames["r2"])
+        #expect(layout.growth["l"] == .left && layout.growth["r2"] == .right)
+        for id in ["l1", "l2"] { #expect((layout.frames[id]?.maxX ?? .infinity) <= l.minX - 40, "\(id)") }
+        for id in ["r21", "r22"] { #expect((layout.frames[id]?.minX ?? -.infinity) >= r2.maxX + 40, "\(id)") }
+        let toL = try #require(layout.lines.first { $0.topic == "l" })
+        #expect(toL.points.last == CGPoint(x: l.maxX, y: l.midY))
+        try Self.expectClear(toL, of: ["l1", "l11", "l2"], in: layout)
+        let toR2 = try #require(layout.lines.first { $0.topic == "r2" })
+        #expect(toR2.points.last == CGPoint(x: r2.minX, y: r2.midY))
+        try Self.expectClear(toR2, of: ["r21", "r22"], in: layout)
+
+        // A tree to the right inside a list under a topic growing left.
+        let list = try read(mapJSON([
+            #""id": "c", "structure": "left""#, #""id": "a", "parent": "c", "structure": "tree""#,
+            #""id": "a1", "parent": "a", "structure": "right""#, #""id": "a11", "parent": "a1""#,
+            #""id": "a2", "parent": "a""#,
+        ]))
+        let listed = layOut(list)
+        let a = try #require(listed.frames["a"]), a1 = try #require(listed.frames["a1"])
+        let a11 = try #require(listed.frames["a11"])
+        #expect(a1.maxX == a.maxX - 22)
+        #expect(listed.growth["a1"] == .left && a11.maxX == a1.minX - 40)
+        let toA1 = try #require(listed.lines.first { $0.topic == "a1" })
+        #expect(toA1.points.last == CGPoint(x: a1.maxX, y: a1.midY))
+        try Self.expectClear(toA1, of: ["a11"], in: listed)
+    }
+
+    @Test func underAnOrgChartATreeGoesTheWayItSays() throws {
+        let map = try read(mapJSON([
+            #""id": "c", "structure": "org""#, #""id": "a", "parent": "c", "structure": "left""#,
+            #""id": "a1", "parent": "a""#, #""id": "b", "parent": "c", "structure": "right""#, #""id": "b1", "parent": "b""#,
+        ]))
+        let layout = layOut(map)
+        let a = try #require(layout.frames["a"]), a1 = try #require(layout.frames["a1"])
+        let b = try #require(layout.frames["b"]), b1 = try #require(layout.frames["b1"])
+        #expect(layout.growth["a"] == .left && a1.maxX == a.minX - 40)
+        #expect(layout.growth["b"] == .right && b1.minX == b.maxX + 40)
+        #expect(layout.lines.first { $0.topic == "a" }?.points.last == CGPoint(x: a.midX, y: a.minY))
+        #expect(layout.lines.first { $0.topic == "a1" }?.points.first == CGPoint(x: a.minX, y: a.midY))
+    }
+
+    // MARK: Fold dots
+
+    @Test func aFoldedOrgChartInAColumnKeepsItsDotOffTheNextSibling() throws {
+        let map = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c", "structure": "org", "folded": true"#,
+            #""id": "a1", "parent": "a""#, #""id": "b", "parent": "c""#,
+        ]))
+        let layout = layOut(map)
+        let a = try #require(layout.frames["a"]), b = try #require(layout.frames["b"])
+        let dot = try #require(layout.toggles["a"])
+        #expect(dot == CGPoint(x: a.midX, y: a.maxY + 13))
+        #expect(b.minY >= a.maxY + 20 + 18)
+        try Self.expectDotClear("a", in: layout, of: map)
+    }
+
+    @Test func aDotInAnOrgRowKeepsOffTheNextSibling() throws {
+        let folded = try read(mapJSON([
+            #""id": "c", "structure": "org""#, #""id": "a", "parent": "c", "structure": "right", "folded": true"#,
+            #""id": "a1", "parent": "a""#, #""id": "b", "parent": "c""#,
+        ]))
+        let layout = layOut(folded)
+        let a = try #require(layout.frames["a"]), b = try #require(layout.frames["b"])
+        #expect(b.minX >= a.maxX + 20 + 16)
+        try Self.expectDotClear("a", in: layout, of: folded)
+
+        // A list whose children are narrower than it.
+        let list = try read(mapJSON([
+            #""id": "c", "structure": "org""#, #""id": "a", "parent": "c", "structure": "tree""#,
+            #""id": "a1", "parent": "a""#, #""id": "b", "parent": "c""#,
+        ]))
+        let listed = MapLayout.make(list) { id in CGSize(width: id == "a1" ? 20 : 80, height: 30) }
+        let la = try #require(listed.frames["a"]), lb = try #require(listed.frames["b"])
+        #expect(lb.minX >= la.maxX + 20 + 16)
+        try Self.expectDotClear("a", in: listed, of: list)
+    }
+
+    @Test func aFoldedTopicKeepsItsDotOffASummarysBracket() throws {
+        let counter = Counter()
+        var map = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c", "folded": true"#,
+            #""id": "a1", "parent": "a""#, #""id": "b", "parent": "c""#,
+        ]))
+        let added = map.addSummary(of: ["a", "b"], newID: counter.next)
+        let s = try #require(added)
+        let layout = layOut(map)
+        let a = try #require(layout.frames["a"]), brace = try #require(layout.braces[s])
+        #expect(brace.from.x >= a.maxX + 20)
+        try Self.expectDotClear("a", in: layout, of: map)
+    }
+
+    @Test func aFoldedTopicKeepsItsDotOffABoundarysEdge() throws {
+        let counter = Counter()
+        var map = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c", "folded": true"#,
+            #""id": "a1", "parent": "a""#, #""id": "b", "parent": "c""#,
+        ]))
+        let added = map.addBoundary(around: ["a"], newID: counter.next)
+        let id = try #require(added)
+        let layout = layOut(map)
+        let a = try #require(layout.frames["a"]), frame = try #require(layout.boundaries[id])
+        #expect(frame.maxX == a.maxX + 20 + 10)
+        try Self.expectDotClear("a", in: layout, of: map)
     }
 
     // MARK: Groups
@@ -377,6 +492,104 @@ struct MapLayoutTests {
 
     // MARK: Helpers
 
+    /// Whether the segment from one point to another passes through the
+    /// inside of a rect, clipped as Liang and Barsky do.
+    private static func crosses(_ from: CGPoint, _ to: CGPoint, _ rect: CGRect) -> Bool {
+        let inside = rect.insetBy(dx: 0.001, dy: 0.001)
+        guard !inside.isNull, !inside.isEmpty else { return false }
+        let dx = to.x - from.x, dy = to.y - from.y
+        var low: CGFloat = 0, high: CGFloat = 1
+        for (p, q) in [(-dx, from.x - inside.minX), (dx, inside.maxX - from.x),
+                       (-dy, from.y - inside.minY), (dy, inside.maxY - from.y)] {
+            if p == 0 {
+                if q < 0 { return false }
+            } else {
+                let t = q / p
+                if p < 0 { low = max(low, t) } else { high = min(high, t) }
+                if low > high { return false }
+            }
+        }
+        return true
+    }
+
+    /// A point within half a point of a rect's edge.
+    private static func onEdge(_ point: CGPoint, of rect: CGRect) -> Bool {
+        rect.insetBy(dx: -0.5, dy: -0.5).contains(point) && !rect.insetBy(dx: 0.5, dy: 0.5).contains(point)
+    }
+
+    private static func strictlyOverlap(_ one: CGRect, _ other: CGRect) -> Bool {
+        let shared = one.intersection(other)
+        return !shared.isNull && shared.width > 0.001 && shared.height > 0.001
+    }
+
+    /// The topic at the root of the tree a topic is in: the centre or a
+    /// floating topic. Floating trees may lie over anything, so a dot is
+    /// held clear only of what is in its own tree.
+    private static func tree(of id: String, in map: MindMapDocument) -> String {
+        map.ancestors(of: id).last ?? id
+    }
+
+    /// What a topic's fold dot touches that it must not: a showing topic's
+    /// frame, its own too; a boundary's edge, within half its padding either
+    /// side; a summary's bracket; another dot.
+    private static func dotProblems(_ id: String, in layout: MapLayout, of map: MindMapDocument) -> [String] {
+        guard let middle = layout.toggles[id] else { return ["\(id) has no dot"] }
+        let radius = MapMetrics.standard.foldDotRadius
+        let dot = CGRect(x: middle.x - radius, y: middle.y - radius, width: 2 * radius, height: 2 * radius)
+        let root = tree(of: id, in: map)
+        var problems: [String] = []
+        for (other, frame) in layout.frames where tree(of: other, in: map) == root && strictlyOverlap(dot, frame) {
+            problems.append("the dot of \(id) is on \(other)")
+        }
+        let band = MapMetrics.standard.boundaryPadding / 2
+        for boundary in map.boundaries {
+            guard let frame = layout.boundaries[boundary.id], let first = boundary.topics.first,
+                tree(of: first, in: map) == root
+            else { continue }
+            let meets = strictlyOverlap(dot, frame.insetBy(dx: -band, dy: -band))
+            if meets && !frame.insetBy(dx: band, dy: band).contains(dot) {
+                problems.append("the dot of \(id) is on the edge of \(boundary.id)")
+            }
+        }
+        let width = MapMetrics.standard.bracketWidth
+        for (summary, brace) in layout.braces where tree(of: summary, in: map) == root {
+            var box = CGRect(x: min(brace.from.x, brace.to.x), y: min(brace.from.y, brace.to.y),
+                             width: abs(brace.to.x - brace.from.x), height: abs(brace.to.y - brace.from.y))
+            switch brace.growth {
+            case .right: box.size.width = width
+            case .left: box.origin.x -= width; box.size.width = width
+            case .down: box.size.height = width
+            case .up: box.origin.y -= width; box.size.height = width
+            }
+            if strictlyOverlap(dot, box) { problems.append("the dot of \(id) is on the bracket of \(summary)") }
+        }
+        for (other, point) in layout.toggles where other != id && tree(of: other, in: map) == root {
+            if hypot(point.x - middle.x, point.y - middle.y) < 2 * radius - 0.001 {
+                problems.append("the dot of \(id) is on the dot of \(other)")
+            }
+        }
+        return problems
+    }
+
+    private static func expectDotClear(_ id: String, in layout: MapLayout, of map: MindMapDocument) throws {
+        let problems = dotProblems(id, in: layout, of: map)
+        #expect(problems.isEmpty, "\(problems)")
+    }
+
+    /// No point of a line's segments lies inside any of these topics' frames.
+    private static func expectClear(_ line: MapLine, of ids: [String], in layout: MapLayout) throws {
+        for id in ids {
+            let frame = try #require(layout.frames[id])
+            for (from, to) in zip(line.points, line.points.dropFirst()) {
+                for step in 0...100 {
+                    let t = CGFloat(step) / 100
+                    let point = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+                    #expect(!frame.insetBy(dx: 0.001, dy: 0.001).contains(point), "the line to \(line.topic ?? "") crosses \(id)")
+                }
+            }
+        }
+    }
+
     /// What every layout of any map must be.
     private static func check(_ layout: MapLayout, of map: MindMapDocument, sizes: [String: CGSize],
                               asked: [String: Int], seed: UInt64) {
@@ -397,6 +610,41 @@ struct MapLayoutTests {
         #expect(layout.lines.allSatisfy { $0.points.allSatisfy(finite) }, "seed \(seed): a line is not finite")
         #expect(layout.braces.values.allSatisfy { finite($0.from) && finite($0.to) }, "seed \(seed): a brace")
         #expect(layout.toggles.values.allSatisfy(finite), "seed \(seed): a toggle is not finite")
+        #expect(layout.toggles[map.rootID] == nil, "seed \(seed): the centre has a fold dot")
+        for id in layout.toggles.keys {
+            for problem in Self.dotProblems(id, in: layout, of: map) {
+                Issue.record("seed \(seed): \(problem)")
+            }
+        }
+        for line in layout.lines {
+            guard let topic = line.topic, let first = line.points.first, let last = line.points.last,
+                let to = layout.frames[topic], let parent = map.topic(topic)?.parent, let from = layout.frames[parent]
+            else {
+                Issue.record("seed \(seed): a line to nothing: \(line)")
+                continue
+            }
+            #expect(Self.onEdge(first, of: from), "seed \(seed): the line to \(topic) leaves \(parent) off its edge")
+            #expect(Self.onEdge(last, of: to), "seed \(seed): the line to \(topic) arrives off its edge")
+            // It runs the way it leaves, so a branch never grows back
+            // across the line to it.
+            let onward: Bool
+            switch line.growth {
+            case .right: onward = last.x > first.x
+            case .left: onward = last.x < first.x
+            case .down: onward = last.y > first.y
+            case .up: onward = last.y < first.y
+            }
+            #expect(onward, "seed \(seed): the line to \(topic) runs back toward \(parent)")
+            // A branch that grows to a side keeps its children clear of
+            // the line to it. (An org chart's row in a column can lie
+            // under the straight segment, which the drawer bends.)
+            guard layout.growth[topic] == .right || layout.growth[topic] == .left else { continue }
+            for below in map.descendants(of: topic) {
+                guard let frame = layout.frames[below] else { continue }
+                let crosses = zip(line.points, line.points.dropFirst()).contains { Self.crosses($0, $1, frame) }
+                #expect(!crosses, "seed \(seed): the line to \(topic) crosses \(below), under it")
+            }
+        }
 
         let bounds = layout.bounds ?? .null
         #expect(finite(bounds), "seed \(seed): the bounds")

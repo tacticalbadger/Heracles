@@ -96,10 +96,11 @@ extension MapLayout {
     /// the column's height: 40 off and 10 apart, or for the centre's main
     /// topics 56 off and 18 apart. Growing left is growing right mirrored.
     struct SideTreeShape: Shape {
-        var growth: MapGrowth
+        var direction: Direction
+        var growth: MapGrowth { direction.growth }
         var lanes: Int { 1 }
 
-        func direction(ofLane lane: Int) -> MapGrowth { growth }
+        func direction(ofLane lane: Int) -> Direction { direction }
 
         func stacking(ofLane lane: Int, _ context: ShapeContext) -> Stacking {
             Stacking(gap: context.isCentre ? context.metrics.mainTopicGap : context.metrics.siblingGap, away: growth)
@@ -135,10 +136,10 @@ extension MapLayout {
         var growth: MapGrowth { .right }
         var lanes: Int { 2 }
 
-        func direction(ofLane lane: Int) -> MapGrowth { lane == 0 ? .right : .left }
+        func direction(ofLane lane: Int) -> Direction { lane == 0 ? .right : .left }
 
         func stacking(ofLane lane: Int, _ context: ShapeContext) -> Stacking {
-            SideTreeShape(growth: direction(ofLane: lane)).stacking(ofLane: 0, context)
+            SideTreeShape(direction: direction(ofLane: lane)).stacking(ofLane: 0, context)
         }
 
         func arrange(own: CGSize, lanes: [[CGSize]], _ context: ShapeContext) -> Arrangement {
@@ -160,7 +161,7 @@ extension MapLayout {
         }
 
         func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine {
-            MapLayout.sideCurve(from: parent, to: child, child: id, growth: direction(ofLane: lane))
+            MapLayout.sideCurve(from: parent, to: child, child: id, growth: direction(ofLane: lane).growth)
         }
     }
 
@@ -170,11 +171,11 @@ extension MapLayout {
     struct OrgChartShape: Shape {
         /// The way the children carry on, right or left, for a shape of
         /// their own that grows to a side.
-        var direction: MapGrowth
+        var direction: Direction
         var growth: MapGrowth { .down }
         var lanes: Int { 1 }
 
-        func direction(ofLane lane: Int) -> MapGrowth { direction }
+        func direction(ofLane lane: Int) -> Direction { direction }
 
         func stacking(ofLane lane: Int, _ context: ShapeContext) -> Stacking {
             Stacking(gap: context.metrics.orgSiblingGap, away: .down)
@@ -207,14 +208,14 @@ extension MapLayout {
     /// leading edge and across to each child. Under a topic growing left
     /// the leading edge is the right one.
     struct ListShape: Shape {
-        var direction: MapGrowth
-        var growth: MapGrowth { direction }
+        var direction: Direction
+        var growth: MapGrowth { direction.growth }
         var lanes: Int { 1 }
 
-        func direction(ofLane lane: Int) -> MapGrowth { direction }
+        func direction(ofLane lane: Int) -> Direction { direction }
 
         func stacking(ofLane lane: Int, _ context: ShapeContext) -> Stacking {
-            Stacking(gap: context.metrics.listRowGap, away: direction)
+            Stacking(gap: context.metrics.listRowGap, away: direction.growth)
         }
 
         func arrange(own: CGSize, lanes: [[CGSize]], _ context: ShapeContext) -> Arrangement {
@@ -233,7 +234,9 @@ extension MapLayout {
         }
 
         func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine {
-            let inset = context.metrics.listIndent / 2
+            // Half the indent in, or the middle of a topic narrower than
+            // the indent, so that the line always leaves the topic itself.
+            let inset = min(context.metrics.listIndent / 2, parent.width / 2)
             let x = direction == .left ? parent.maxX - inset : parent.minX + inset
             let end = direction == .left ? child.maxX : child.minX
             return MapLine(topic: id, kind: .elbow, points: [

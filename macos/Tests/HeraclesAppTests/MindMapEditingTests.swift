@@ -521,7 +521,9 @@ struct MindMapEditingTests {
     @Test func movingTheOnlyTopicOfASummaryRemovesTheSummaryAndKeepsItsTopicAsAChild() throws {
         var map = try read(mapJSON([#""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "b", "parent": "c""#,
                                     #""id": "s", "parent": "c", "summary": ["a"]"#, #""id": "s1", "parent": "s""#]))
-        let moved = map.move(["a"], to: .child(of: "b", at: nil, side: nil))
+        // Moved under a parent the summary would go with it; floating, it
+        // has no siblings to sum up.
+        let moved = map.move(["a"], to: .floating(.zero))
         #expect(moved)
         #expect(map.topic("s")?.summary == nil)
         #expect(map.children(of: "c") == ["s", "b"], "where it lay, after what it summed up")
@@ -771,6 +773,88 @@ struct MindMapEditingTests {
         #expect(map.depth(of: "f1") == 100)
     }
 
+    @Test func aSummaryThatWouldGoWithItsTopicsPastTheLimitStopsTheMove() throws {
+        var chain = [#""id": "t0", "structure": "right""#]
+        for index in 1...99 { chain.append(#""id": "t\#(index)", "parent": "t\#(index - 1)""#) }
+        chain += [#""id": "f", "x": 0, "y": 0"#, #""id": "x", "parent": "f""#,
+                  #""id": "sx", "parent": "f", "summary": ["x"]"#, #""id": "sx1", "parent": "sx""#]
+        var map = try read(mapJSON(chain))
+        let before = map
+        // `x` alone would lie at 100, but the summary's own child at 101.
+        let moved = map.move(["x"], to: .child(of: "t99", at: nil, side: nil))
+        #expect(!moved)
+        #expect(map == before)
+    }
+
+    // MARK: A group whose topics are all moved
+
+    /// A centre `c` of one side with `a`, `b`, `c2` and `d` under it, and
+    /// other nodes after.
+    private static func row(_ extra: [String] = [], _ others: [String] = []) -> String {
+        mapJSON([#""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "b", "parent": "c""#,
+                 #""id": "c2", "parent": "c""#, #""id": "d", "parent": "c""#] + extra, others)
+    }
+
+    @Test func aBoundaryRoundOneTopicStaysWhenItIsShifted() throws {
+        var map = try read(Self.row([], [boundaryJSON("g", ["b"])]))
+        map.shift("b", by: 1)
+        #expect(map.children(of: "c") == ["a", "c2", "b", "d"])
+        #expect(map.boundaries == [MapBoundary(id: "g", topics: ["b"])])
+        map.shift("b", by: -2)
+        #expect(map.boundaries == [MapBoundary(id: "g", topics: ["b"])])
+    }
+
+    @Test func aBoundaryRoundOneTopicGoesWithItToAnotherParent() throws {
+        var map = try read(Self.row([], [boundaryJSON("g", ["b"])]))
+        let moved = map.move(["b"], to: .child(of: "d", at: nil, side: nil))
+        #expect(moved)
+        #expect(map.children(of: "d") == ["b"])
+        #expect(map.boundaries == [MapBoundary(id: "g", topics: ["b"])])
+    }
+
+    @Test func aSummaryOfTwoGoesWithThemAndItsTopicIsReparented() throws {
+        var map = try read(Self.row([#""id": "s", "parent": "c", "summary": ["a", "b"]"#, #""id": "s1", "parent": "s""#]))
+        let moved = map.move(["a", "b"], to: .child(of: "d", at: nil, side: nil))
+        #expect(moved)
+        #expect(map.children(of: "c") == ["c2", "d"])
+        #expect(map.summaries(of: "c") == [])
+        #expect(map.children(of: "d") == ["a", "b"])
+        #expect(map.summaries(of: "d") == ["s"])
+        #expect(map.topic("s")?.parent == "d")
+        #expect(map.topic("s")?.summary == ["a", "b"])
+        #expect(map.children(of: "s") == ["s1"])
+    }
+
+    @Test func movingAllOfAGroupToFloatDropsTheBoundaryAndLeavesTheSummarysTopicBehindAsOrdinary() throws {
+        var map = try read(Self.row([#""id": "s", "parent": "c", "summary": ["a", "b"]"#, #""id": "s1", "parent": "s""#],
+                                    [boundaryJSON("g", ["a", "b"])]))
+        let moved = map.move(["a", "b"], to: .floating(CGPoint(x: 10, y: 10)))
+        #expect(moved)
+        #expect(map.floating == ["a", "b"])
+        #expect(map.boundaries.isEmpty)
+        #expect(map.topic("s")?.summary == nil)
+        #expect(map.topic("s")?.parent == "c")
+        #expect(map.children(of: "c") == ["s", "c2", "d"])
+        #expect(map.children(of: "s") == ["s1"])
+    }
+
+    @Test func movingOnlySomeOfAGroupStillTakesThemOutOfIt() throws {
+        var map = try read(Self.row([#""id": "s", "parent": "c", "summary": ["a", "b", "c2"]"#],
+                                    [boundaryJSON("g", ["a", "b", "c2"])]))
+        let moved = map.move(["a", "b"], to: .child(of: "d", at: nil, side: nil))
+        #expect(moved)
+        #expect(map.boundaries == [MapBoundary(id: "g", topics: ["c2"])])
+        #expect(map.topic("s")?.summary == ["c2"])
+        #expect(map.topic("s")?.parent == "c")
+    }
+
+    @Test func indentingTheOnlyTopicOfABoundaryKeepsItsBoundary() throws {
+        var map = try read(Self.row([], [boundaryJSON("g", ["b"])]))
+        map.indent("b")
+        #expect(map.children(of: "a") == ["b"])
+        #expect(map.boundaries == [MapBoundary(id: "g", topics: ["b"])])
+    }
+
     @Test func aWideBranchIsMovedAndCopiedQuickly() throws {
         let counter = Counter()
         var topics = [#""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "b", "parent": "c""#]
@@ -858,7 +942,16 @@ struct MindMapEditingTests {
         case 8, 9:
             let ids = some()
             let to = place(for: ids)
-            map.move(ids, to: to)
+            let roots = Set(map.roots(of: ids.subtracting([map.rootID])))
+            let wholly = map.boundaries.filter { !$0.topics.isEmpty && $0.topics.allSatisfy(roots.contains) }
+            let moved = map.move(ids, to: to)
+            if moved, case .child = to {
+                for boundary in wholly {
+                    let after = map.boundaries.first { $0.id == boundary.id }
+                    #expect(after.map { Set(boundary.topics).isSubset(of: $0.topics) } == true,
+                            "a boundary goes with its topics when all of them are moved")
+                }
+            }
             return "move \(ids.sorted()) to \(to)"
         case 10:
             let id = any()

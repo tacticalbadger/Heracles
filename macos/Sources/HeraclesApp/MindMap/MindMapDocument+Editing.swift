@@ -244,7 +244,11 @@ extension MindMapDocument {
     @discardableResult
     mutating func move(_ ids: Set<String>, to place: MapPlace) -> Bool {
         let roots = roots(of: ids.subtracting([rootID]))
-        guard !roots.isEmpty, fits(roots.map { height(of: $0) }, at: place, outside: Set(roots)) else { return false }
+        // A summary all of whose topics are moved goes with them, and so is
+        // measured and kept out of the way as they are.
+        var going = roots
+        if case .child = place { going += summariesGoingWith(Set(roots)) }
+        guard !roots.isEmpty, fits(going.map { height(of: $0) }, at: place, outside: Set(going)) else { return false }
         relocate(roots, to: place)
         makeWhole()
         return true
@@ -269,7 +273,8 @@ extension MindMapDocument {
         let run = run(of: id)
         guard let at = run.firstIndex(of: id), at > 0 else { return }
         let before = run[at - 1]
-        guard depth(of: before) + 1 + height(of: id) <= Self.depthLimit else { return }
+        let highest = ([id] + summariesGoingWith([id])).map { height(of: $0) }.max() ?? 0
+        guard depth(of: before) + 1 + highest <= Self.depthLimit else { return }
         relocate([id], to: .child(of: before, at: nil, side: nil))
         topics[before]?.folded = false
         makeWhole()
@@ -499,11 +504,33 @@ extension MindMapDocument {
         }
     }
 
-    /// Move branches, by the design's rule for runs: each is first taken out
-    /// of every boundary and summary it is in, and once it is put down it
-    /// is put back in each of those where it lies next to a topic of that
-    /// one, whether one that stayed or one moved with it. Making the map
-    /// whole afterwards takes in what lies between two members.
+    /// The topics of the summaries that sum up only topics among `moving`,
+    /// and are not moving themselves, in their parents' order. Moved under
+    /// a parent, these go with what they sum up.
+    private func summariesGoingWith(_ moving: Set<String>) -> [String] {
+        var parents: [String] = []
+        var seen = Set<String>()
+        for id in moving.sorted() {
+            if let parent = topics[id]?.parent, seen.insert(parent).inserted { parents.append(parent) }
+        }
+        return parents.flatMap { parent in
+            summaries(of: parent).filter { id in
+                guard !moving.contains(id), let names = topics[id]?.summary, !names.isEmpty else { return false }
+                return names.allSatisfy(moving.contains)
+            }
+        }
+    }
+
+    /// Move branches, by the design's rule for runs. A boundary or a summary
+    /// all of whose topics are moved goes with them: a boundary keeps its
+    /// names, and a summary's topic is moved to their new parent with what
+    /// is under it. Floating, they have no siblings to be round, and so the
+    /// boundary is removed and the summary's topic stays where it was, an
+    /// ordinary one. Of a group only some of whose topics are moved, each is
+    /// first taken out, and once it is put down it is put back where it lies
+    /// next to a topic of that one, whether one that stayed or one moved
+    /// with it. Making the map whole afterwards takes in what lies between
+    /// two members.
     private mutating func relocate(_ roots: [String], to place: MapPlace) {
         let moving = Set(roots)
         if case .child(rootID, _, _) = place {
@@ -511,10 +538,18 @@ extension MindMapDocument {
         } else if roots.contains(where: isMain) {
             pinMainSides()
         }
+        var floats = false
+        if case .floating = place { floats = true }
+        let travelling = floats ? [] : summariesGoingWith(moving)
 
         var groupsOf: [String: [MapGroup]] = [:]
         var movedMembers: [MapGroup: Set<String>] = [:]
         for index in boundaries.indices where boundaries[index].topics.contains(where: moving.contains) {
+            // Left with no names, making the map whole removes it.
+            if boundaries[index].topics.allSatisfy(moving.contains) {
+                if floats { boundaries[index].topics = [] }
+                continue
+            }
             for name in boundaries[index].topics where moving.contains(name) {
                 groupsOf[name, default: []].append(.boundary(index))
                 movedMembers[.boundary(index), default: []].insert(name)
@@ -523,6 +558,11 @@ extension MindMapDocument {
         }
         for (id, topic) in topics where !moving.contains(id) {
             guard let names = topic.summary, names.contains(where: moving.contains) else { continue }
+            // Left with no names, making the map whole makes it ordinary.
+            if names.allSatisfy(moving.contains) {
+                if floats { topics[id]?.summary = [] }
+                continue
+            }
             for name in names where moving.contains(name) {
                 groupsOf[name, default: []].append(.summary(id))
                 movedMembers[.summary(id), default: []].insert(name)
@@ -547,7 +587,16 @@ extension MindMapDocument {
         }
         put(roots, at: place, sides: sides)
 
-        guard !groupsOf.isEmpty, case .child(let parent, _, _) = place else { return }
+        guard case .child(let parent, _, _) = place else { return }
+        for id in travelling {
+            guard let old = topics[id]?.parent, old != parent else { continue }
+            childOrder[old] = childOrder[old]?.filter { $0 != id }
+            topics[id]?.parent = parent
+            topics[id]?.side = nil
+            childOrder[parent, default: []].append(id)
+        }
+
+        guard !groupsOf.isEmpty else { return }
         let mainSides = parent == rootID ? self.mainSides : [:]
         var before: [String: String] = [:]
         var after: [String: String] = [:]

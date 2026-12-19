@@ -399,6 +399,121 @@ struct MindMapNoteSheetTests {
         return done()
     }
 
+    /// Wait until what was put on the main queue before now has run: the
+    /// check of where the keyboard went is made one turn after it moved.
+    private func settle() async -> Bool {
+        var ran = false
+        DispatchQueue.main.async { ran = true }
+        return await wait { ran }
+    }
+
+    /// A plain text view elsewhere in the map's window, to take the keyboard.
+    private func elsewhere(in harness: MapHarness) -> NSTextView {
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        harness.window.contentView?.addSubview(view)
+        return view
+    }
+
+    @Test func theKeyboardGoingElsewhereInTheWindowClosesTheNote() async throws {
+        let harness = openOnB()
+        let map = harness.map
+        let other = elsewhere(in: harness)
+        // Nothing typed: it closes, and is no step.
+        harness.window.makeFirstResponder(other)
+        #expect(await wait { map.noteSheet == nil })
+        #expect(!map.canUndo)
+        #expect(harness.window.firstResponder === other, "the keyboard stays where it went")
+        // Typed in: one step.
+        map.select(["b"])
+        map.perform(.note)
+        harness.typeInNote("Ring")
+        harness.pressInNote(returnKey)
+        harness.typeInNote("first")
+        harness.window.makeFirstResponder(other)
+        #expect(await wait { map.noteSheet == nil })
+        #expect(harness.window.firstResponder === other)
+        #expect(harness.noteText("b") == "Ring\nfirst")
+        map.undo()
+        #expect(map.document.topics["b"]?.note == [] && !map.canUndo, "one step")
+    }
+
+    @Test func aTopicJustMadeWithAnEmptyNoteGoesWhenTheKeyboardGoesElsewhere() async throws {
+        let harness = MapHarness(treeMap)
+        let map = harness.map
+        let other = elsewhere(in: harness)
+        map.select(["b"])
+        harness.key(48, "\t")
+        let made = try #require(map.typing)
+        harness.type("/note")
+        harness.press(returnKey)
+        #expect(map.noteSheet?.topicID == made)
+        harness.window.makeFirstResponder(other)
+        #expect(await wait { map.noteSheet == nil })
+        #expect(map.document.topics[made] == nil && !map.canUndo)
+        #expect(harness.window.firstResponder === other)
+    }
+
+    @Test func theKeyboardMovingInsideTheNoteOrItsLayerClosesNothing() async throws {
+        let harness = openOnB()
+        let map = harness.map
+        let sheet = try #require(map.noteSheet)
+        harness.typeInNote("one")
+        harness.pressInNote(returnKey)
+        harness.typeInNote("two")
+        // Between two blocks of the note.
+        let first = try #require(sheet.editor.document.blocks.first?.id)
+        sheet.editor.select(.caret(first, 0))
+        #expect(harness.inNote === sheet.editor.page.textView(for: first))
+        #expect(await settle())
+        #expect(map.noteSheet === sheet)
+        // A block turned into another kind swaps its text view.
+        harness.typeInNote("# ")
+        #expect(await settle())
+        #expect(map.noteSheet === sheet)
+        // A field in the floating layer, as the editor's own may be.
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        map.floatingView.addSubview(field)
+        harness.window.makeFirstResponder(field)
+        #expect(await settle())
+        #expect(map.noteSheet === sheet)
+        field.removeFromSuperview()
+        // The window holding the keyboard for an instant, and the note's
+        // text taking it back.
+        sheet.editor.select(.caret(first, 0))
+        harness.window.makeFirstResponder(nil)
+        sheet.editor.select(.caret(first, 0))
+        #expect(await settle())
+        #expect(map.noteSheet === sheet)
+        // The window losing key: another app, or a panel of its own.
+        harness.window.resignKey()
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: harness.window)
+        #expect(await settle())
+        #expect(map.noteSheet === sheet && harness.inNote != nil)
+        // The window left holding the keyboard is outside.
+        harness.window.makeFirstResponder(nil)
+        #expect(await wait { map.noteSheet == nil })
+    }
+
+    @Test func theNoteSignIsASwitch() async throws {
+        let harness = MapHarness(withNotes(["a": "Ferry at nine", "b": "Ring first"]))
+        let map = harness.map
+        map.select(["a"])
+        map.perform(.note)
+        // Another topic's sign moves the sheet.
+        harness.click(try harness.middle(of: \.noteSign, in: "b"))
+        #expect(map.noteSheet?.topicID == "b")
+        // The open note's own sign closes it, and it stays closed.
+        harness.click(try harness.middle(of: \.noteSign, in: "b"))
+        #expect(map.noteSheet == nil)
+        #expect(await settle())
+        #expect(map.noteSheet == nil)
+        #expect(map.selection == ["b"])
+        #expect(harness.window.firstResponder === map.canvas)
+        // And again opens it.
+        harness.click(try harness.middle(of: \.noteSign, in: "b"))
+        #expect(map.noteSheet?.topicID == "b")
+    }
+
     @Test func aLongNoteScrollsInsideASheetNoTallerThanFourTwenty() throws {
         let harness = MapHarness(treeMap, height: 1_200)
         let map = harness.map

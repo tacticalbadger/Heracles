@@ -216,6 +216,8 @@ final class MindMapController: NSObject {
     /// Whether the topic of the note open has gone out of sight is to be
     /// asked once the scroll or zoom in hand is over.
     @ObservationIgnored var isNoteSightCheckDue = false
+    /// Watches where the keyboard is in the note's window while it is open.
+    @ObservationIgnored var noteKeyboardWatch: NSKeyValueObservation?
 
     @ObservationIgnored private var history = History<MindMapDocument>()
     /// The last step kept is one `beginStep` kept, and nothing has been

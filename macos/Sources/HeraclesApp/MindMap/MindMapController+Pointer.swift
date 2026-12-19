@@ -99,6 +99,8 @@ extension MindMapController {
         // before the press does anything: a transient popover says it
         // closed only after the click has acted.
         closeMenu()
+        // The topic whose note was open: a press on its sign only closes it.
+        let openNote = noteSheet?.topicID
         closeNote()
         settlePanel()
         // Whatever a mouse-up that never came could have left.
@@ -117,7 +119,7 @@ extension MindMapController {
         }
         // A point inside a topic is that topic's, whatever dot or ＋ is near.
         if let id = layout.topic(at: point) {
-            pressTopic(id, at: point, modifiers: modifiers, clicks: clicks)
+            pressTopic(id, at: point, modifiers: modifiers, clicks: clicks, noteWasOpen: openNote == id)
             return
         }
         if let plus = plusPoint, hypot(point.x - plus.x, point.y - plus.y) <= reach(ofRadius: MapMetrics.standard.plusRadius) {
@@ -152,7 +154,7 @@ extension MindMapController {
     }
 
     /// A press on a topic: on one of its parts, or on the topic.
-    private func pressTopic(_ id: String, at point: CGPoint, modifiers: NSEvent.ModifierFlags, clicks: Int) {
+    private func pressTopic(_ id: String, at point: CGPoint, modifiers: NSEvent.ModifierFlags, clicks: Int, noteWasOpen: Bool) {
         guard let topic = document.topics[id], let frame = layout.frames[id], let box = box(of: id) else { return }
         func on(_ part: CGRect?) -> Bool {
             part?.offsetBy(dx: frame.minX, dy: frame.minY).contains(point) == true
@@ -166,9 +168,11 @@ extension MindMapController {
             return
         }
         if on(box.noteSign) {
-            // The note is the selection's, as every command's target is.
+            // The note is the selection's, as every command's target is. The
+            // sign is a switch: a press on the sign of the note that was open
+            // has closed it, and leaves it closed.
             select([id])
-            perform(.note)
+            if !noteWasOpen { perform(.note) }
             return
         }
         // One click on a marker changes it or takes it away. A second

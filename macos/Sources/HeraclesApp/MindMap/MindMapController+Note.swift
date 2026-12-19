@@ -64,6 +64,7 @@ extension MindMapController {
         floatingView.addSubview(sheet, positioned: .below, relativeTo: menuView)
         placeNoteSheet()
         caretAtEnd(of: editor)
+        watchKeyboard(for: sheet)
     }
 
     /// Put the caret after the last of the note's text. Not the editor's
@@ -111,6 +112,8 @@ extension MindMapController {
         noteStart = []
         noteTypedSinceOpen = false
         noteTopic = nil
+        noteKeyboardWatch?.invalidate()
+        noteKeyboardWatch = nil
         let editor = sheet.editor
         editor.closeSlashMenu()
         editor.onEscape = nil
@@ -136,6 +139,45 @@ extension MindMapController {
         // has returned.
         DispatchQueue.main.async { _ = sheet }
         return removed
+    }
+
+    // MARK: The keyboard going elsewhere
+
+    /// A click anywhere else closes the note: on the map, in the sidebar, in
+    /// another pane. That is seen by where the keyboard comes to rest in the
+    /// sheet's window. The window losing its key status moves no keyboard
+    /// and closes nothing, so another app, or a panel in a window of its
+    /// own, leaves the note open.
+    private func watchKeyboard(for sheet: TopicNoteSheet) {
+        guard let window = sheet.window else { return }
+        noteKeyboardWatch = window.observe(\.firstResponder, options: []) { [weak self, weak sheet] _, _ in
+            // Asked one turn later, against where the keyboard is then: the
+            // editor swaps its own text views as blocks change, and the
+            // window itself holds the keyboard for an instant between them.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, let sheet, self.noteSheet === sheet else { return }
+                    self.keyboardMoved(from: sheet)
+                }
+            }
+        }
+    }
+
+    /// Close the note if the keyboard has settled outside it, and leave the
+    /// keyboard where it went. The canvas taking it is a press on the map,
+    /// which has closed the note already, so this finds nothing to do.
+    private func keyboardMoved(from sheet: TopicNoteSheet) {
+        guard let window = sheet.window, !isNoteOwn(window.firstResponder, sheet: sheet) else { return }
+        closeNote()
+    }
+
+    /// The sheet and what is in it, and what the floating layer shows for
+    /// it: the editor's slash menu and any field it puts there, whose field
+    /// editor is inside the field. A responder that is no view, such as the
+    /// window, is not.
+    private func isNoteOwn(_ responder: NSResponder?, sheet: TopicNoteSheet) -> Bool {
+        guard let view = responder as? NSView else { return false }
+        return view.isDescendant(of: sheet) || (view !== floatingView && view.isDescendant(of: floatingView))
     }
 
     // MARK: What is typed

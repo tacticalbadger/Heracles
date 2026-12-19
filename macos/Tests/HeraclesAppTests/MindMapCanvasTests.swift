@@ -13,8 +13,10 @@ final class MapHarness: MindMapHost {
     var changes = 0
     var focuses = 0
     var titles: [String: String] = ["note-1": "Trip plan"]
-    var editorHost: BlockEditorHost? { pictures }
+    var editorHost: BlockEditorHost? { pictureHost ?? pictures }
     let pictures = TestHost()
+    /// Answers for pictures in place of `pictures`, when a test gives one.
+    var pictureHost: BlockEditorHost?
 
     init(_ json: String? = nil, width: CGFloat = 900, height: CGFloat = 700) {
         _ = NSApplication.shared
@@ -48,6 +50,28 @@ final class MapHarness: MindMapHost {
 
     func frame(_ id: String) -> CGRect { map.layout.frames[id] ?? .null }
 }
+
+/// Keeps every picture asked for, for the test to answer when it likes.
+@MainActor
+final class PictureHost: BlockEditorHost {
+    var asked: [String] = []
+    var waiting: [@MainActor (NSImage?) -> Void] = []
+
+    func editorDidChange(_ editor: BlockEditorController) {}
+    func editorDidFocus(_ editor: BlockEditorController) {}
+    func editor(_ editor: BlockEditorController, openLink href: String) {}
+    func editor(_ editor: BlockEditorController, storeImage data: Data, mime: String) -> String? { nil }
+    func editor(_ editor: BlockEditorController, loadImage source: String, completion: @escaping @MainActor (NSImage?) -> Void) {
+        asked.append(source)
+        waiting.append(completion)
+    }
+    func editor(_ editor: BlockEditorController, documentFromHTML html: String) -> String? { nil }
+    func editor(_ editor: BlockEditorController, copyLinkToBlock id: String) {}
+    func editor(_ editor: BlockEditorController, tableContextChanged context: TableContext?) {}
+}
+
+/// A centre `c` with one child `p` that has a picture.
+let pictureMap = #"{"type": "doc", "content": [{"type": "mindTopic", "attrs": {"id": "c"}}, {"type": "mindTopic", "attrs": {"id": "p", "parent": "c"}, "content": [{"type": "image", "attrs": {"src": "heracles-image://local/view", "alt": null, "title": null}}]}]}"#
 
 /// A document of topics, each given as its attributes, and other nodes after.
 func mindMapJSON(_ topics: [String], _ others: [String] = [], look: MapLookName? = nil) -> String {
@@ -233,6 +257,7 @@ struct MindMapCanvasTests {
                         $0.href = "https://example.com"
                     }
                     $0.update(["b"]) { $0.title = []; $0.href = "heracles://note/note-1" }
+                    $0.update(["d"]) { $0.color = .yellow }
                     _ = $0.addChild(of: "b", newID: map.newID)
                 }
                 map.select(["a2"])
@@ -244,6 +269,76 @@ struct MindMapCanvasTests {
                 try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
             }
         }
+    }
+
+    @Test func aPictureAskedForBeforeThereIsAHostIsAskedForAgainOnceThereIsOne() {
+        let harness = MapHarness()
+        let pictures = PictureHost()
+        harness.pictureHost = pictures
+        let map = harness.map
+        map.host = nil
+        #expect(map.load(json: pictureMap))
+        map.relayout()
+        #expect(pictures.asked.isEmpty, "nobody to ask")
+        map.host = harness
+        #expect(pictures.asked == ["heracles-image://local/view"], "asked as soon as there is a host")
+        map.relayout()
+        #expect(pictures.asked.count == 1, "and only once")
+    }
+
+    @Test func aPictureThatArrivesIsMeasuredAndTheMapLaidOutAgain() throws {
+        let harness = MapHarness()
+        let pictures = PictureHost()
+        harness.pictureHost = pictures
+        let map = harness.map
+        #expect(map.load(json: pictureMap))
+        let before = try #require(map.box(of: "p")?.picture)
+        #expect(before.size == CGSize(width: 120, height: 90), "the stand-in")
+        let measured = map.measurer.measured
+        let answer = try #require(pictures.waiting.first)
+        answer(NSImage(size: NSSize(width: 400, height: 200)))
+        let after = try #require(map.box(of: "p")?.picture)
+        #expect(after.size == CGSize(width: 240, height: 120))
+        #expect(map.measurer.measured == measured + 1, "that topic alone measured again")
+        #expect(map.layout.frames["p"]?.size == map.box(of: "p")?.size, "and laid out with it")
+        #expect(map.picture(of: try #require(map.document.topics["p"])) != nil)
+    }
+
+    @Test func textOnASolidFillIsDarkOnALightColourAndLightOnADarkOne() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try #require(NSAppearance(named: name))
+            #expect(MindMapCanvasView.textColor(on: .systemYellow, in: appearance) == .black, "\(name.rawValue)")
+            #expect(MindMapCanvasView.textColor(on: .systemPurple, in: appearance) == .white, "\(name.rawValue)")
+            #expect(MindMapCanvasView.textColor(on: .controlAccentColor, in: appearance) == .white, "\(name.rawValue)")
+        }
+    }
+
+    @Test func theMeasurerForgetsBoxesNoLongerInTheMap() {
+        let harness = MapHarness(tripMap())
+        let map = harness.map
+        let topics = map.layout.frames.count
+        var typed = ""
+        for letter in "Ferry at twenty" {
+            typed.append(letter)
+            let title = typed
+            map.change { $0.setTitle("a1", MindMapDocument.inline(title)) }
+        }
+        #expect(map.measurer.remembered <= topics + 1, "\(map.measurer.remembered) for \(topics) topics")
+    }
+
+    @Test func aStepForgottenThatWasNeverBegunLeavesTheStepsBefore() {
+        let harness = MapHarness(tripMap())
+        let map = harness.map
+        map.change { $0.update(["a"]) { $0.color = .red } }
+        map.forgetStep()
+        #expect(map.canUndo, "the real step is still there")
+        map.isEditable = false
+        map.beginStep()
+        map.forgetStep()
+        map.isEditable = true
+        #expect(map.canUndo, "a step begun on a map that cannot change kept nothing, and forgets nothing")
+        map.undo()
+        #expect(map.document.topics["a"]?.color == .blue)
     }
 
     @Test func smallTextIsDrawnAsABar() {

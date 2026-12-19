@@ -71,7 +71,10 @@ final class MindMapController: NSObject {
     /// the panels are shown.
     @ObservationIgnored let floatingView = BoardFloatingView()
     @ObservationIgnored let measurer = TopicMeasurer()
-    @ObservationIgnored weak var host: MindMapHost?
+    @ObservationIgnored weak var host: MindMapHost? {
+        // Pictures wanted before there was anyone to ask are asked for now.
+        didSet { if host !== oldValue { askForMissingPictures() } }
+    }
     /// The note this map is, so that it is not linked to from itself.
     @ObservationIgnored var noteID: String?
     /// False for a map in the trash, which is shown and cannot be changed.
@@ -92,12 +95,12 @@ final class MindMapController: NSObject {
     private(set) var zoom: CGFloat = 1
 
     @ObservationIgnored private var history = History<MindMapDocument>()
+    /// The last step kept is one `beginStep` kept, and nothing has been
+    /// kept or undone since.
+    @ObservationIgnored private var hasBegunStep = false
     /// Each topic's box from the pass that laid the map out, so that what
     /// is drawn and what is clicked are exactly what was laid out.
     @ObservationIgnored private var boxes: [String: TopicBox] = [:]
-    /// For each line that reaches no topic, by its place in the layout's
-    /// lines, the topic whose colour it is drawn in.
-    @ObservationIgnored private(set) var lineOwners: [Int: String] = [:]
     /// Pictures that have come, by their source, and those asked for.
     @ObservationIgnored private var pictures: [String: NSImage] = [:]
     @ObservationIgnored private var askedForPictures = Set<String>()
@@ -146,6 +149,7 @@ final class MindMapController: NSObject {
         guard let loaded = MindMapDocument(json: json, newID: newID) else { return false }
         document = loaded
         history.clear()
+        hasBegunStep = false
         selection = selection.filter(isInDocument)
         relayout()
         viewport.placeFresh()
@@ -162,6 +166,7 @@ final class MindMapController: NSObject {
         guard loaded != document else { return true }
         document = loaded
         history.clear()
+        hasBegunStep = false
         selection = selection.filter(isInDocument)
         relayout()
         return true
@@ -179,6 +184,7 @@ final class MindMapController: NSObject {
         work(&document)
         guard document != before else { return }
         history.record(before)
+        hasBegunStep = false
         afterChange()
     }
 
@@ -194,9 +200,14 @@ final class MindMapController: NSObject {
     func beginStep() {
         guard isEditable else { return }
         history.record(document)
+        hasBegunStep = true
     }
 
+    /// Only a step `beginStep` kept is thrown away: one that kept nothing
+    /// must not take an earlier, real step with it.
     func forgetStep() {
+        guard hasBegunStep else { return }
+        hasBegunStep = false
         history.forgetLast()
     }
 
@@ -214,12 +225,14 @@ final class MindMapController: NSObject {
 
     func undo() {
         guard isEditable, let before = history.undo(from: document) else { return }
+        hasBegunStep = false
         document = before
         afterChange()
     }
 
     func redo() {
         guard isEditable, let after = history.redo(from: document) else { return }
+        hasBegunStep = false
         document = after
         afterChange()
     }
@@ -262,28 +275,10 @@ final class MindMapController: NSObject {
             return box.size
         }
         self.boxes = boxes
-        lineOwners = Self.owners(of: layout)
+        measurer.keepOnlyBoxesUsedSinceLastTime()
         viewport.fitExtent()
         canvas.needsDisplay = true
         for source in wanted { askForPicture(source) }
-    }
-
-    /// The topic each line that reaches none belongs to: a timeline's line
-    /// or a fishbone's spine starts at its topic, which is the nearest.
-    private static func owners(of layout: MapLayout) -> [Int: String] {
-        var owners: [Int: String] = [:]
-        for (index, line) in layout.lines.enumerated() where line.topic == nil {
-            guard let start = line.points.first else { continue }
-            var nearest: (id: String, distance: CGFloat)?
-            for (id, frame) in layout.frames {
-                let dx = max(frame.minX - start.x, 0, start.x - frame.maxX)
-                let dy = max(frame.minY - start.y, 0, start.y - frame.maxY)
-                let distance = hypot(dx, dy)
-                if nearest.map({ distance < $0.distance }) ?? true { nearest = (id, distance) }
-            }
-            owners[index] = nearest?.id
-        }
-        return owners
     }
 
     // MARK: Pictures
@@ -293,10 +288,23 @@ final class MindMapController: NSObject {
         TopicMeasurer.pictureSource(of: topic).flatMap { pictures[$0] }
     }
 
+    private func askForMissingPictures() {
+        for id in layout.order {
+            guard let topic = document.topics[id], let source = TopicMeasurer.pictureSource(of: topic) else { continue }
+            askForPicture(source)
+        }
+    }
+
     /// Ask the app for a picture, once. When it comes its size is what the
     /// topic is measured by, and the map is laid out again.
+    ///
+    /// Asked only once there is someone to ask, so that a map laid out
+    /// before it has a host asks again when it has one. A picture that
+    /// does not come is not asked for again in this map's life: the app
+    /// answers the same for the same source, and asking at every change
+    /// would cost a load each time.
     private func askForPicture(_ source: String) {
-        guard askedForPictures.insert(source).inserted, let editorHost = host?.editorHost else { return }
+        guard let editorHost = host?.editorHost, askedForPictures.insert(source).inserted else { return }
         editorHost.editor(askingEditor, loadImage: source) { [weak self] image in
             guard let self, let image else { return }
             pictures[source] = image

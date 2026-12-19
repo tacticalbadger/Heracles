@@ -64,12 +64,26 @@ final class TopicMeasurer {
     }
 
     private var boxes: [Key: TopicBox] = [:]
+    /// The boxes asked for since the map was last laid out. Only these are
+    /// kept after the next layout, so that every title typed on the way to
+    /// the one kept does not stay remembered.
+    private var used: [Key: TopicBox] = [:]
+
+    /// How many boxes are remembered.
+    var remembered: Int { boxes.count }
+
+    /// The map was laid out: forget every box it did not ask for.
+    func keepOnlyBoxesUsedSinceLastTime() {
+        boxes = used
+        used.removeAll(keepingCapacity: true)
+    }
     /// The size of each picture that has come, by its source.
     private var pictureSizes: [String: CGSize] = [:]
 
     /// Forget every box: a note was renamed, or the look of the system changed.
     func forget() {
         boxes.removeAll()
+        used.removeAll()
     }
 
     /// A picture came, this big. The boxes that showed it are forgotten.
@@ -77,6 +91,7 @@ final class TopicMeasurer {
         guard pictureSizes[source] != size else { return }
         pictureSizes[source] = size
         boxes = boxes.filter { $0.key.picture != source }
+        used = used.filter { $0.key.picture != source }
     }
 
     // MARK: What a topic is
@@ -132,11 +147,15 @@ final class TopicMeasurer {
             hasNote: !topic.note.isEmpty, hasLink: !(topic.href ?? "").isEmpty, picture: picture,
             pictureWidth: loaded?.width, pictureHeight: loaded?.height, level: level, look: look, isRoot: isRoot,
             widest: widest, noteTitle: note??.title, noteIcon: note??.icon, noteIsMissing: note.map { $0 == nil } ?? false)
-        if let known = boxes[key] { return known }
+        if let known = boxes[key] {
+            used[key] = known
+            return known
+        }
         measured += 1
         let box = measure(topic, level: level, look: look, isRoot: isRoot, widest: widest,
                           picture: picture == nil ? nil : (loaded ?? Self.pendingPicture))
         boxes[key] = box
+        used[key] = box
         return box
     }
 

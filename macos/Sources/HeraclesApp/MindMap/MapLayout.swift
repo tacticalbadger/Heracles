@@ -64,6 +64,11 @@ struct MapLine: Equatable, Sendable {
     /// The topic it reaches. `nil` for a timeline's line and a fishbone's
     /// spine.
     var topic: String?
+    /// The topic it leaves: the parent of the topic it reaches, or the
+    /// topic whose shape draws it. Set by the engine as it places the
+    /// line, so a shape need not know it; `nil` only for a line with no
+    /// parent.
+    var from: String? = nil
     var kind: Kind
     /// In the layout's coordinates. A curve has three: `start`, the middle
     /// of the parent's facing edge; `turn`, at the far side of the gap
@@ -888,12 +893,14 @@ extension MapLayout {
                     layout.runs[node.id] = node.shape.runKind
                     if node.hasToggle { layout.toggles[node.id] = toggle(of: frame, growth: node.shape.growth) }
                     if let owner, joined,
-                        let line = nodes[owner].shape.line(from: placed[owner], to: frame, child: node.id, lane: lane,
+                        var line = nodes[owner].shape.line(from: placed[owner], to: frame, child: node.id, lane: lane,
                                                            context(owner)) {
+                        line.from = nodes[owner].id
                         layout.lines.append(line)
                     }
                     for line in block.lines {
                         var placedLine = line
+                        placedLine.from = node.id
                         placedLine.points = line.points.map { CGPoint(x: $0.x + origin.x, y: $0.y + origin.y) }
                         layout.lines.append(placedLine)
                     }

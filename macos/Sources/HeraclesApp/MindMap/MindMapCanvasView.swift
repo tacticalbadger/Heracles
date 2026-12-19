@@ -34,6 +34,22 @@ final class MindMapCanvasView: NSView {
         fontSize * zoom < 4
     }
 
+    /// The text on a solid fill: black on a light colour and white on a
+    /// dark one, the colour taken as it is in this appearance.
+    static func textColor(on fill: NSColor, in appearance: NSAppearance) -> NSColor {
+        var luminance: CGFloat = 0
+        appearance.performAsCurrentDrawingAppearance {
+            guard let colour = fill.usingColorSpace(.sRGB) else { return }
+            // The relative luminance of the colour's light, not of its numbers.
+            func linear(_ value: CGFloat) -> CGFloat {
+                value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            luminance = 0.2126 * linear(colour.redComponent) + 0.7152 * linear(colour.greenComponent)
+                + 0.0722 * linear(colour.blueComponent)
+        }
+        return luminance > 0.6 ? .black : .white
+    }
+
     // MARK: Drags from outside
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {

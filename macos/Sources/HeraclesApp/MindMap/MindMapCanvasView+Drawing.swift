@@ -97,18 +97,36 @@ struct MapDrawing {
 
     // MARK: Lines
 
+    /// A line is drawn in the colour of the topic it reaches, and a line
+    /// that reaches none in the colour of the topic it leaves. A line with
+    /// square corners shares its first runs with its siblings' lines, so
+    /// those are drawn in the colour of the topic it leaves and only its
+    /// last run in the colour of the topic it reaches: an org chart's trunk
+    /// and bus are one colour, and each drop its own.
     private func drawLines() {
-        for (index, line) in layout.lines.enumerated() {
+        for line in layout.lines {
             guard line.points.count >= 2, Self.bounds(of: line.points).insetBy(dx: -look.lineWidth, dy: -look.lineWidth).intersects(dirty)
             else { continue }
-            let owner = line.topic ?? controller.lineOwners[index]
-            let path = self.path(of: line)
-            path.lineWidth = look.lineWidth
-            path.lineCapStyle = .round
-            path.lineJoinStyle = .round
-            (owner.map(colour(of:)) ?? (look.usesColor ? NSColor.systemGray : .labelColor)).setStroke()
-            path.stroke()
+            let leaving = colour(ofLeaving: line.from)
+            let runs = paths(of: line)
+            if let trunk = runs.trunk { stroke(trunk, leaving) }
+            stroke(runs.reach, line.topic.map(colour(of:)) ?? leaving)
         }
+    }
+
+    private func stroke(_ path: NSBezierPath, _ colour: NSColor) {
+        path.lineWidth = look.lineWidth
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        colour.setStroke()
+        path.stroke()
+    }
+
+    /// The colour of the topic a line leaves: the centre's, which has none
+    /// of its own, is grey.
+    private func colour(ofLeaving id: String?) -> NSColor {
+        guard let id else { return look.usesColor ? .systemGray : .labelColor }
+        return colour(of: id)
     }
 
     private static func bounds(of points: [CGPoint]) -> CGRect {
@@ -126,29 +144,40 @@ struct MapDrawing {
     /// end; in a look with square lines, the same three points joined by
     /// square corners through the same middle. An elbow's points are its
     /// corners, a straight line's its ends.
-    func path(of line: MapLine) -> NSBezierPath {
+    ///
+    /// `trunk` is what a line with square corners shares with its
+    /// siblings' lines, `nil` for one without; `reach` is the rest.
+    func paths(of line: MapLine) -> (trunk: NSBezierPath?, reach: NSBezierPath) {
         let points = line.points
-        let path = NSBezierPath()
-        guard let start = points.first, points.count >= 2 else { return path }
-        path.move(to: start)
-        guard line.kind == .curve else {
-            for point in points.dropFirst() { path.line(to: point) }
+        let reach = NSBezierPath()
+        guard let start = points.first, points.count >= 2 else { return (nil, reach) }
+        func run(_ corners: [CGPoint]) -> NSBezierPath {
+            let path = NSBezierPath()
+            path.move(to: corners[0])
+            for corner in corners.dropFirst() { path.line(to: corner) }
             return path
         }
+        switch line.kind {
+        case .straight:
+            return (nil, run(points))
+        case .elbow:
+            return points.count > 2 ? (run(Array(points.dropLast())), run(Array(points.suffix(2)))) : (nil, run(points))
+        case .curve:
+            break
+        }
         let turn = points[1]
+        let end = points.count > 2 && points[2] != turn ? points[2] : nil
         let vertical = line.growth == .down || line.growth == .up
         let middle = vertical ? (start.y + turn.y) / 2 : (start.x + turn.x) / 2
         let one = vertical ? CGPoint(x: start.x, y: middle) : CGPoint(x: middle, y: start.y)
         let two = vertical ? CGPoint(x: turn.x, y: middle) : CGPoint(x: middle, y: turn.y)
         if look.lines == .elbow {
-            path.line(to: one)
-            path.line(to: two)
-            path.line(to: turn)
-        } else {
-            path.curve(to: turn, controlPoint1: one, controlPoint2: two)
+            return (run([start, one, two]), run([two, turn] + (end.map { [$0] } ?? [])))
         }
-        if points.count > 2, points[2] != turn { path.line(to: points[2]) }
-        return path
+        reach.move(to: start)
+        reach.curve(to: turn, controlPoint1: one, controlPoint2: two)
+        if let end { reach.line(to: end) }
+        return (nil, reach)
     }
 
     // MARK: Braces
@@ -194,25 +223,28 @@ struct MapDrawing {
         let style = look.style(for: level)
         let colour = colour(of: id)
         let shape = NSBezierPath(roundedRect: frame, xRadius: style.corner, yRadius: style.corner)
-        let solid = style.fill == .solid
-        // The paper first, so that a line passing behind a topic, as a
-        // timeline's does, never shows through its title or its wash.
-        if level != .row {
-            WhiteboardCanvasView.paper.setFill()
-            shape.fill()
-        }
+        // What is behind a topic hides what passes behind it, a timeline's
+        // line for one, without boxing in a topic that has no box: text on
+        // a line paints nothing, a box the paper, and a wash is made opaque,
+        // the paper with the colour laid over it.
+        var ink: NSColor?
         switch style.fill {
         case .none:
-            break
+            if style.edge == .box {
+                WhiteboardCanvasView.paper.setFill()
+                shape.fill()
+            }
         case .wash:
-            colour.withAlphaComponent(0.16).setFill()
+            Self.blend(WhiteboardCanvasView.paper, colour, 0.16).setFill()
             shape.fill()
         case .pale:
-            colour.withAlphaComponent(0.10).setFill()
+            Self.blend(WhiteboardCanvasView.paper, colour, 0.10).setFill()
             shape.fill()
         case .solid:
-            (level == .centre ? NSColor.controlAccentColor : colour).setFill()
+            let fill = level == .centre && look.usesColor ? NSColor.controlAccentColor : colour
+            fill.setFill()
             shape.fill()
+            ink = MindMapCanvasView.textColor(on: fill, in: NSAppearance.currentDrawing())
         }
         switch style.edge {
         case .none:
@@ -235,10 +267,10 @@ struct MapDrawing {
         }
 
         func placed(_ rect: CGRect) -> CGRect { rect.offsetBy(dx: frame.minX, dy: frame.minY) }
-        let quiet = solid ? NSColor.white.withAlphaComponent(0.85) : NSColor.secondaryLabelColor
+        let quiet = ink?.withAlphaComponent(0.85) ?? NSColor.secondaryLabelColor
 
         if let rect = box.picture.map(placed) { drawPicture(of: topic, in: rect) }
-        if let rect = box.checkbox.map(placed) { drawCheckbox(done: topic.check == .done, in: rect, onSolid: solid) }
+        if let rect = box.checkbox.map(placed) { drawCheckbox(done: topic.check == .done, in: rect, ink: ink) }
         for (marker, rect) in zip(topic.markers, box.markers.map(placed)) { drawMarker(marker, in: rect) }
 
         let text = placed(box.text)
@@ -247,12 +279,38 @@ struct MapDrawing {
             let height = text.height / 3
             CGRect(x: text.minX, y: text.midY - height / 2, width: text.width, height: height).fill()
         } else {
-            let title = controller.measurer.title(of: topic, level: level, look: document.look, isRoot: id == document.rootID)
+            var title = controller.measurer.title(of: topic, level: level, look: document.look, isRoot: id == document.rootID)
+            if let ink { title = Self.recoloured(title, ink) }
             controller.measurer.text.draw(title, in: text)
         }
         if let rect = box.noteSign.map(placed) { drawSymbol("note.text", in: rect, colour: quiet) }
         if let rect = box.linkSign.map(placed) { drawSymbol("link", in: rect, colour: quiet) }
-        for (label, rect) in zip(topic.labels, box.labels.map(placed)) { drawLabel(label, in: rect, onSolid: solid) }
+        for (label, rect) in zip(topic.labels, box.labels.map(placed)) { drawLabel(label, in: rect, ink: ink) }
+    }
+
+    /// One colour laid over another at an alpha, as one opaque colour,
+    /// worked out in the appearance being drawn in so that both of two
+    /// colours that follow light and dark are taken as they now are.
+    static func blend(_ base: NSColor, _ top: NSColor, _ alpha: CGFloat) -> NSColor {
+        guard let under = base.usingColorSpace(.sRGB), let over = top.usingColorSpace(.sRGB) else {
+            return top.withAlphaComponent(alpha)
+        }
+        func mix(_ low: CGFloat, _ high: CGFloat) -> CGFloat { low * (1 - alpha) + high * alpha }
+        return NSColor(srgbRed: mix(under.redComponent, over.redComponent), green: mix(under.greenComponent, over.greenComponent),
+                       blue: mix(under.blueComponent, over.blueComponent), alpha: 1)
+    }
+
+    /// A title the measurer made white for a solid fill, in the colour
+    /// that reads on this one; its grey placeholder as faint in that colour.
+    static func recoloured(_ title: NSAttributedString, _ ink: NSColor) -> NSAttributedString {
+        let changed = NSMutableAttributedString(attributedString: title)
+        let whole = NSRange(location: 0, length: changed.length)
+        title.enumerateAttribute(.foregroundColor, in: whole) { value, range, _ in
+            guard let colour = value as? NSColor, colour.usingColorSpace(.sRGB).map({ $0.redComponent > 0.99 && $0.greenComponent > 0.99 && $0.blueComponent > 0.99 }) == true
+            else { return }
+            changed.addAttribute(.foregroundColor, value: ink.withAlphaComponent(colour.alphaComponent), range: range)
+        }
+        return changed
     }
 
     private func drawPicture(of topic: MapTopic, in rect: CGRect) {
@@ -265,14 +323,15 @@ struct MapDrawing {
         image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
-    private func drawCheckbox(done: Bool, in rect: CGRect, onSolid: Bool) {
+    /// `ink` is the text's colour on a solid fill, which the edge follows.
+    private func drawCheckbox(done: Bool, in rect: CGRect, ink: NSColor?) {
         let square = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: 3.5, yRadius: 3.5)
         square.lineWidth = 1.2
         if done {
             NSColor.controlAccentColor.setFill()
             square.fill()
-            if onSolid {
-                NSColor.white.setStroke()
+            if let ink {
+                ink.setStroke()
                 square.stroke()
             }
             let tick = NSBezierPath()
@@ -285,7 +344,7 @@ struct MapDrawing {
             NSColor.white.setStroke()
             tick.stroke()
         } else {
-            (onSolid ? NSColor.white.withAlphaComponent(0.85) : NSColor.secondaryLabelColor).setStroke()
+            (ink?.withAlphaComponent(0.85) ?? NSColor.secondaryLabelColor).setStroke()
             square.stroke()
         }
     }
@@ -313,13 +372,13 @@ struct MapDrawing {
         tinted.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
-    private func drawLabel(_ label: String, in rect: CGRect, onSolid: Bool) {
+    private func drawLabel(_ label: String, in rect: CGRect, ink: NSColor?) {
         let tag = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
         NSColor.quaternaryLabelColor.setFill()
         tag.fill()
         let padding = TopicMeasurer.labelPadding
         let words = NSAttributedString(string: label, attributes: [
-            .font: Self.labelTextFont, .foregroundColor: onSolid ? NSColor.white : NSColor.labelColor,
+            .font: Self.labelTextFont, .foregroundColor: ink ?? NSColor.labelColor,
             .paragraphStyle: Self.truncating,
         ])
         words.draw(in: rect.insetBy(dx: padding.width, dy: padding.height))
@@ -373,7 +432,7 @@ struct MapDrawing {
             if topic.folded {
                 let count = document.descendants(of: id).count
                 let words = NSAttributedString(string: count > 99 ? "99+" : "\(count)", attributes: [
-                    .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: look.usesColor ? NSColor.white : NSColor.textBackgroundColor,
+                    .font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: MindMapCanvasView.textColor(on: colour, in: NSAppearance.currentDrawing()),
                 ])
                 let size = words.size()
                 let width = max(2 * radius, ceil(size.width) + 6)

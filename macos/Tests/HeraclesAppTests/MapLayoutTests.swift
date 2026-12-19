@@ -273,6 +273,22 @@ struct MapLayoutTests {
         #expect(layout.lines.first { $0.topic == "a1" }?.points.first == CGPoint(x: a.minX, y: a.midY))
     }
 
+    @Test func aLineNamesTheTopicItLeaves() throws {
+        let tree = layOut(try threeAndThree(.map))
+        for line in tree.lines {
+            let topic = try #require(line.topic)
+            #expect(line.from == (topic.hasPrefix("a") && topic != "a" ? "a" : "c"), "\(topic)")
+        }
+        // A spine and a timeline's line name their head.
+        for structure in [MapStructure.fishbone, .timeline] {
+            let lined = layOut(try threeAndThree(structure))
+            let own = lined.lines.filter { $0.topic == nil }
+            #expect(!own.isEmpty, "\(structure)")
+            #expect(own.contains { $0.from == "c" }, "\(structure)")
+            for line in own { #expect(line.from == "c" || line.from == "a", "\(structure)") }
+        }
+    }
+
     @Test func aLineToAnOrgTopicInAColumnGoesRoundItsRow() throws {
         let map = try read(mapJSON([
             #""id": "c", "structure": "right""#,
@@ -909,6 +925,10 @@ struct MapLayoutTests {
 
         for (id, frame) in layout.frames {
             #expect(frame.size == sizes[id], "seed \(seed): \(id) is not its size")
+        }
+        for line in layout.lines {
+            #expect(line.from.map { layout.frames[$0] != nil } ?? false, "seed \(seed): a line leaves a topic that shows")
+            if let topic = line.topic { #expect(line.from == map.topics[topic]?.parent, "seed \(seed): from its parent") }
         }
 
         func finite(_ point: CGPoint) -> Bool { point.x.isFinite && point.y.isFinite }

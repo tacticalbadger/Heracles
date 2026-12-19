@@ -78,7 +78,11 @@ final class MindMapController: NSObject {
     /// The note this map is, so that it is not linked to from itself.
     @ObservationIgnored var noteID: String?
     /// False for a map in the trash, which is shown and cannot be changed.
-    var isEditable = true
+    var isEditable = true {
+        // Ended while the map can still be changed, so that a topic just
+        // made and left empty is taken away as it always is.
+        willSet { if !newValue { endTyping() } }
+    }
     /// The clipboard that Copy, Cut and Paste use: the system's, unless a
     /// test says otherwise.
     @ObservationIgnored var pasteboard = NSPasteboard.general
@@ -93,6 +97,37 @@ final class MindMapController: NSObject {
         didSet { if hovered != oldValue { canvas.needsDisplay = true } }
     }
     private(set) var zoom: CGFloat = 1
+
+    // MARK: Typing (`MindMapController+Typing.swift`)
+
+    /// The topic, boundary or relationship whose title has the caret.
+    var typing: String?
+    /// The one text view a title is typed in, moved to the title with the caret.
+    @ObservationIgnored let textView = TopicTextView.make()
+    /// The text view's own history, for the typing in one title. Emptied
+    /// each time the caret arrives.
+    @ObservationIgnored let typingUndoManager = UndoManager()
+    /// The topic with the caret was made for it, by a key or a command.
+    @ObservationIgnored var typingIsNew = false
+    /// The step that made the new topic is the one `beginStep` kept, and
+    /// is still the last step: the topic and its first title are one.
+    @ObservationIgnored var typingOwnsStep = false
+    /// The map, and the title, as they were when the caret arrived or the
+    /// typing was last made a step: what a step of the typing goes back to.
+    @ObservationIgnored var typingBefore: MindMapDocument?
+    @ObservationIgnored var typingStart: [JSONValue] = []
+    /// Something was typed since the caret arrived, so that this view's
+    /// title wins over another window's.
+    @ObservationIgnored var typedSinceArrival = false
+    /// The one character just typed, for the marks typed as Markdown.
+    @ObservationIgnored var typedCharacter: String?
+    /// A keystroke's title is being put in the map: the text view holds it
+    /// already, and is not styled again.
+    @ObservationIgnored var isSyncingTitle = false
+    /// The centre has been given a title once, and the host told so.
+    @ObservationIgnored var centreWasTitled = false
+    /// Space is held: a drag moves the canvas.
+    @ObservationIgnored var isSpaceDown = false
 
     @ObservationIgnored private var history = History<MindMapDocument>()
     /// The last step kept is one `beginStep` kept, and nothing has been
@@ -119,6 +154,10 @@ final class MindMapController: NSObject {
         viewport = CanvasViewport(canvas: canvas)
         super.init()
         canvas.controller = self
+        textView.owner = self
+        textView.delegate = self
+        textView.isHidden = true
+        canvas.addSubview(textView)
         floatingView.frame = scrollView.bounds
         scrollView.addSubview(floatingView)
 
@@ -147,9 +186,13 @@ final class MindMapController: NSObject {
     @discardableResult
     func load(json: String) -> Bool {
         guard let loaded = MindMapDocument(json: json, newID: newID) else { return false }
+        // Another map, or the same one read again: what was typed is in
+        // the map that is going, which has been saved with it.
+        stopTyping()
         document = loaded
         history.clear()
         hasBegunStep = false
+        centreWasTitled = loaded.topics[loaded.rootID].map { !$0.title.isEmpty } ?? false
         selection = selection.filter(isInDocument)
         relayout()
         viewport.placeFresh()
@@ -168,7 +211,11 @@ final class MindMapController: NSObject {
         history.clear()
         hasBegunStep = false
         selection = selection.filter(isInDocument)
-        relayout()
+        if typing != nil {
+            typingWasRefreshed()
+        } else {
+            relayout()
+        }
         return true
     }
 
@@ -180,11 +227,16 @@ final class MindMapController: NSObject {
     /// step.
     func change(_ work: (inout MindMapDocument) -> Void) {
         guard isEditable else { return }
+        // What was typed so far is a step before this one, so that undoing
+        // this leaves the typing.
+        commitTyping()
         let before = document
         work(&document)
         guard document != before else { return }
         history.record(before)
         hasBegunStep = false
+        // Typing goes on from the map as it now is.
+        if typing != nil { typingBefore = document }
         afterChange()
     }
 
@@ -220,18 +272,60 @@ final class MindMapController: NSObject {
         if document != before { afterChange() }
     }
 
+    /// Change the map with no step at all: a title as it is typed, which
+    /// becomes one step when the typing ends. What had been undone can no
+    /// longer be redone.
+    func changeWithoutStep(_ work: (inout MindMapDocument) -> Void) {
+        guard isEditable else { return }
+        let before = document
+        work(&document)
+        guard document != before else { return }
+        history.forgetRedo()
+        afterChange()
+    }
+
+    /// Keep the map as it was before changes made without a step.
+    func recordStep(_ before: MindMapDocument) {
+        guard isEditable, before != document else { return }
+        history.record(before)
+        hasBegunStep = false
+    }
+
+    /// The step `beginStep` kept stands as it is: nothing more is part of it.
+    func endStep() {
+        hasBegunStep = false
+    }
+
+    /// Throw away the step `beginStep` kept and put the map back exactly as
+    /// it was then. False when the last step is not one `beginStep` kept.
+    @discardableResult
+    func revertStep() -> Bool {
+        guard isEditable, hasBegunStep, let before = history.undo(from: document) else { return false }
+        history.forgetRedo()
+        hasBegunStep = false
+        document = before
+        afterChange()
+        return true
+    }
+
     var canUndo: Bool { history.canUndo }
     var canRedo: Bool { history.canRedo }
 
     func undo() {
-        guard isEditable, let before = history.undo(from: document) else { return }
+        guard isEditable else { return }
+        // The typing is ended first, and is then the step undone if it
+        // changed the title, so that nothing is left half done.
+        endTyping()
+        guard let before = history.undo(from: document) else { return }
         hasBegunStep = false
         document = before
         afterChange()
     }
 
     func redo() {
-        guard isEditable, let after = history.redo(from: document) else { return }
+        guard isEditable else { return }
+        endTyping()
+        guard let after = history.redo(from: document) else { return }
         hasBegunStep = false
         document = after
         afterChange()
@@ -278,6 +372,8 @@ final class MindMapController: NSObject {
         measurer.keepOnlyBoxesUsedSinceLastTime()
         viewport.fitExtent()
         canvas.needsDisplay = true
+        // The text view goes where its title now is, and grows with it.
+        if typing != nil { placeTextView(restyling: !isSyncingTitle) }
         for source in wanted { askForPicture(source) }
     }
 
@@ -345,14 +441,7 @@ final class MindMapController: NSObject {
     // The canvas passes the mouse, the keyboard, the Edit menu and drops
     // here, so that the tasks that give them meaning change only these.
 
-    /// Task 12.
-    func perform(_ command: MapCommand) {}
-
-    /// Task 12.
-    func canPerform(_ command: MapCommand) -> Bool { false }
-
-    /// Task 12. True when the key was used.
-    func keyDown(_ event: NSEvent) -> Bool { false }
+    // `perform`, `canPerform` and `keyDown` are in `MindMapController+Keys.swift`.
 
     /// Task 14.
     func pointerDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags, clicks: Int) {}

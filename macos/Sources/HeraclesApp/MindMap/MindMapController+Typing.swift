@@ -1,0 +1,454 @@
+import AppKit
+
+// Typing a title.
+//
+// The canvas draws every title itself. The one with the caret is typed in
+// the map's one text view, which is put over the title, in its type, and
+// moved and grown as the map is laid out round it. What is typed goes into
+// the map at every keystroke, with no step of its own, so that what is
+// saved always has it; when the typing ends it becomes one step, and a
+// topic just made and the first title typed into it are one step together.
+// While the caret is in a title, Undo undoes the typing there first.
+extension MindMapController {
+    /// The room a relationship's words are typed in, centred on its curve.
+    static let relationTitleWidth: CGFloat = 160
+    /// The type of a boundary's title and of a relationship's words, as the
+    /// canvas draws them.
+    static let boundaryTitleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+    static let relationTitleFont = NSFont.systemFont(ofSize: 11)
+
+    // MARK: The caret arriving
+
+    /// Put the caret in the title of a topic, a boundary or a relationship:
+    /// at the end of it, or at the place nearest `point` of the map. With
+    /// `text`, that is typed in place of the whole title. `isNew` is for a
+    /// topic just made in a step begun for it.
+    func beginTyping(_ id: String, replacingWith text: String? = nil, at point: CGPoint? = nil, isNew: Bool = false) {
+        guard isEditable, titleRect(of: id) != nil else { return }
+        if typing != id {
+            endTyping()
+            // Ending one typing can take an empty topic away and change
+            // the map: the title must still be there to type in.
+            guard titleRect(of: id) != nil else { return }
+            select([id])
+            typing = id
+            typingIsNew = isNew && document.topics[id] != nil
+            typingOwnsStep = typingIsNew
+            typingStart = title(of: id) ?? []
+            typingBefore = typingOwnsStep ? nil : document
+            typedSinceArrival = false
+            typingUndoManager.removeAllActions()
+            showTitle(of: id)
+            textView.isHidden = false
+            canvas.needsDisplay = true
+        }
+        canvas.window?.makeFirstResponder(textView)
+        let length = textView.textStorage?.length ?? 0
+        if let point {
+            let index = textView.characterIndexForInsertion(at: textView.convert(point, from: canvas))
+            textView.setSelectedRange(NSRange(location: min(max(index, 0), length), length: 0))
+        } else {
+            textView.setSelectedRange(NSRange(location: length, length: 0))
+        }
+        updateTypingAttributes()
+        if let text {
+            textView.insertText(text, replacementRange: NSRange(location: 0, length: length))
+        }
+    }
+
+    /// The title of a topic, a boundary or a relationship. `nil` for none
+    /// of them.
+    func title(of id: String) -> [JSONValue]? {
+        if let topic = document.topics[id] { return topic.title }
+        if let boundary = document.boundaries.first(where: { $0.id == id }) { return boundary.title }
+        return document.relations.first { $0.id == id }?.title
+    }
+
+    /// Where a title is typed, in the map's coordinates: over a topic's
+    /// text, over a boundary's title strip, or across the middle of a
+    /// relationship's curve. `nil` for one that does not show.
+    func titleRect(of id: String) -> CGRect? {
+        if let frame = layout.frames[id], let box = box(of: id) {
+            return box.text.offsetBy(dx: frame.minX, dy: frame.minY)
+        }
+        guard !layout.isOutline else { return nil }
+        if let rect = layout.boundaries[id] {
+            let padding = MapMetrics.standard.boundaryPadding
+            let space = MapMetrics.standard.boundaryTitleSpace
+            let height = ceil(EditorTheme.lineHeight(of: Self.boundaryTitleFont))
+            // With no title the strip is not there yet: the title is typed
+            // where it will be.
+            guard layout.titledBoundaries.contains(id) else {
+                return CGRect(x: rect.minX + padding, y: rect.minY, width: max(rect.width - 2 * padding, 1), height: space)
+            }
+            return CGRect(x: rect.minX + padding, y: rect.minY + (space + padding - height) / 2,
+                          width: max(rect.width - 2 * padding, 1), height: height)
+        }
+        guard let relation = document.relations.first(where: { $0.id == id }), let from = layout.frames[relation.from],
+            let to = layout.frames[relation.to]
+        else { return nil }
+        let middle = MapCurve.relation(from: from, to: to).middle
+        let height = ceil(EditorTheme.lineHeight(of: Self.relationTitleFont))
+        return CGRect(x: middle.x - Self.relationTitleWidth / 2, y: middle.y - height / 2, width: Self.relationTitleWidth,
+                      height: height)
+    }
+
+    /// The type and colour a title is typed in: its level's, in the colour
+    /// the canvas draws it in.
+    private func titleStyle(of id: String) -> (font: NSFont, color: NSColor) {
+        guard document.topics[id] != nil else {
+            let isBoundary = document.boundaries.contains { $0.id == id }
+            return (isBoundary ? Self.boundaryTitleFont : Self.relationTitleFont, .secondaryLabelColor)
+        }
+        let look = MapLook.named(document.look)
+        let level = measurer.level(of: id, in: document, outline: layout.isOutline)
+        let style = look.style(for: level)
+        guard style.fill == .solid else { return (style.font, .labelColor) }
+        let colour = look.usesColor ? document.color(of: id)?.nsColor ?? .systemGray : .labelColor
+        let fill = level == .centre && look.usesColor ? NSColor.controlAccentColor : colour
+        return (style.font, MindMapCanvasView.textColor(on: fill, in: canvas.effectiveAppearance))
+    }
+
+    /// The title as the text view shows it: without the grey placeholder,
+    /// which is not drawn while its topic has the caret.
+    private func attributedTitle(of id: String) -> NSAttributedString {
+        let style = titleStyle(of: id)
+        return EditorTheme.attributedString(RichText(inline: title(of: id) ?? []), font: style.font, color: style.color,
+                                            paragraph: .default)
+    }
+
+    /// Put a title in the text view, and the text view over it.
+    private func showTitle(of id: String) {
+        textView.textStorage?.setAttributedString(attributedTitle(of: id))
+        placeTextView(restyling: false)
+    }
+
+    /// Move the text view to where the title with the caret now is, the
+    /// size it was measured at. `restyling` puts the title in again in its
+    /// type and colour, after a change that did not come from typing it.
+    func placeTextView(restyling: Bool) {
+        guard let id = typing, let rect = titleRect(of: id) else { return }
+        if restyling, !textView.hasMarkedText(), let storage = textView.textStorage {
+            let wanted = attributedTitle(of: id)
+            if !storage.isEqual(to: wanted) {
+                let selected = textView.selectedRange()
+                storage.setAttributedString(wanted)
+                textView.setSelectedRange(NSRange(location: min(selected.location, storage.length),
+                                                  length: min(selected.length, max(storage.length - selected.location, 0))))
+                updateTypingAttributes()
+            }
+        }
+        // Wrapped at the width it was measured at, so that it breaks where
+        // the canvas would draw it break; a little wider, for the caret.
+        textView.textContainer?.size = NSSize(width: max(rect.width, 1), height: CGFloat.greatestFiniteMagnitude)
+        var height = rect.height
+        if let layout = textView.textLayoutManager {
+            layout.ensureLayout(for: layout.documentRange)
+            height = max(height, ceil(layout.usageBoundsForTextContainer.height))
+        }
+        let frame = CGRect(x: rect.minX, y: rect.minY, width: rect.width + 2, height: height)
+        if textView.frame != frame { textView.frame = frame }
+    }
+
+    /// What is typed next is in the title's type, with the marks of what
+    /// is before the caret.
+    func updateTypingAttributes() {
+        guard let id = typing, !textView.hasMarkedText() else { return }
+        let range = textView.selectedRange()
+        guard range.length == 0 else { return }
+        let text = EditorTheme.richText(from: textView.attributedString())
+        let style = titleStyle(of: id)
+        textView.typingAttributes = EditorTheme.attributes(for: text.style(before: range.location), font: style.font,
+                                                            color: style.color, paragraph: .default)
+    }
+
+    // MARK: The caret leaving
+
+    /// The typing is over: what was typed is kept, the keyboard is the
+    /// canvas's again, and the topic stays selected. A topic just made and
+    /// left empty is taken away, with the step that made it.
+    func endTyping() {
+        finishTyping(removingEmptyNew: true)
+    }
+
+    /// True when a topic just made and left empty was taken away.
+    @discardableResult
+    func finishTyping(removingEmptyNew: Bool) -> Bool {
+        guard let id = typing else { return false }
+        // A composition still open is taken as it stands.
+        if textView.hasMarkedText() { textView.unmarkText() }
+        let ending = title(of: id) ?? []
+        let wasNew = typingIsNew
+        let ownsStep = typingOwnsStep
+        let before = typingBefore
+        let start = typingStart
+        // The topic before it, worked out while it is still laid out.
+        var previous: String?
+        if let at = layout.order.firstIndex(of: id) {
+            previous = at > 0 ? layout.order[at - 1] : document.topics[id]?.parent
+        }
+        // The steps are settled before the keyboard is given back: taking
+        // it can make the host read in another window's map.
+        let removing = wasNew && removingEmptyNew && ending.isEmpty && document.topics[id] != nil && isEditable
+        if removing {
+            // Undo afterwards must not bring the empty topic back.
+            if !revertStep() { changeWithinStep { $0.remove([id]) } }
+        } else if ownsStep {
+            endStep()
+        } else if let before, ending != start {
+            recordStep(before)
+        }
+        stopTyping()
+        if removing {
+            select(previous.map { [$0] } ?? [])
+            return true
+        }
+        select([id])
+        if id == document.rootID, start.isEmpty, !ending.isEmpty, !centreWasTitled {
+            centreWasTitled = true
+            host?.mindMap(self, centreWasFirstTitled: MindMapDocument.plainText(ending))
+        }
+        return false
+    }
+
+    /// Take the caret away and change nothing in the map: for a map about
+    /// to be replaced, or a title that has gone.
+    func stopTyping() {
+        guard typing != nil else { return }
+        typing = nil
+        typingIsNew = false
+        typingOwnsStep = false
+        typingBefore = nil
+        typedCharacter = nil
+        typingUndoManager.removeAllActions()
+        // Given back before the view is hidden, which would leave the
+        // window with no one to type to. Only taken from the text view:
+        // the keyboard somewhere else stays there.
+        if let window = canvas.window, window.firstResponder === textView { window.makeFirstResponder(canvas) }
+        textView.isHidden = true
+        canvas.needsDisplay = true
+    }
+
+    /// Make one step of what has been typed since the caret arrived, or
+    /// since the last time this was done: before anything else is done to
+    /// the map, so that undoing that leaves the typing.
+    func commitTyping() {
+        guard let id = typing else { return }
+        let now = title(of: id) ?? []
+        if typingOwnsStep {
+            endStep()
+        } else if let before = typingBefore, now != typingStart {
+            recordStep(before)
+        }
+        typingOwnsStep = false
+        typingBefore = document
+        typingStart = now
+    }
+
+    /// Another window's map was read in while a title has the caret. The
+    /// caret stays when the title is still there; this view's title wins
+    /// only if something was typed here since the caret arrived. A title
+    /// that has gone ends the typing, and nothing is written.
+    func typingWasRefreshed() {
+        guard let id = typing, let theirs = title(of: id) else {
+            stopTyping()
+            relayout()
+            return
+        }
+        typingOwnsStep = false
+        typingBefore = document
+        typingStart = theirs
+        let held = EditorTheme.richText(from: textView.attributedString())
+        if held == RichText(inline: theirs) {
+            relayout()
+        } else if typedSinceArrival {
+            isSyncingTitle = true
+            changeWithoutStep { $0.setTitle(id, held.inlineJSON) }
+            isSyncingTitle = false
+            if title(of: id) == theirs { relayout() }
+        } else {
+            relayout()
+            showTitle(of: id)
+            textView.setSelectedRange(NSRange(location: textView.textStorage?.length ?? 0, length: 0))
+            updateTypingAttributes()
+        }
+        if !selection.contains(id) { select([id]) }
+    }
+
+    // MARK: Every change in the text
+
+    /// The text view changed by the keyboard: put what it holds in the map.
+    func titleDidChange() {
+        guard let id = typing, let storage = textView.textStorage else { return }
+        var text = EditorTheme.richText(from: storage)
+        let typed = typedCharacter
+        typedCharacter = nil
+        typedSinceArrival = true
+        var caret: Int?
+        var closed: TextMark?
+        var checkbox = false
+        // While an input method is composing, the text is not final.
+        if !textView.hasMarkedText(), let typed, textView.selectedRange().length == 0 {
+            let at = textView.selectedRange().location
+            if "*_`~".contains(typed), let result = text.applyingInlineShortcut(caret: at) {
+                text = result.text
+                caret = result.caret
+                closed = result.mark
+            } else if typed == " ", document.topics[id] != nil, text.string == "[] " || text.string == "[ ] " {
+                // A checkbox, typed at the start of a title with nothing
+                // else in it yet.
+                text = RichText()
+                caret = 0
+                checkbox = true
+            } else if typed == " ", let linked = text.autolinked(caret: at) {
+                text = linked
+                caret = at
+            }
+        }
+
+        // The text view's top left stays where it is in the pane while the
+        // map is laid out again round it.
+        let anchor = textView.frame.origin
+        let visible = viewport.visible
+        let scale = max(scrollView.magnification, CanvasViewport.zoomRange.lowerBound)
+        let screen = CGPoint(x: (anchor.x - visible.minX) * scale, y: (anchor.y - visible.minY) * scale)
+
+        let inline = text.inlineJSON
+        isSyncingTitle = true
+        changeWithoutStep { document in
+            document.setTitle(id, inline)
+            if checkbox, document.topics[id]?.check == nil { document.update([id]) { $0.check = .todo } }
+        }
+        isSyncingTitle = false
+
+        if let caret {
+            // The rule changed the text: the text view is given it again,
+            // in its type, as a step of its own history.
+            textView.replaceAll(with: attributedTitle(of: id), selecting: NSRange(location: caret, length: 0))
+            if let closed {
+                // The closing mark ended it: what is typed next does not
+                // carry on in it.
+                var style = text.style(before: textView.selectedRange().location)
+                style[closed] = false
+                let look = titleStyle(of: id)
+                textView.typingAttributes = EditorTheme.attributes(for: style, font: look.font, color: look.color,
+                                                                    paragraph: .default)
+            }
+        }
+        placeTextView(restyling: false)
+        if textView.frame.origin != anchor { viewport.keep(textView.frame.origin, at: screen) }
+    }
+
+    /// Turn a mark on or off for the selected words, or for what is typed
+    /// next when nothing is selected.
+    func toggleInTitle(_ mark: TextMark) {
+        guard let id = typing, isEditable, !textView.hasMarkedText() else { return }
+        let range = textView.selectedRange()
+        let look = titleStyle(of: id)
+        if range.length == 0 {
+            var style = (textView.typingAttributes[.editorStyle] as? StyleBox)?.style ?? .plain
+            if mark == .code {
+                style = style.code ? TextStyle(other: style.other) : TextStyle(code: true, other: style.other)
+            } else if !style.code {
+                style[mark].toggle()
+            }
+            textView.typingAttributes = EditorTheme.attributes(for: style, font: look.font, color: look.color, paragraph: .default)
+            return
+        }
+        var text = EditorTheme.richText(from: textView.attributedString())
+        let words = range.location..<range.upperBound
+        text.set(mark, !text.has(mark, in: words), in: words)
+        textView.replaceAll(with: EditorTheme.attributedString(text, font: look.font, color: look.color, paragraph: .default),
+                            selecting: range)
+    }
+
+    // MARK: Undo in a title
+
+    /// Command-Z with the caret in a title: the typing there while there is
+    /// any, and then the typing ends, keeping what is left, and the map's
+    /// step before is undone. A topic just made and left empty is taken
+    /// away by that ending, which is the undoing.
+    func undoInTitle() {
+        if typingUndoManager.canUndo {
+            typingUndoManager.undo()
+            // The text view's own undo does not always say it changed.
+            titleDidChange()
+            return
+        }
+        guard !finishTyping(removingEmptyNew: true) else { return }
+        undo()
+    }
+
+    /// Shift-Command-Z with the caret in a title redoes the typing there,
+    /// and nothing else.
+    func redoInTitle() {
+        guard typingUndoManager.canRedo else { return }
+        typingUndoManager.redo()
+        titleDidChange()
+    }
+
+    // MARK: Keys with the caret in a title
+
+    /// Return, Tab, Shift-Return and Escape in a title.
+    private func command(_ selector: Selector) -> Bool {
+        guard let id = typing else { return false }
+        let isTopic = document.topics[id] != nil
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            // With an input method composing, Return only confirms it.
+            if textView.hasMarkedText() {
+                textView.unmarkText()
+                return true
+            }
+            let wasNew = typingIsNew
+            let removed = finishTyping(removingEmptyNew: true)
+            // A run of topics is typed with Return between them.
+            if isTopic, wasNew, !removed { perform(.addSibling) }
+            return true
+        case #selector(NSResponder.insertTab(_:)):
+            // An empty topic just made is kept, to hold the child.
+            finishTyping(removingEmptyNew: false)
+            if isTopic { perform(.addChild) }
+            return true
+        case #selector(NSResponder.insertBacktab(_:)):
+            // Shift-Tab would take the keyboard to another view.
+            return true
+        case #selector(NSResponder.insertLineBreak(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            textView.insertText("\n", replacementRange: textView.selectedRange())
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            endTyping()
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+extension MindMapController: NSTextViewDelegate {
+    func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+        guard textView === self.textView, typing != nil, isEditable else { return false }
+        let fromHistory = typingUndoManager.isUndoing || typingUndoManager.isRedoing
+        typedCharacter = !fromHistory && range.length == 0 && replacementString?.count == 1 ? replacementString : nil
+        return true
+    }
+
+    func textDidChange(_ notification: Notification) {
+        guard notification.object as AnyObject? === textView else { return }
+        titleDidChange()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard notification.object as AnyObject? === textView else { return }
+        updateTypingAttributes()
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard textView === self.textView else { return false }
+        return command(commandSelector)
+    }
+
+    func undoManager(for view: NSTextView) -> UndoManager? {
+        view === textView ? typingUndoManager : nil
+    }
+}

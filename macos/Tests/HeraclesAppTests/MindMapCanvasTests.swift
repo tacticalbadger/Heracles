@@ -41,6 +41,10 @@ final class MapHarness: MindMapHost {
     func mindMapDidChange(_ map: MindMapController) { changes += 1 }
     func mindMapDidFocus(_ map: MindMapController) { focuses += 1 }
 
+    /// Each first title of the centre the host was told of.
+    var centreTitles: [String] = []
+    func mindMap(_ map: MindMapController, centreWasFirstTitled title: String) { centreTitles.append(title) }
+
     func mindMap(_ map: MindMapController, titleAndIconOf noteID: String) -> (title: String, icon: String?, symbol: String)? {
         titles[noteID].map { ($0, nil, "doc.text") }
     }

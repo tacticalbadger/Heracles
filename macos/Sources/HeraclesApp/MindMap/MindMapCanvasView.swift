@@ -24,8 +24,12 @@ final class MindMapCanvasView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The text view a title is typed in takes the clicks that land in it
+    /// while it shows. Every other click is the canvas's.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        super.hitTest(point) == nil ? nil : self
+        guard let hit = super.hitTest(point) else { return nil }
+        if let text = controller?.textView, !text.isHidden, hit === text || hit.isDescendant(of: text) { return hit }
+        return self
     }
 
     /// A title whose type would be under 4 points on the screen is drawn as
@@ -123,6 +127,17 @@ final class MindMapCanvasView: NSView {
 
     override func keyDown(with event: NSEvent) {
         if controller?.keyDown(event) != true { super.keyDown(with: event) }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49 { controller?.isSpaceDown = false }
+        super.keyUp(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        // A Space let go of somewhere else is never heard of here.
+        controller?.isSpaceDown = false
+        return super.resignFirstResponder()
     }
 
     // The Edit menu's items arrive here by the chain of responders, while

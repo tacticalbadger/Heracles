@@ -78,7 +78,8 @@ struct MapDrawing {
             frame.lineWidth = selected && !isExporting ? 2 : 1
             frame.stroke()
             let title = MindMapDocument.plainText(boundary.title)
-            guard !title.isEmpty else { continue }
+            // A title being typed is the text view's to show.
+            guard !title.isEmpty, controller.typing != boundary.id else { continue }
             let words = NSAttributedString(string: title, attributes: [
                 .font: Self.boundaryTitleFont, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: Self.truncating,
             ])
@@ -274,7 +275,9 @@ struct MapDrawing {
         for (marker, rect) in zip(topic.markers, box.markers.map(placed)) { drawMarker(marker, in: rect) }
 
         let text = placed(box.text)
-        if !isExporting, MindMapCanvasView.drawsAsBar(fontSize: style.font.pointSize, zoom: zoom) {
+        if controller.typing == id && !isExporting {
+            // The text view over it shows the title being typed.
+        } else if !isExporting, MindMapCanvasView.drawsAsBar(fontSize: style.font.pointSize, zoom: zoom) {
             NSColor.tertiaryLabelColor.setFill()
             let height = text.height / 3
             CGRect(x: text.minX, y: text.midY - height / 2, width: text.width, height: height).fill()
@@ -405,6 +408,13 @@ struct MapDrawing {
             path.stroke()
             colour.setFill()
             BoardArrowView.head(at: curve.end, from: curve.control2 == curve.end ? curve.start : curve.control2).fill()
+            if controller.typing == relation.id, !isExporting, let rect = controller.titleRect(of: relation.id) {
+                // The words being typed are the text view's, on paper that
+                // hides the line under them.
+                WhiteboardCanvasView.paper.setFill()
+                NSBezierPath(roundedRect: rect.insetBy(dx: -4, dy: -1), xRadius: 4, yRadius: 4).fill()
+                continue
+            }
             guard !title.isEmpty else { continue }
             let words = NSAttributedString(string: title, attributes: [.font: Self.wordsFont, .foregroundColor: NSColor.secondaryLabelColor])
             let size = words.size()

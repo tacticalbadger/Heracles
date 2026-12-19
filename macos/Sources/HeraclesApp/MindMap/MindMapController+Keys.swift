@@ -1,0 +1,242 @@
+import AppKit
+
+// What the keyboard does on a map while no title has the caret, and the
+// commands the keys, the menus and the bar share.
+extension MindMapController {
+    // MARK: Keys
+
+    /// A key pressed with the canvas holding the keyboard. False when the
+    /// key is not the map's, and goes on to whoever is next.
+    func keyDown(_ event: NSEvent) -> Bool {
+        // With the caret in a title every key is the text view's.
+        guard typing == nil else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        switch (event.keyCode, modifiers) {
+        case (48, []):  // Tab
+            return performIfPossible(.addChild)
+        case (36, []), (76, []):  // Return, Enter
+            return performIfPossible(.addSibling)
+        case (36, [.shift]), (76, [.shift]):
+            return performIfPossible(.addSiblingAbove)
+        case (36, [.command]), (76, [.command]):
+            return performIfPossible(.editTitle)
+        case (51, []), (117, []):  // Delete, Forward Delete
+            return performIfPossible(.delete)
+        case (53, []):  // Escape
+            select([])
+            return true
+        case (123, []), (124, []), (125, []), (126, []):  // Left, Right, Down, Up
+            goToNearest(toward: [123: .left, 124: .right, 125: .down, 126: .up][event.keyCode] ?? .right)
+            return true
+        case (126, [.option]):
+            return performIfPossible(.moveUp)
+        case (125, [.option]):
+            return performIfPossible(.moveDown)
+        case (49, []), (49, [.shift]):  // Space, held: a drag moves the canvas
+            isSpaceDown = true
+            return true
+        case (0, [.command]):  // A
+            perform(.selectAll)
+            return true
+        default:
+            break
+        }
+        if modifiers == [.command], event.charactersIgnoringModifiers == "/" {
+            return performIfPossible(.fold)
+        }
+        // A key that types begins a new title in place of the old.
+        guard modifiers.isDisjoint(with: [.command, .control]), let characters = event.characters,
+            let first = characters.unicodeScalars.first, Self.isTyped(first)
+        else { return false }
+        // The slash menu is Task 15's: until then a slash with no caret is
+        // not taken, so that it does not begin a title it will not begin.
+        guard characters != "/" else { return false }
+        guard isEditable, selection.count == 1, let id = selection.first, titleRect(of: id) != nil else { return false }
+        beginTyping(id, replacingWith: characters)
+        return true
+    }
+
+    /// A character that is typed: not a control character and not one of
+    /// the codes the keyboard gives its function and arrow keys.
+    static func isTyped(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        return value >= 0x20 && value != 0x7F && !(0xF700...0xF8FF).contains(value)
+    }
+
+    private func performIfPossible(_ command: MapCommand) -> Bool {
+        guard canPerform(command) else { return false }
+        perform(command)
+        return true
+    }
+
+    /// An arrow key: the nearest topic that way from the one selected, or
+    /// the centre with none.
+    private func goToNearest(toward way: MapGrowth) {
+        guard let from = layout.order.first(where: selection.contains) else {
+            if layout.frames[document.rootID] != nil { select([document.rootID]) }
+            return
+        }
+        guard let next = layout.nearest(from: from, toward: way) else { return }
+        select([next])
+        if let frame = layout.frames[next] { viewport.show(frame) }
+    }
+
+    // MARK: Commands
+
+    /// The one topic selected, and nothing else.
+    private var selectedTopic: String? {
+        guard selection.count == 1, let id = selection.first, document.topics[id] != nil else { return nil }
+        return id
+    }
+
+    private var selectedTopics: [String] {
+        layout.order.filter(selection.contains)
+    }
+
+    func canPerform(_ command: MapCommand) -> Bool {
+        switch command {
+        case .selectAll, .zoomIn, .zoomOut, .actualSize, .zoomToFit:
+            return true
+        default:
+            break
+        }
+        guard isEditable else { return false }
+        switch command {
+        case .addChild:
+            return selectedTopic != nil
+        case .addSibling, .addSiblingAbove:
+            guard let id = selectedTopic else { return false }
+            return document.topics[id]?.summary == nil
+        case .addParent:
+            guard let id = selectedTopic else { return false }
+            return id != document.rootID && document.topics[id]?.summary == nil
+        case .editTitle:
+            return selection.count == 1
+        case .delete:
+            // Delete with the caret in a title is the text view's.
+            return typing == nil && !selection.isEmpty && selection != [document.rootID]
+        case .deleteTopicOnly:
+            return selection.contains { $0 != document.rootID && document.topics[$0] != nil }
+        case .moveUp, .moveDown:
+            guard let id = selectedTopic else { return false }
+            let run = document.run(of: id)
+            guard let at = run.firstIndex(of: id) else { return false }
+            return command == .moveUp ? at > 0 : at < run.count - 1
+        case .fold:
+            return selection.contains(where: canFold)
+        case .foldAll, .unfoldAll:
+            return true
+        case .undo:
+            return canUndo || typing != nil
+        case .redo:
+            return canRedo
+        // Task 13: duplicate, copy, cut and paste are the clipboard's.
+        // Task 15: relationship, boundary, summary, checkbox, marker,
+        // label, link, picture, note, color, shape and look.
+        // Task 18: showBranchOnly, showWholeMap, outline and find.
+        // Task 19: the three exports.
+        default:
+            return false
+        }
+    }
+
+    /// A topic with something under it, other than the centre.
+    private func canFold(_ id: String) -> Bool {
+        id != document.rootID && !(document.childOrder[id] ?? []).isEmpty
+    }
+
+    func perform(_ command: MapCommand) {
+        guard canPerform(command) else { return }
+        switch command {
+        case .zoomIn, .zoomOut, .actualSize, .zoomToFit:
+            // The view only, which a title being typed stays through.
+            break
+        case .editTitle:
+            break
+        default:
+            // Everything else is done to the map with no caret in it.
+            endTyping()
+            // Ending it may have taken away an empty topic that was selected.
+            guard canPerform(command) else { return }
+        }
+        switch command {
+        case .addChild:
+            guard let id = selectedTopic else { return }
+            addTopic { $0.addChild(of: id, newID: self.newID) }
+        case .addSibling:
+            guard let id = selectedTopic else { return }
+            addTopic { $0.addSibling(of: id, newID: self.newID) }
+        case .addSiblingAbove:
+            guard let id = selectedTopic else { return }
+            addTopic { $0.addSibling(of: id, above: true, newID: self.newID) }
+        case .addParent:
+            guard let id = selectedTopic else { return }
+            addTopic { $0.addParent(of: id, newID: self.newID) }
+        case .editTitle:
+            guard let id = selection.first else { return }
+            beginTyping(id)
+        case .delete:
+            deleteSelection { $0.remove($1) }
+        case .deleteTopicOnly:
+            deleteSelection { $0.removeKeepingChildren($1) }
+        case .selectAll:
+            select(Set(layout.order))
+        case .undo:
+            undo()
+        case .redo:
+            redo()
+        case .moveUp, .moveDown:
+            guard let id = selectedTopic else { return }
+            change { $0.shift(id, by: command == .moveUp ? -1 : 1) }
+            if let frame = layout.frames[id] { viewport.show(frame) }
+        case .fold:
+            let foldable = Set(selection.filter(canFold))
+            // Folded if any was open, and opened only when all were folded.
+            let folding = foldable.contains { document.topics[$0]?.folded == false }
+            change { $0.setFolded(foldable, folding) }
+        case .foldAll:
+            change { $0.foldAll() }
+        case .unfoldAll:
+            change { $0.unfoldAll() }
+        case .zoomIn:
+            viewport.zoomIn()
+        case .zoomOut:
+            viewport.zoomOut()
+        case .actualSize:
+            viewport.actualSize()
+        case .zoomToFit:
+            viewport.zoomToFit()
+        default:
+            break
+        }
+    }
+
+    /// Make a topic by one of the document's edits, select it, bring it
+    /// into view and put the caret in it. The topic and the first title
+    /// typed into it are one step.
+    private func addTopic(_ make: (inout MindMapDocument) -> String?) {
+        beginStep()
+        var made: String?
+        changeWithinStep { made = make(&$0) }
+        guard let id = made, document.topics[id] != nil else {
+            forgetStep()
+            return
+        }
+        select([id])
+        if let frame = layout.frames[id] { viewport.show(frame) }
+        beginTyping(id, isNew: true)
+    }
+
+    /// Take away what is selected, and select the topic that was before
+    /// the first of it in reading order, or that one's parent.
+    private func deleteSelection(_ remove: (inout MindMapDocument, Set<String>) -> Void) {
+        let doomed = selection
+        let first = selectedTopics.first { $0 != document.rootID }
+        var next: String?
+        if let first, let at = layout.order.firstIndex(of: first) {
+            next = at > 0 ? layout.order[at - 1] : document.topics[first]?.parent
+        }
+        change { remove(&$0, doomed) }
+        select(next.map { [$0] } ?? [])
+    }
+}

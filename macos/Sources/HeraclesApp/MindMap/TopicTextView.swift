@@ -1,0 +1,120 @@
+import AppKit
+
+/// The one text view a mind map's titles are typed in: a topic's, a
+/// boundary's, or a relationship's words. The canvas draws every title
+/// itself, and this view is moved to the one with the caret, so typing,
+/// selection, spelling, dictation and input methods behave as they do
+/// everywhere else on the Mac.
+///
+/// It is set up as a block's text view is, and holds the title with the
+/// marks a table's cell has. It keeps a history of its own for the typing
+/// in one title, which the map's own history takes over from when it has
+/// nothing left. Everything else it asks of the map it belongs to.
+@MainActor
+final class TopicTextView: NSTextView {
+    weak var owner: MindMapController?
+
+    static func make() -> TopicTextView {
+        // Asked for by name: a subclass made with a plain frame gets the
+        // older text engine.
+        let view = TopicTextView(usingTextLayoutManager: true)
+        view.frame = NSRect(x: 0, y: 0, width: 100, height: 20)
+        view.drawsBackground = false
+        view.isRichText = true
+        view.importsGraphics = false
+        // Its own history, which the map hands it through its delegate.
+        view.allowsUndo = true
+        view.isVerticallyResizable = false
+        view.isHorizontallyResizable = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        // The width a title wraps at is the one it was measured at, which
+        // the map sets.
+        view.textContainer?.widthTracksTextView = false
+        view.isAutomaticLinkDetectionEnabled = false
+        view.isAutomaticDataDetectionEnabled = false
+        view.usesFontPanel = false
+        view.usesRuler = false
+        view.usesFindBar = false
+        view.isEditable = true
+        view.isSelectable = true
+        view.isAutomaticQuoteSubstitutionEnabled = true
+        view.isAutomaticDashSubstitutionEnabled = true
+        view.isAutomaticTextReplacementEnabled = true
+        view.isAutomaticSpellingCorrectionEnabled = true
+        view.isContinuousSpellCheckingEnabled = true
+        view.isGrammarCheckingEnabled = false
+        return view
+    }
+
+    // MARK: The text, put back
+
+    /// Put the whole text in place of what is there, with a selection, as
+    /// one step of this view's history: what a mark typed as Markdown, or
+    /// chosen with a key, does to the text. Undone, the text is as it was.
+    func replaceAll(with text: NSAttributedString, selecting range: NSRange) {
+        guard let storage = textStorage else { return }
+        let previous = NSAttributedString(attributedString: storage)
+        let previousRange = selectedRange()
+        breakUndoCoalescing()
+        undoManager?.registerUndo(withTarget: self) { view in
+            MainActor.assumeIsolated { view.replaceAll(with: previous, selecting: previousRange) }
+        }
+        storage.setAttributedString(text)
+        setSelectedRange(NSRange(location: min(range.location, storage.length), length: 0))
+        if range.length > 0, range.upperBound <= storage.length { setSelectedRange(range) }
+        // Changed from here, not by the keyboard: no notice is sent.
+        owner?.titleDidChange()
+    }
+
+    // MARK: Keys and commands
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Every view in the window is offered a key equivalent. Only the
+        // one being typed in answers.
+        guard window?.firstResponder === self, let owner, let key = event.charactersIgnoringModifiers?.lowercased() else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        switch (key, flags) {
+        case ("z", [.command]): owner.undoInTitle()
+        case ("z", [.command, .shift]): owner.redoInTitle()
+        case ("b", [.command]): owner.toggleInTitle(.bold)
+        case ("i", [.command]): owner.toggleInTitle(.italic)
+        case ("u", [.command]): owner.toggleInTitle(.underline)
+        case ("e", [.command]): owner.toggleInTitle(.code)
+        case ("x", [.command, .shift]): owner.toggleInTitle(.strike)
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+
+    /// The Format menu's marks. A title holds no blocks, and has a link of
+    /// its own and markers for emoji, so the rest are not a title's.
+    @objc func applyEditorFormat(_ sender: Any?) {
+        guard let request = sender as? FormatRequest, case .mark(let mark) = request.format else { return }
+        owner?.toggleInTitle(mark)
+    }
+
+    // The Edit menu's Undo and Redo arrive here: this view's history while
+    // it has any, and then the map's.
+    @objc func undo(_ sender: Any?) { owner?.undoInTitle() }
+    @objc func redo(_ sender: Any?) { owner?.redoInTitle() }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)): return (undoManager?.canUndo ?? false) || (owner?.canUndo ?? false)
+        case #selector(redo(_:)): return undoManager?.canRedo ?? false
+        default: return super.validateUserInterfaceItem(item)
+        }
+    }
+
+    // A title takes what is pasted as words in its own type: the marks of
+    // somewhere else are not a title's.
+    override func paste(_ sender: Any?) {
+        pasteAsPlainText(sender)
+    }
+
+    // Only text is dropped into a title.
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [.string] }
+}

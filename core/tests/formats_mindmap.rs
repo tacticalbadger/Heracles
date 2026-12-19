@@ -793,3 +793,50 @@ fn a_file_of_no_sheets_is_refused() {
     let (maps, _) = read_xmind(&xmind_xml("", &[]));
     assert_eq!(maps.unwrap_err(), ReadError::NotThisKind("an XMind file"));
 }
+
+/// Every boundary anywhere in a map, summaries' topics and floating topics
+/// included.
+fn boundary_count(map: &MindMap) -> usize {
+    let mut count = 0;
+    let mut stack: Vec<&Topic> = vec![&map.centre];
+    stack.extend(&map.floating);
+    while let Some(topic) = stack.pop() {
+        count += topic.boundaries.len();
+        stack.extend(&topic.children);
+        stack.extend(topic.summaries.iter().map(|summary| &summary.topic));
+    }
+    count
+}
+
+#[test]
+fn a_master_boundary_on_a_summarys_topic_is_left_out() {
+    let framed_summary = json!({"id": "s", "title": "Sum", "boundaries": [{"range": "master"}]});
+    let attached = json!([
+        {"title": "Only summarised", "children": {"attached": [{"title": "a"}, {"title": "b"}], "summary": [framed_summary]},
+         "summaries": [{"range": "(0,1)", "topicId": "s"}]},
+        {"title": "Partly summarised", "children": {"attached": [{"title": "c"}, {"title": "d"}, {"title": "e"}],
+         "summary": [{"id": "s2", "title": "Sum", "boundaries": [{"range": "master"}]}]},
+         "summaries": [{"range": "(1,2)", "topicId": "s2"}]}
+    ]);
+    let maps = xmind_maps(&xmind_json(&json_sheet("Sums", attached), &[]));
+    let map = &maps[0].1;
+    assert_eq!(map.centre.children[0].summaries.len(), 1);
+    assert_eq!(map.centre.children[1].summaries.len(), 1);
+    assert_eq!(boundary_count(map), 0, "the first child is not framed");
+
+    let summary = |id: &str| format!(r#"<topics type="summary"><topic id="{id}"><title>Sum</title><boundaries><boundary range="master"/></boundaries></topic></topics>"#);
+    let sheets = format!(
+        r#"<sheet><topic><title>Centre</title><children><topics type="attached">
+        <topic><title>Only summarised</title><children><topics type="attached"><topic><title>a</title></topic><topic><title>b</title></topic></topics>{}</children>
+        <summaries><summary range="(0,1)" topic-id="s"/></summaries></topic>
+        <topic><title>Partly summarised</title><children><topics type="attached"><topic><title>c</title></topic><topic><title>d</title></topic><topic><title>e</title></topic></topics>{}</children>
+        <summaries><summary range="(1,2)" topic-id="s2"/></summaries></topic>
+        </topics></children></topic></sheet>"#,
+        summary("s"),
+        summary("s2")
+    );
+    let maps = xmind_maps(&xmind_xml(&sheets, &[]));
+    let map = &maps[0].1;
+    assert_eq!(map.centre.children[1].summaries.len(), 1);
+    assert_eq!(boundary_count(map), 0);
+}

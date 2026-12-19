@@ -914,14 +914,15 @@ impl MapBuilder {
     }
 
     /// A boundary round the topic at `index` alone, on the topic it hangs
-    /// from. The centre and a floating topic hang from nothing, so have none.
+    /// from. The centre and a floating topic hang from nothing, and a
+    /// summary's topic is in no run of children, so none of them has one.
     pub fn frame(&mut self, index: usize, title: String) {
-        if self.grower.is_root(index) {
+        if self.grower.is_root(index) || self.grower.summary[index].is_some() {
             return;
         }
         let at = self.grower.position[index];
         let parent = self.grower.parent[index];
-        self.push_boundary(parent, Boundary { first: at, last: at, title });
+        self.bound(parent, at, at, title);
     }
 
     /// A boundary round the children `first..=last` of the topic at

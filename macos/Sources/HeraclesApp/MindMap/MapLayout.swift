@@ -226,8 +226,11 @@ struct MapLayout: Equatable, Sendable {
         /// The topic's own frame and its children's blocks, lane by lane,
         /// arranged into one block.
         func arrange(own: CGSize, lanes: [[CGSize]], _ context: ShapeContext) -> Arrangement
-        /// The line from the topic to a child in a lane.
-        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine
+        /// The line from the topic to a child in a lane. `block` is the
+        /// child's own block, everything under it, so that a line can go
+        /// round what sticks out toward the parent.
+        func line(from parent: CGRect, to child: CGRect, in block: CGRect, child id: String, lane: Int,
+                  _ context: ShapeContext) -> MapLine
     }
 
     /// The shape a topic lays its children out in, from the shape in effect
@@ -655,7 +658,8 @@ extension MapLayout {
                     layout.growth[node.id] = node.shape.growth
                     if node.hasToggle { layout.toggles[node.id] = toggle(of: frame, growth: node.shape.growth) }
                     if let owner, joined {
-                        layout.lines.append(nodes[owner].shape.line(from: placed[owner], to: frame, child: node.id,
+                        let area = CGRect(origin: origin, size: block.size)
+                        layout.lines.append(nodes[owner].shape.line(from: placed[owner], to: frame, in: area, child: node.id,
                                                                     lane: lane, context(owner)))
                     }
                     inside = at

@@ -200,7 +200,8 @@ struct MapLayoutTests {
         #expect(near(a.midX, (a1.minX + a2.maxX) / 2))
         #expect(layout.growth["a"] == .down)
         #expect(layout.lines.first { $0.topic == "a1" }?.kind == .elbow)
-        #expect(layout.lines.first { $0.topic == "a" }?.kind == .curve)
+        // Its row sticks out toward the centre, so the line goes round it.
+        #expect(layout.lines.first { $0.topic == "a" }?.kind == .elbow)
         #expect((layout.frames["b"]?.maxX ?? 0) < 0)
     }
 
@@ -270,6 +271,50 @@ struct MapLayoutTests {
         #expect(layout.growth["b"] == .right && b1.minX == b.maxX + 40)
         #expect(layout.lines.first { $0.topic == "a" }?.points.last == CGPoint(x: a.midX, y: a.minY))
         #expect(layout.lines.first { $0.topic == "a1" }?.points.first == CGPoint(x: a.minX, y: a.midY))
+    }
+
+    @Test func aLineToAnOrgTopicInAColumnGoesRoundItsRow() throws {
+        let map = try read(mapJSON([
+            #""id": "c", "structure": "right""#,
+            #""id": "o1", "parent": "c", "structure": "org""#, #""id": "o11", "parent": "o1""#,
+            #""id": "o12", "parent": "o1""#, #""id": "o13", "parent": "o1""#,
+            #""id": "m", "parent": "c""#,
+            #""id": "o2", "parent": "c", "structure": "org""#, #""id": "o21", "parent": "o2""#,
+            #""id": "o22", "parent": "o2""#, #""id": "o23", "parent": "o2""#,
+        ]))
+        let layout = layOut(map)
+        // Each org block is 272 wide and 100 tall, its topic over the middle
+        // of its row; the column is 100 + 18 + 30 + 18 + 100 tall.
+        #expect(layout.frames["o1"] == CGRect(x: 192, y: -133, width: 80, height: 30))
+        #expect(layout.frames["m"] == CGRect(x: 96, y: -15, width: 80, height: 30))
+        #expect(layout.frames["o2"] == CGRect(x: 192, y: 33, width: 80, height: 30))
+        // Out to the middle of the 56 from the centre, along it, and across
+        // at the topic's middle height, above its row.
+        let above = try #require(layout.lines.first { $0.topic == "o1" })
+        #expect(above.kind == .elbow && above.growth == .right)
+        #expect(above.points == [CGPoint(x: 40, y: 0), CGPoint(x: 68, y: 0), CGPoint(x: 68, y: -118),
+                                 CGPoint(x: 192, y: -118)])
+        let below = try #require(layout.lines.first { $0.topic == "o2" })
+        #expect(below.points == [CGPoint(x: 40, y: 0), CGPoint(x: 68, y: 0), CGPoint(x: 68, y: 48),
+                                 CGPoint(x: 192, y: 48)])
+        // A topic that reaches its block's near edge keeps its curve.
+        let straight = try #require(layout.lines.first { $0.topic == "m" })
+        #expect(straight.kind == .curve && straight.points == [CGPoint(x: 40, y: 0), CGPoint(x: 96, y: 0)])
+        try Self.expectClear(above, of: ["o11", "o12", "o13", "m", "o2", "o21", "o22", "o23"], in: layout)
+        try Self.expectClear(below, of: ["o11", "o12", "o13", "m", "o1", "o21", "o22", "o23"], in: layout)
+
+        // Under a list, the line goes down and across at the org topic's
+        // middle height, above the row that sticks out toward the list.
+        let list = try read(mapJSON([
+            #""id": "c", "structure": "tree""#, #""id": "a", "parent": "c", "structure": "org""#,
+            #""id": "a1", "parent": "a""#, #""id": "a2", "parent": "a""#, #""id": "a3", "parent": "a""#,
+        ]))
+        let listed = layOut(list)
+        #expect(listed.frames["a"] == CGRect(x: 78, y: 21, width: 80, height: 30))
+        #expect(listed.frames["a1"]?.minX == -18)
+        let down = try #require(listed.lines.first { $0.topic == "a" })
+        #expect(down.points == [CGPoint(x: -29, y: 15), CGPoint(x: -29, y: 36), CGPoint(x: 78, y: 36)])
+        try Self.expectClear(down, of: ["a1", "a2", "a3"], in: listed)
     }
 
     // MARK: Fold dots
@@ -353,6 +398,13 @@ struct MapLayoutTests {
         #expect(a.minX == 106 && d.minX == 96)
         #expect(d.minY == frame.maxY + 18)
         #expect(b.minY == a.maxY + 18)
+        // Inside the boundary `a` stands 10 further off than `d`, so the
+        // line goes round by the gap rather than across the column's edge.
+        let toA = try #require(layout.lines.first { $0.topic == "a" })
+        #expect(toA.kind == .elbow)
+        #expect(toA.points == [CGPoint(x: 40, y: 0), CGPoint(x: 68, y: 0), CGPoint(x: 68, y: a.midY),
+                               CGPoint(x: 106, y: a.midY)])
+        #expect(layout.lines.first { $0.topic == "d" }?.kind == .curve)
 
         map.setTitle(id, MindMapDocument.inline("Group"))
         let titled = layOut(map)
@@ -635,14 +687,12 @@ struct MapLayoutTests {
             case .up: onward = last.y < first.y
             }
             #expect(onward, "seed \(seed): the line to \(topic) runs back toward \(parent)")
-            // A branch that grows to a side keeps its children clear of
-            // the line to it. (An org chart's row in a column can lie
-            // under the straight segment, which the drawer bends.)
-            guard layout.growth[topic] == .right || layout.growth[topic] == .left else { continue }
-            for below in map.descendants(of: topic) {
-                guard let frame = layout.frames[below] else { continue }
+            // No line passes through any topic's frame, those it joins
+            // included: it may only touch them at its ends.
+            let root = Self.tree(of: topic, in: map)
+            for (other, frame) in layout.frames where Self.tree(of: other, in: map) == root {
                 let crosses = zip(line.points, line.points.dropFirst()).contains { Self.crosses($0, $1, frame) }
-                #expect(!crosses, "seed \(seed): the line to \(topic) crosses \(below), under it")
+                #expect(!crosses, "seed \(seed): the line to \(topic) crosses \(other)")
             }
         }
 

@@ -603,7 +603,8 @@ What comes across from a file:
   network**, by the readers of zip and XML the core already has. It is
   checked before it is read for being nested too deep to read safely,
   and a file of more than 20,000 topics is cut there and says so in a
-  floating topic.
+  floating topic. No more than 20,000 boundaries and 20,000
+  relationships are kept from one file either.
 
 ## Saving, two windows, and undo
 

@@ -824,15 +824,33 @@ impl Grower {
 /// What a floating topic says when an import was cut at `MAX_TOPICS`.
 pub const CUT_NOTICE: &str = "This file had more topics than Heracles reads: the first 20,000 are here.";
 
+/// What one import may still read: topics, boundaries and relationships.
+/// Only topics are cut with a notice. Of boundaries and relationships, the
+/// first ones met are kept, so that a file cannot make the map's document
+/// as large as it likes with them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Room {
+    pub topics: usize,
+    pub boundaries: usize,
+    pub relations: usize,
+}
+
+impl Room {
+    /// What a whole import reads.
+    pub const IMPORT: Room = Room { topics: MAX_TOPICS, boundaries: MAX_TOPICS, relations: MAX_TOPICS };
+}
+
 /// A map read from another program's file, a topic at a time, as the reader
 /// walks the file with a stack of its own. What the readers share is here:
 /// a topic that would lie deeper than `MAX_TOPIC_DEPTH` hangs from its
-/// ancestor at the limit, and once `MAX_TOPICS` are read no more are taken
-/// and the map ends with a floating topic that says so.
+/// ancestor at the limit, once `MAX_TOPICS` are read no more are taken and
+/// the map ends with a floating topic that says so, and no more than
+/// `MAX_TOPICS` boundaries and relationships are kept.
 pub struct MapBuilder {
     grower: Grower,
-    /// How many topics this map may hold, the centre among them.
-    limit: usize,
+    /// What this map may hold, its centre among the topics.
+    room: Room,
+    boundaries: usize,
     cut: bool,
 }
 
@@ -841,18 +859,13 @@ impl MapBuilder {
     pub const CENTRE: usize = 0;
 
     pub fn new(centre: Topic) -> MapBuilder {
-        MapBuilder::with_limit(centre, MAX_TOPICS)
+        MapBuilder::with_room(centre, Room::IMPORT)
     }
 
-    /// A map that may hold `limit` topics, for a file of several maps whose
-    /// earlier maps took the rest of what an import reads.
-    pub fn with_limit(centre: Topic, limit: usize) -> MapBuilder {
-        MapBuilder { grower: Grower::new(centre), limit, cut: false }
-    }
-
-    /// How many topics the map holds.
-    pub fn topic_count(&self) -> usize {
-        self.grower.topics.len()
+    /// A map that may hold what `room` says, for a file of several maps
+    /// whose earlier maps took the rest of what an import reads.
+    pub fn with_room(centre: Topic, room: Room) -> MapBuilder {
+        MapBuilder { grower: Grower::new(centre), room, boundaries: 0, cut: false }
     }
 
     /// Whether a topic was refused for want of room.
@@ -885,7 +898,7 @@ impl MapBuilder {
     }
 
     fn has_room(&mut self) -> bool {
-        if self.grower.topics.len() >= self.limit {
+        if self.grower.topics.len() >= self.room.topics {
             self.cut = true;
         }
         !self.cut
@@ -902,26 +915,41 @@ impl MapBuilder {
 
     /// A boundary round the topic at `index` alone, on the topic it hangs
     /// from. The centre and a floating topic hang from nothing, so have none.
-    pub fn frame(&mut self, index: usize) {
+    pub fn frame(&mut self, index: usize, title: String) {
         if self.grower.is_root(index) {
             return;
         }
         let at = self.grower.position[index];
         let parent = self.grower.parent[index];
-        self.grower.topics[parent].boundaries.push(Boundary { first: at, last: at, title: String::new() });
+        self.push_boundary(parent, Boundary { first: at, last: at, title });
     }
 
     /// A boundary round the children `first..=last` of the topic at
     /// `parent`, left out when that run is not among the children it holds.
     pub fn bound(&mut self, parent: usize, first: usize, last: usize, title: String) {
         if self.is_run(parent, first, last) {
-            self.grower.topics[parent].boundaries.push(Boundary { first, last, title });
+            self.push_boundary(parent, Boundary { first, last, title });
+        }
+    }
+
+    fn push_boundary(&mut self, parent: usize, boundary: Boundary) {
+        if self.boundaries < self.room.boundaries {
+            self.boundaries += 1;
+            self.grower.topics[parent].boundaries.push(boundary);
         }
     }
 
     /// The map, with `relations` kept where both ends were read and differ.
     pub fn finish(self, relations: Vec<Relation>) -> MindMap {
+        self.finish_with_room(relations).0
+    }
+
+    /// The map, as `finish` makes it, and what is left of the room it was
+    /// given, for the next map of the same file.
+    pub fn finish_with_room(self, relations: Vec<Relation>) -> (MindMap, Room) {
         let cut = self.cut;
+        let topics = self.room.topics.saturating_sub(self.grower.topics.len());
+        let boundaries = self.room.boundaries - self.boundaries;
         let mut roots = self.grower.finish_roots().into_iter();
         let centre = roots.next().unwrap_or_default();
         let mut floating: Vec<Topic> = roots.collect();
@@ -934,16 +962,19 @@ impl MapBuilder {
                 ids.insert(topic.id.clone());
             }
             stack.extend(&topic.children);
+            stack.extend(topic.summaries.iter().map(|summary| &summary.topic));
         }
         map.relations = relations
             .into_iter()
             .filter(|relation| relation.from != relation.to && ids.contains(&relation.from) && ids.contains(&relation.to))
+            .take(self.room.relations)
             .collect();
         if cut {
             floating.push(Topic::titled(CUT_NOTICE));
         }
         map.floating = floating;
-        map
+        let relations = self.room.relations - map.relations.len();
+        (map, Room { topics, boundaries, relations })
     }
 }
 

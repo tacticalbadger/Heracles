@@ -28,11 +28,11 @@ use super::zip::Archive;
 use super::{ReadError, paragraphs, web_link, xml};
 use crate::doc::Node;
 use crate::doc::html::{HtmlOptions, html_to_doc};
-use crate::doc::mindmap::{CUT_NOTICE, MAX_TOPICS, MapBuilder, MindMap, Relation, Side, Topic};
+use crate::doc::mindmap::{CUT_NOTICE, MAX_TOPICS, MapBuilder, MindMap, Relation, Room, Side, Topic};
 use roxmltree::Node as Xml;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const KIND: ReadError = ReadError::NotThisKind("an XMind file");
 
@@ -133,9 +133,12 @@ struct Read<N> {
     detached: Vec<N>,
     summary_topics: Vec<N>,
     callouts: Vec<N>,
-    /// Each summary's run as written, and the id of its topic.
-    summaries: Vec<(String, String)>,
-    /// Each boundary's run as written, and its words.
+    /// The run of each of `summary_topics`, as written, by its topic's id.
+    /// Only those topics' runs are kept, so a topic is matched to its run
+    /// at once, however many entries of other kinds the file holds.
+    summaries: HashMap<String, String>,
+    /// Each boundary's run as written, and its words: no more than an
+    /// import keeps.
     boundaries: Vec<(String, String)>,
 }
 
@@ -145,9 +148,9 @@ type Sheet<N> = (Option<String>, Option<N>, Vec<Relation>);
 /// The map of each sheet, until the file has given all an import reads.
 fn read_sheets<N: Copy>(sheets: Vec<Sheet<N>>, parts: impl Fn(N) -> Read<N>) -> Vec<(String, MindMap)> {
     let mut maps: Vec<(String, MindMap)> = Vec::new();
-    let mut used = 0;
+    let mut room = Room::IMPORT;
     for (number, (title, centre, relations)) in sheets.into_iter().enumerate() {
-        if used >= MAX_TOPICS {
+        if room.topics == 0 {
             // The sheets before filled what an import reads to the topic,
             // and this one is not read.
             if let Some((_, last)) = maps.last_mut() {
@@ -158,12 +161,13 @@ fn read_sheets<N: Copy>(sheets: Vec<Sheet<N>>, parts: impl Fn(N) -> Read<N>) -> 
         let title = title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty());
         let name = title.unwrap_or_else(|| format!("Sheet {}", number + 1));
         let builder = match centre {
-            Some(centre) => read_map(centre, &parts, MAX_TOPICS - used),
-            None => MapBuilder::with_limit(Topic { structure: Some("map".into()), ..Topic::default() }, MAX_TOPICS - used),
+            Some(centre) => read_map(centre, &parts, room),
+            None => MapBuilder::with_room(Topic { structure: Some("map".into()), ..Topic::default() }, room),
         };
-        used += builder.topic_count();
         let cut = builder.is_cut();
-        maps.push((name, builder.finish(relations)));
+        let (map, left) = builder.finish_with_room(relations);
+        room = left;
+        maps.push((name, map));
         if cut {
             break;
         }
@@ -171,11 +175,11 @@ fn read_sheets<N: Copy>(sheets: Vec<Sheet<N>>, parts: impl Fn(N) -> Read<N>) -> 
     maps
 }
 
-/// One sheet's topics, read with a stack of its own, holding at most
-/// `limit` of them.
-fn read_map<N: Copy>(centre: N, parts: &impl Fn(N) -> Read<N>, limit: usize) -> MapBuilder {
+/// One sheet's topics, read with a stack of its own, holding no more than
+/// `room`.
+fn read_map<N: Copy>(centre: N, parts: &impl Fn(N) -> Read<N>, room: Room) -> MapBuilder {
     let read = parts(centre);
-    let mut builder = MapBuilder::with_limit(topic_of(&read, true), limit);
+    let mut builder = MapBuilder::with_room(topic_of(&read, true), room);
     // Each topic whose children are due to be added, the next one last.
     let mut stack: Vec<(Read<N>, usize)> = vec![(read, MapBuilder::CENTRE)];
     'reading: while let Some((read, index)) = stack.pop() {
@@ -192,15 +196,19 @@ fn read_map<N: Copy>(centre: N, parts: &impl Fn(N) -> Read<N>, limit: usize) -> 
         // now and nothing else yet, so the builder holds what the run names.
         let count = next.len();
         for (range, title) in &read.boundaries {
-            if let Some((first, last)) = run(range, count) {
+            if range.trim() == "master" {
+                // XMind's boundary on one topic goes round it and all under
+                // it. On the centre or a floating topic it is left out.
+                builder.frame(index, title.clone());
+            } else if let Some((first, last)) = run(range, count) {
                 builder.bound(index, first, last, title.clone());
             }
         }
         for &node in &read.summary_topics {
             let child = parts(node);
-            let named = read.summaries.iter().find(|(_, id)| !child.id.is_empty() && *id == child.id);
             let topic = topic_of(&child, false);
-            let added = match named.and_then(|(range, _)| run(range, count)) {
+            let named = read.summaries.get(&child.id).filter(|_| !child.id.is_empty());
+            let added = match named.and_then(|range| run(range, count)) {
                 Some((first, last)) => builder.add_summary(index, first, last, topic),
                 None => builder.add(index, topic),
             };
@@ -287,7 +295,24 @@ fn html_note(html: &str) -> Vec<Node> {
             block.content.pop();
         }
     }
-    blocks
+    if is_blank(&blocks) { Vec::new() } else { blocks }
+}
+
+/// Whether blocks hold no words and nothing else: only empty paragraphs
+/// and headings, line breaks, and what holds nothing but those.
+fn is_blank(blocks: &[Node]) -> bool {
+    let mut stack: Vec<&Node> = blocks.iter().collect();
+    while let Some(node) = stack.pop() {
+        if node.text.as_deref().is_some_and(|text| !text.trim().is_empty()) {
+            return false;
+        }
+        let empty_leaf = matches!(node.kind.as_str(), "paragraph" | "heading" | "hardBreak" | "text");
+        if node.content.is_empty() && !empty_leaf {
+            return false;
+        }
+        stack.extend(&node.content);
+    }
+    true
 }
 
 /// A node whose content is being sorted: what is still to be looked at,
@@ -469,7 +494,7 @@ fn read_json(json: &[u8]) -> Result<Vec<(String, MindMap)>, ReadError> {
     deserializer.disable_recursion_limit();
     let value = Value::deserialize(&mut deserializer).map_err(unreadable)?;
     deserializer.end().map_err(unreadable)?;
-    let Some(sheets) = value.as_array() else { return Err(KIND) };
+    let Some(sheets) = value.as_array().filter(|sheets| !sheets.is_empty()) else { return Err(KIND) };
     let sheets: Vec<Sheet<&Value>> = sheets
         .iter()
         .map(|sheet| {
@@ -496,6 +521,23 @@ fn json_text(value: Option<&Value>) -> String {
 /// The items of an array, or none for anything else.
 fn json_list(value: Option<&Value>) -> Vec<&Value> {
     value.and_then(Value::as_array).map(|items| items.iter().collect()).unwrap_or_default()
+}
+
+/// The run of each of `topics` that has one, by its id, from `entries` of
+/// a topic id and a run. The first entry for a topic is its run.
+fn runs_of<'a, N: Copy>(
+    topics: &[N],
+    id_of: impl Fn(N) -> Option<&'a str>,
+    entries: impl Iterator<Item = (&'a str, &'a str)>,
+) -> HashMap<String, String> {
+    let ids: HashSet<&str> = topics.iter().filter_map(|&topic| id_of(topic)).filter(|id| !id.is_empty()).collect();
+    let mut runs = HashMap::new();
+    for (id, range) in entries {
+        if ids.contains(id) {
+            runs.entry(id.to_string()).or_insert_with(|| range.to_string());
+        }
+    }
+    runs
 }
 
 fn json_read(topic: &Value) -> Read<&Value> {
@@ -541,13 +583,17 @@ fn json_read(topic: &Value) -> Read<&Value> {
         detached: group("detached"),
         summary_topics: group("summary"),
         callouts: group("callout"),
-        summaries: json_list(topic.get("summaries"))
-            .into_iter()
-            .map(|summary| (json_text(summary.get("range")), json_text(summary.get("topicId"))))
-            .collect(),
+        summaries: runs_of(
+            &group("summary"),
+            |node| node.get("id").and_then(Value::as_str),
+            json_list(topic.get("summaries")).into_iter().filter_map(|summary| {
+                Some((summary.get("topicId")?.as_str()?, summary.get("range")?.as_str()?))
+            }),
+        ),
         boundaries: json_list(topic.get("boundaries"))
             .into_iter()
-            .map(|boundary| (json_text(boundary.get("range")), json_text(boundary.get("title"))))
+            .filter_map(|boundary| Some((boundary.get("range")?.as_str()?.to_string(), json_text(boundary.get("title")))))
+            .take(MAX_TOPICS)
             .collect(),
     }
 }
@@ -558,7 +604,7 @@ fn xml_maps(content: &[u8]) -> Result<Vec<(String, MindMap)>, ReadError> {
     let text = xml::text(content);
     let document = xml::parse(&text)?;
     let root = document.root_element();
-    if root.tag_name().name() != "xmap-content" {
+    if root.tag_name().name() != "xmap-content" || xml::child(root, "sheet").is_none() {
         return Err(KIND);
     }
     let sheets: Vec<Sheet<Xml>> = xml::children(root, "sheet")
@@ -609,6 +655,7 @@ fn xml_read<'a, 'input>(topic: Xml<'a, 'input>) -> Read<Xml<'a, 'input>> {
         .flat_map(|extension| listed(extension, "content", "right-number"))
         .find_map(|right| own_text(right).trim().parse().ok());
     let note = listed(topic, "notes", "plain").first().map_or(NoteText::None, |plain| NoteText::Plain(own_text(*plain)));
+    let summary_topics = topics_of(topic, "summary");
     Read {
         id: topic.attribute("id").unwrap_or_default().to_string(),
         title: xml::child(topic, "title").map(own_text).unwrap_or_default(),
@@ -627,21 +674,22 @@ fn xml_read<'a, 'input>(topic: Xml<'a, 'input>) -> Read<Xml<'a, 'input>> {
         right_number,
         attached: topics_of(topic, "attached"),
         detached: topics_of(topic, "detached"),
-        summary_topics: topics_of(topic, "summary"),
+        summary_topics: summary_topics.clone(),
         callouts: topics_of(topic, "callout"),
-        summaries: listed(topic, "summaries", "summary")
-            .into_iter()
-            .map(|summary| {
-                let range = summary.attribute("range").unwrap_or_default().to_string();
-                (range, summary.attribute("topic-id").unwrap_or_default().to_string())
-            })
-            .collect(),
+        summaries: runs_of(
+            &summary_topics,
+            |node: Xml<'a, 'input>| node.attribute("id"),
+            listed(topic, "summaries", "summary")
+                .into_iter()
+                .filter_map(|summary| Some((summary.attribute("topic-id")?, summary.attribute("range")?))),
+        ),
         boundaries: listed(topic, "boundaries", "boundary")
             .into_iter()
-            .map(|boundary| {
-                let range = boundary.attribute("range").unwrap_or_default().to_string();
-                (range, xml::child(boundary, "title").map(own_text).unwrap_or_default())
+            .filter_map(|boundary| {
+                let range = boundary.attribute("range")?.to_string();
+                Some((range, xml::child(boundary, "title").map(own_text).unwrap_or_default()))
             })
+            .take(MAX_TOPICS)
             .collect(),
     }
 }

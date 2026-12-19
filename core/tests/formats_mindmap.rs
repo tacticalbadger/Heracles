@@ -700,3 +700,96 @@ fn a_picture_in_a_notes_html_is_left_out() {
         stack.extend(node.content);
     }
 }
+
+#[test]
+fn many_summaries_and_entries_of_another_kind_are_read_without_a_search_for_each() {
+    let count = 20_000;
+    // The wrong entries come first, where a search for each topic's run
+    // would go through all of them.
+    let mut entries: Vec<Value> = (0..200_000).map(|_| json!(0)).collect();
+    entries.extend((0..count).map(|at| json!({"range": "(0,1)", "topicId": format!("s{at}")})));
+    let summary_topics: Vec<Value> = (0..count).map(|at| json!({"id": format!("s{at}"), "title": "sum"})).collect();
+    let attached = json!([{"id": "t", "title": "Sums",
+        "children": {"attached": [{"title": "a"}, {"title": "b"}], "summary": summary_topics}, "summaries": entries}]);
+    let maps = xmind_maps(&xmind_json(&json_sheet("Sums", attached), &[]));
+    let sums = &maps[0].1.centre.children[0];
+    assert_eq!(sums.summaries.len(), MAX_TOPICS - 4, "the centre, the topic and its two children took four");
+    assert!(sums.summaries.iter().all(|summary| (summary.first, summary.last) == (0, 1)));
+
+    let mut summaries = "<summary/>".repeat(200_000);
+    let mut topics = String::new();
+    for at in 0..count {
+        summaries.push_str(&format!(r#"<summary range="(0,1)" topic-id="s{at}"/>"#));
+        topics.push_str(&format!(r#"<topic id="s{at}"><title>sum</title></topic>"#));
+    }
+    let sheets = format!(
+        r#"<sheet><topic><title>Centre</title><children><topics type="attached"><topic id="t"><title>Sums</title>
+        <children><topics type="attached"><topic><title>a</title></topic><topic><title>b</title></topic></topics>
+        <topics type="summary">{topics}</topics></children><summaries>{summaries}</summaries></topic></topics></children></topic></sheet>"#
+    );
+    let maps = xmind_maps(&xmind_xml(&sheets, &[]));
+    assert_eq!(maps[0].1.centre.children[0].summaries.len(), MAX_TOPICS - 4);
+}
+
+#[test]
+fn a_master_boundary_goes_round_its_topic() {
+    let attached = json!([
+        {"title": "First"},
+        {"title": "Framed", "boundaries": [{"range": "master", "title": "All of it"}],
+         "children": {"attached": [{"title": "a"}], "summary": [{"id": "s", "title": "Not a summary"}]},
+         "summaries": [{"range": "master", "topicId": "s"}]}
+    ]);
+    let mut sheets = json_sheet("Frames", attached);
+    sheets[0]["rootTopic"]["boundaries"] = json!([{"range": "master"}]);
+    let maps = xmind_maps(&xmind_json(&sheets, &[]));
+    let centre = &maps[0].1.centre;
+    let boundaries: Vec<(usize, usize, &str)> = centre.boundaries.iter().map(|b| (b.first, b.last, b.title.as_str())).collect();
+    assert_eq!(boundaries, [(1, 1, "All of it")], "a master boundary on the centre is left out");
+    assert_eq!(titles(&centre.children[1].children), ["a", "Not a summary"], "a master summary is no summary");
+    assert!(centre.children[1].summaries.is_empty());
+
+    let sheets = r#"<sheet><topic><title>Centre</title><boundaries><boundary range="master"/></boundaries>
+        <children><topics type="attached"><topic><title>First</title></topic><topic><title>Framed</title>
+        <boundaries><boundary range="master"><title>All of it</title></boundary></boundaries></topic></topics></children></topic></sheet>"#;
+    let maps = xmind_maps(&xmind_xml(sheets, &[]));
+    let centre = &maps[0].1.centre;
+    let boundaries: Vec<(usize, usize, &str)> = centre.boundaries.iter().map(|b| (b.first, b.last, b.title.as_str())).collect();
+    assert_eq!(boundaries, [(1, 1, "All of it")]);
+}
+
+#[test]
+fn relationships_across_a_file_stop_at_twenty_thousand() {
+    let sheet = |title: &str, pairs: std::ops::Range<usize>| {
+        let attached: Vec<Value> = (0..200).map(|at| json!({"id": format!("{title}{at}"), "title": "t"})).collect();
+        let relationships: Vec<Value> = pairs
+            .map(|pair| json!({"end1Id": format!("{title}{}", pair / 199), "end2Id": format!("{title}{}", (pair / 199 + 1 + pair % 199) % 200)}))
+            .collect();
+        json!({"title": title, "rootTopic": {"title": title, "children": {"attached": attached}}, "relationships": relationships})
+    };
+    let maps = xmind_maps(&xmind_json(&json!([sheet("a", 0..12_500), sheet("b", 0..12_500)]), &[]));
+    assert_eq!(maps[0].1.relations.len(), 12_500);
+    assert_eq!(maps[1].1.relations.len(), MAX_TOPICS - 12_500, "the first ones met are kept");
+}
+
+#[test]
+fn boundaries_across_a_file_stop_at_twenty_thousand() {
+    let boundaries: Vec<Value> = (0..25_000).map(|_| json!({"range": "(0,0)"})).collect();
+    let attached = json!([{"title": "Framed", "children": {"attached": [{"title": "a"}]}, "boundaries": boundaries}]);
+    let maps = xmind_maps(&xmind_json(&json_sheet("Frames", attached), &[]));
+    assert_eq!(maps[0].1.centre.children[0].boundaries.len(), MAX_TOPICS);
+}
+
+#[test]
+fn a_note_of_nothing_but_breaks_and_a_picture_is_no_note() {
+    let attached = json!([{"title": "Blank", "notes": {"realHTML": {"content": r#"<div><img src="x.png"><br></div><p> </p>"#}}}]);
+    let maps = xmind_maps(&xmind_json(&json_sheet("Notes", attached), &[]));
+    assert_eq!(maps[0].1.centre.children[0].note, Vec::<Node>::new());
+}
+
+#[test]
+fn a_file_of_no_sheets_is_refused() {
+    let (maps, _) = read_xmind(&xmind_json(&json!([]), &[]));
+    assert_eq!(maps.unwrap_err(), ReadError::NotThisKind("an XMind file"));
+    let (maps, _) = read_xmind(&xmind_xml("", &[]));
+    assert_eq!(maps.unwrap_err(), ReadError::NotThisKind("an XMind file"));
+}

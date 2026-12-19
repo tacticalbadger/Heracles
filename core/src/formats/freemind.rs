@@ -109,7 +109,7 @@ pub fn freemind_to_map(bytes: &[u8]) -> Result<MindMap, ReadError> {
         let topic = topic_of(node, parent == MapBuilder::CENTRE, &mut relations);
         let Some(index) = builder.add(parent, topic) else { break };
         if xml::child(node, "cloud").is_some() {
-            builder.frame(index);
+            builder.frame(index, String::new());
         }
         stack.extend(nodes_in(node).map(|child| (child, index)));
     }

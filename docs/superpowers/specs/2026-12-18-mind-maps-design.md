@@ -350,6 +350,10 @@ the Map** takes it away again.
 - **A branch inside a map can have another shape**, an org chart on one
   side of a mind map for one. Mind Map is the shape of a whole map
   only: a branch set to it is a tree to its side.
+- **A tree to a side never grows back toward its parent.** On the left
+  of a map, or under any topic whose children grow to the left, Tree to
+  the Right is a tree to the left, and the other way about. Under an
+  org chart, and for a floating topic, each means what it says.
 - **No two topics overlap**, in any shape or mixture of them, and
   siblings keep their order.
 - **Lines** are curves in a mind map and a tree to a side, and square

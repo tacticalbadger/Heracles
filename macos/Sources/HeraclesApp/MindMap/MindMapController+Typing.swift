@@ -368,12 +368,38 @@ extension MindMapController {
 
     // MARK: Undo in a title
 
+    // `canUndoNow` and `canRedoNow` are the one answer the keys, the Edit
+    // menu and `canPerform` all read, so that what is offered and what is
+    // done cannot differ: with nothing to do, every route does nothing.
+
+    /// Undo has something to do: the title's own typing; a topic just made
+    /// and left empty, which ending the typing takes away; a title changed
+    /// since the caret arrived, which ending the typing makes a step; or a
+    /// step of the map's.
+    var canUndoNow: Bool {
+        guard isEditable else { return false }
+        guard let id = typing else { return canUndo }
+        if typingUndoManager.canUndo || canUndo { return true }
+        let now = title(of: id) ?? []
+        if typingIsNew, now.isEmpty, document.topics[id] != nil { return true }
+        return !typingOwnsStep && typingBefore != nil && now != typingStart
+    }
+
+    /// Redo has something to do: the title's own typing, or a step of the
+    /// map's. Typing forgets the map's redo, so that is only there while
+    /// nothing has been typed since the caret arrived.
+    var canRedoNow: Bool {
+        guard isEditable else { return false }
+        return (typing != nil && typingUndoManager.canRedo) || canRedo
+    }
+
     /// Undo with the caret in a title, by whatever route it comes: the
     /// typing there while there is any; then the typing ends, keeping what
     /// is left, and the map's step before is undone. A topic just made and
     /// left empty is taken away by that ending, which is the undoing, and
     /// nothing more is.
     func undoInTitle() {
+        guard canUndoNow else { return }
         if typingUndoManager.canUndo {
             typingUndoManager.undo()
             // The text view's own undo does not always say it changed.
@@ -389,6 +415,7 @@ extension MindMapController {
     /// forgets the map's redo, so that is only there while nothing has been
     /// typed since the caret arrived.
     func redoInTitle() {
+        guard canRedoNow else { return }
         if typingUndoManager.canRedo {
             typingUndoManager.redo()
             titleDidChange()

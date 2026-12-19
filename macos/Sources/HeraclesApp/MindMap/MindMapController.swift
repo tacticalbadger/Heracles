@@ -248,6 +248,10 @@ final class MindMapController: NSObject {
     /// one, so that the topic and its title stay one step, undone first,
     /// and a topic left empty can still be taken away with no trace.
     /// False when that step is not there to work under.
+    ///
+    /// `work` runs twice: once on the map without the new topic, and once
+    /// on the map as it is. So it must not make an id inside itself, which
+    /// would make two different ones: ids are made before the call.
     private func changeUnderNewTopic(_ work: (inout MindMapDocument) -> Void) -> Bool {
         guard hasBegunStep, let bare = history.undo(from: document) else { return false }
         history.forgetRedo()

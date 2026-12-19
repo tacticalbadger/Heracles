@@ -261,6 +261,103 @@ struct MindMapTypingTests {
         #expect(!map.textView.validateUserInterfaceItem(redo))
     }
 
+    @Test func shiftCommandZWithNothingToRedoLeavesTheCaretAndTheNewTopic() throws {
+        let harness = MapHarness(treeMap)
+        let map = harness.map
+        map.select(["b"])
+        harness.key(48, "\t")
+        let made = try #require(map.typing)
+        harness.commandZ(shift: true)
+        map.redo()
+        #expect(map.typing == made && map.document.topics[made] != nil)
+        #expect(harness.window.firstResponder === map.textView)
+        // Nor in an old title, after typing.
+        let old = typing(in: "b")
+        old.type("x")
+        old.commandZ(shift: true)
+        old.map.redo()
+        #expect(old.map.typing == "b" && old.title("b") == "bx")
+        #expect(old.window.firstResponder === old.map.textView)
+    }
+
+    @Test func commandZWithNothingToUndoLeavesTheCaret() throws {
+        let harness = typing(in: "b")
+        let map = harness.map
+        #expect(!map.canUndo)
+        harness.commandZ()
+        map.undo()
+        #expect(map.typing == "b" && harness.window.firstResponder === map.textView)
+        // Its title typed in and undone again is nothing left to undo.
+        harness.type("x")
+        harness.commandZ()
+        #expect(harness.title("b") == "b")
+        harness.commandZ()
+        #expect(map.typing == "b" && harness.window.firstResponder === map.textView)
+    }
+
+    /// What the Edit menu offers, what `canPerform` says, and what the key
+    /// does agree, in each of six states.
+    @Test func theMenuTheCommandsAndTheKeysAgreeOnUndoAndRedo() throws {
+        let states: [(String, (MapHarness) -> Void)] = [
+            ("no caret, no history", { _ in }),
+            ("no caret, history both ways", { harness in
+                harness.map.change { $0.setFolded(["a"], true) }
+                harness.map.change { $0.setTitle("d", MindMapDocument.inline("D")) }
+                harness.map.undo()
+            }),
+            ("an old title untouched", { harness in
+                harness.map.change { $0.setFolded(["a"], true) }
+                harness.map.change { $0.setTitle("d", MindMapDocument.inline("D")) }
+                harness.map.undo()
+                harness.map.select(["b"])
+                harness.key(36, "\r", .command)
+            }),
+            ("an old title typed in", { harness in
+                harness.map.select(["b"])
+                harness.key(36, "\r", .command)
+                harness.type("x")
+            }),
+            ("a new topic empty", { harness in
+                harness.map.select(["b"])
+                harness.key(48, "\t")
+            }),
+            ("a new topic typed in", { harness in
+                harness.map.select(["b"])
+                harness.key(48, "\t")
+                harness.type("A")
+            }),
+        ]
+        for (name, make) in states {
+            for redo in [false, true] {
+                let harness = MapHarness(treeMap)
+                make(harness)
+                let map = harness.map
+                let command: MapCommand = redo ? .redo : .undo
+                let offered: Bool
+                if map.typing != nil {
+                    let item = NSMenuItem(title: "", action: redo ? #selector(TopicTextView.redo(_:)) : #selector(TopicTextView.undo(_:)),
+                                          keyEquivalent: "")
+                    offered = map.textView.validateUserInterfaceItem(item)
+                } else {
+                    let item = NSMenuItem(title: "", action: redo ? #selector(MindMapCanvasView.redo(_:)) : #selector(MindMapCanvasView.undo(_:)),
+                                          keyEquivalent: "")
+                    offered = map.canvas.validateUserInterfaceItem(item)
+                }
+                let can = map.canPerform(command)
+                let before = (map.document, map.typing, map.textView.string)
+                if map.typing != nil {
+                    harness.commandZ(shift: redo)
+                } else if redo {
+                    map.canvas.redo(nil)
+                } else {
+                    map.canvas.undo(nil)
+                }
+                let did = before != (map.document, map.typing, map.textView.string)
+                #expect(offered == can && can == did, "\(name), \(redo ? "redo" : "undo"): menu \(offered), command \(can), key \(did)")
+            }
+        }
+    }
+
     @Test func undoFromTheMenuWhileTypingDoesWhatCommandZDoes() throws {
         let harness = MapHarness(newMap)
         let map = harness.map
@@ -280,8 +377,10 @@ struct MindMapTypingTests {
         old.type("x")
         old.map.perform(.undo)
         #expect(old.title("b") == "b" && old.map.typing == "b")
+        // With nothing left to undo anywhere, Undo does nothing, by any route.
+        #expect(!old.map.canPerform(.undo))
         old.map.undo()
-        #expect(old.map.typing == nil && old.title("b") == "b")
+        #expect(old.map.typing == "b" && old.title("b") == "b")
     }
 
     @Test func theTopicBeingTypedInStaysWhereItIsOnTheScreen() throws {

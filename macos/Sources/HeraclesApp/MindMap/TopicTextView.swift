@@ -117,8 +117,9 @@ final class TopicTextView: NSTextView {
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {
-        case #selector(undo(_:)): return (undoManager?.canUndo ?? false) || (owner?.canUndo ?? false)
-        case #selector(redo(_:)): return (undoManager?.canRedo ?? false) || (owner?.canRedo ?? false)
+        // The same answers the keys and the map's commands read.
+        case #selector(undo(_:)): return owner?.canUndoNow ?? false
+        case #selector(redo(_:)): return owner?.canRedoNow ?? false
         default: return super.validateUserInterfaceItem(item)
         }
     }

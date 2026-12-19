@@ -135,9 +135,9 @@ extension MindMapController {
         case .foldAll, .unfoldAll:
             return true
         case .undo:
-            return canUndo || typing != nil
+            return canUndoNow
         case .redo:
-            return canRedo || (typing != nil && typingUndoManager.canRedo)
+            return canRedoNow
         // Task 13: duplicate, copy, cut and paste are the clipboard's.
         // Task 15: relationship, boundary, summary, checkbox, marker,
         // label, link, picture, note, color, shape and look.

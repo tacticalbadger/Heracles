@@ -107,6 +107,7 @@ extension MapLayout {
     struct SideTreeShape: Shape {
         var direction: Direction
         var growth: MapGrowth { direction.growth }
+        var sequence: MapGrowth { .down }
         var lanes: Int { 1 }
 
         func direction(ofLane lane: Int) -> Direction { direction }
@@ -115,8 +116,8 @@ extension MapLayout {
             Stacking(gap: context.isCentre ? context.metrics.mainTopicGap : context.metrics.siblingGap, away: growth)
         }
 
-        func arrange(own: CGSize, lanes: [[CGSize]], _ context: ShapeContext) -> Arrangement {
-            let column = stacking(ofLane: 0, context).stack(lanes.first ?? [])
+        func arrange(own: CGSize, lanes: [[Extent]], _ context: ShapeContext) -> Arrangement {
+            let column = stacking(ofLane: 0, context).stack((lanes.first ?? []).map(\.size))
             guard !column.places.isEmpty else {
                 return Arrangement(size: own, frame: CGRect(origin: .zero, size: own), places: [[]])
             }
@@ -132,7 +133,7 @@ extension MapLayout {
                                frame: CGRect(origin: CGPoint(x: topicX, y: topicY), size: own), places: [places])
         }
 
-        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine {
+        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine? {
             MapLayout.sideLine(from: parent, to: child, child: id, growth: growth, context)
         }
     }
@@ -143,6 +144,7 @@ extension MapLayout {
     /// taller column.
     struct TwoSidedShape: Shape {
         var growth: MapGrowth { .right }
+        var sequence: MapGrowth { .down }
         var lanes: Int { 2 }
 
         func direction(ofLane lane: Int) -> Direction { lane == 0 ? .right : .left }
@@ -151,9 +153,9 @@ extension MapLayout {
             SideTreeShape(direction: direction(ofLane: lane)).stacking(ofLane: 0, context)
         }
 
-        func arrange(own: CGSize, lanes: [[CGSize]], _ context: ShapeContext) -> Arrangement {
-            let right = stacking(ofLane: 0, context).stack(lanes.first ?? [])
-            let left = stacking(ofLane: 1, context).stack(lanes.count > 1 ? lanes[1] : [])
+        func arrange(own: CGSize, lanes: [[Extent]], _ context: ShapeContext) -> Arrangement {
+            let right = stacking(ofLane: 0, context).stack((lanes.first ?? []).map(\.size))
+            let left = stacking(ofLane: 1, context).stack(lanes.count > 1 ? lanes[1].map(\.size) : [])
             let gap = context.isCentre ? context.metrics.centreGap : context.metrics.childGap
             let rightGap = right.places.isEmpty ? 0 : gap
             let leftGap = left.places.isEmpty ? 0 : gap
@@ -169,7 +171,7 @@ extension MapLayout {
                          left.places.map { CGPoint(x: $0.x, y: $0.y + leftY) }])
         }
 
-        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine {
+        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine? {
             MapLayout.sideLine(from: parent, to: child, child: id, growth: direction(ofLane: lane).growth, context)
         }
     }
@@ -182,6 +184,7 @@ extension MapLayout {
         /// their own that grows to a side.
         var direction: Direction
         var growth: MapGrowth { .down }
+        var sequence: MapGrowth { .right }
         var lanes: Int { 1 }
 
         func direction(ofLane lane: Int) -> Direction { direction }
@@ -190,8 +193,8 @@ extension MapLayout {
             Stacking(gap: context.metrics.orgSiblingGap, away: .down)
         }
 
-        func arrange(own: CGSize, lanes: [[CGSize]], _ context: ShapeContext) -> Arrangement {
-            let row = stacking(ofLane: 0, context).stack(lanes.first ?? [])
+        func arrange(own: CGSize, lanes: [[Extent]], _ context: ShapeContext) -> Arrangement {
+            let row = stacking(ofLane: 0, context).stack((lanes.first ?? []).map(\.size))
             guard !row.places.isEmpty else {
                 return Arrangement(size: own, frame: CGRect(origin: .zero, size: own), places: [[]])
             }
@@ -203,7 +206,7 @@ extension MapLayout {
                                places: [row.places.map { CGPoint(x: $0.x + rowX, y: $0.y + rowY) }])
         }
 
-        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine {
+        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine? {
             let across = parent.maxY + context.metrics.orgLevelGap / 2
             return MapLine(topic: id, kind: .elbow, points: [
                 CGPoint(x: parent.midX, y: parent.maxY), CGPoint(x: parent.midX, y: across),
@@ -216,41 +219,70 @@ extension MapLayout {
     /// edge and 6 apart. Lines go down from half the indent inside the
     /// leading edge and across to each child. Under a topic growing left
     /// the leading edge is the right one.
+    ///
+    /// A list that grows up, a timeline's above its line, is the same
+    /// turned over top to bottom and not end to end: its rows are stacked
+    /// above the topic in their order, the last nearest it, its lines go up
+    /// from the topic's top edge, and its rows' lists grow up too. On a
+    /// timeline's line a list stands 14 from its topic, not 6, and its fold
+    /// dot is above or below its topic, the way it grows.
     struct ListShape: Shape {
         var direction: Direction
-        var growth: MapGrowth { direction.growth }
+        /// `.up` for a list that grows up, `.down` for one hung below a
+        /// timeline's line, whose fold dot is below its topic, and `nil`
+        /// for every other list, whose dot is beside its topic.
+        var vertical: MapGrowth?
+        /// On a timeline's line.
+        var onLine = false
+
+        init(direction: Direction, vertical: MapGrowth? = nil, onLine: Bool = false) {
+            self.direction = direction
+            self.vertical = vertical
+            self.onLine = onLine
+        }
+
+        var rises: Bool { vertical == .up }
+        var growth: MapGrowth { vertical ?? direction.growth }
+        var sequence: MapGrowth { .down }
         var lanes: Int { 1 }
 
         func direction(ofLane lane: Int) -> Direction { direction }
+
+        func parent(ofChild index: Int?, inLane lane: Int) -> Parent {
+            rises ? .rising(direction) : .side(direction)
+        }
 
         func stacking(ofLane lane: Int, _ context: ShapeContext) -> Stacking {
             Stacking(gap: context.metrics.listRowGap, away: direction.growth)
         }
 
-        func arrange(own: CGSize, lanes: [[CGSize]], _ context: ShapeContext) -> Arrangement {
-            let column = stacking(ofLane: 0, context).stack(lanes.first ?? [])
+        func arrange(own: CGSize, lanes: [[Extent]], _ context: ShapeContext) -> Arrangement {
+            let column = stacking(ofLane: 0, context).stack((lanes.first ?? []).map(\.size))
             guard !column.places.isEmpty else {
                 return Arrangement(size: own, frame: CGRect(origin: .zero, size: own), places: [[]])
             }
             let indent = context.metrics.listIndent
+            let gap = onLine ? context.metrics.timelineListGap : context.metrics.listRowGap
             let width = max(own.width, indent + column.size.width)
-            let columnY = own.height + context.metrics.listRowGap
+            let topicY = rises ? column.size.height + gap : 0
+            let columnY = rises ? 0 : own.height + gap
             let topicX = direction == .left ? width - own.width : 0
             let columnX = direction == .left ? width - indent - column.size.width : indent
-            return Arrangement(size: CGSize(width: width, height: columnY + column.size.height),
-                               frame: CGRect(origin: CGPoint(x: topicX, y: 0), size: own),
+            return Arrangement(size: CGSize(width: width, height: own.height + gap + column.size.height),
+                               frame: CGRect(origin: CGPoint(x: topicX, y: topicY), size: own),
                                places: [column.places.map { CGPoint(x: $0.x + columnX, y: $0.y + columnY) }])
         }
 
-        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine {
+        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine? {
             // Half the indent in, or the middle of a topic narrower than
             // the indent, so that the line always leaves the topic itself.
             let inset = min(context.metrics.listIndent / 2, parent.width / 2)
             let x = direction == .left ? parent.maxX - inset : parent.minX + inset
             let end = direction == .left ? child.maxX : child.minX
+            let edge = rises ? parent.minY : parent.maxY
             return MapLine(topic: id, kind: .elbow, points: [
-                CGPoint(x: x, y: parent.maxY), CGPoint(x: x, y: child.midY), CGPoint(x: end, y: child.midY),
-            ], growth: .down)
+                CGPoint(x: x, y: edge), CGPoint(x: x, y: child.midY), CGPoint(x: end, y: child.midY),
+            ], growth: rises ? .up : .down)
         }
     }
 }

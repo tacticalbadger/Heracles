@@ -120,7 +120,9 @@ struct MapBrace: Equatable, Sendable {
 /// topic it has its frame, the line from its parent, its toggle, and the
 /// frames and brackets of the groups it passes through. Because a block
 /// holds everything under its topic and blocks never overlap, no two topics
-/// do, in any shape or mixture of shapes. A topic's fold dot is kept inside
+/// do, in any shape or mixture of shapes. The one exception is a fishbone,
+/// whose slanting bones' blocks do overlap: it keeps the bones clear of one
+/// another by their parts instead (`MapLayout+Lines.swift`). A topic's fold dot is kept inside
 /// its own block, clear of its children: where a shape leaves it outside or
 /// on a child, the shape is asked again with the topic and its dot as one
 /// box. A tree to a side never grows back toward its parent, so that the
@@ -139,17 +141,30 @@ struct MapLayout: Equatable, Sendable {
     var braces: [String: MapBrace] = [:]
     /// The middle of the fold dot of each showing topic that has children.
     var toggles: [String: CGPoint] = [:]
+    /// The way each showing topic's children follow one another: down a
+    /// column, right along an org chart's row, right or left along a
+    /// timeline's line or a fishbone's spine.
+    var sequence: [String: MapGrowth] = [:]
+    /// The boundaries with a title, whose frames have a strip at the top
+    /// for it.
+    var titledBoundaries: Set<String> = []
     /// The outline's rule above floating topics.
     var rule: CGFloat?
+    /// The width of the pane, for a layout that is the outline.
+    var outlineWidth: CGFloat?
     /// `nil` with nothing showing.
     var bounds: CGRect?
 
     /// `root` is the topic shown as the whole map: the centre when `nil`.
     /// Floating topics show only then. `outlineWidth` given, the map is laid
-    /// out as the outline (Task 9). `size` is asked once for each topic that
+    /// out as the outline, the width of its pane, whatever shapes it has
+    /// (`MapLayout+Lines.swift`). `size` is asked once for each topic that
     /// shows.
     static func make(_ document: MindMapDocument, root: String? = nil, outlineWidth: CGFloat? = nil,
                      metrics: MapMetrics = .standard, size: (String) -> CGSize) -> MapLayout {
+        if let outlineWidth {
+            return outline(document, root: root, width: outlineWidth, metrics: metrics, size: size)
+        }
         let shown = root ?? document.rootID
         guard document.topics[shown] != nil else { return MapLayout() }
         var engine = Engine(document: document, metrics: metrics)
@@ -217,67 +232,214 @@ struct MapLayout: Equatable, Sendable {
         /// A parent whose children grow down or up, carrying this direction
         /// on for shapes that grow to a side.
         case row(Direction)
+        /// A timeline, whose child stands on its line with its own topics
+        /// above it or below it.
+        case slot(above: Bool, Direction)
+        /// A fishbone, whose child is at the end of a bone above or below
+        /// its spine.
+        case bone(above: Bool, Direction)
+        /// A list that grows up, a timeline's above its line, whose rows'
+        /// lists grow up too.
+        case rising(Direction)
 
         /// The way shapes that grow to a side go under it: right at a root.
         var direction: Direction {
             switch self {
             case .shownRoot, .floating: .right
-            case let .side(direction), let .row(direction): direction
+            case let .side(direction), let .row(direction), let .slot(_, direction), let .bone(_, direction),
+                 let .rising(direction): direction
             }
         }
     }
 
     /// A block as a shape arranges it: its size, the topic's own frame in
-    /// it, and the top left of each child block, lane by lane.
+    /// it, and the top left of each child block, lane by lane. A bone also
+    /// says where its foot is and what of it must keep clear of the next
+    /// bone.
     struct Arrangement {
         var size: CGSize
         var frame: CGRect
         var places: [[CGPoint]]
+        var anchor: CGPoint? = nil
+        var bone: Bone? = nil
+    }
+
+    /// A block as the shape of the topic it is under sees it: its size, and
+    /// for a shape that lays its children along a line, where the line
+    /// meets it and what of it must keep clear.
+    struct Extent {
+        var size: CGSize
+        /// The topic's own frame in the block, for a topic's block.
+        var frame: CGRect?
+        /// Where the line meets the block: a bone's foot on its spine, or for
+        /// a group's block on a timeline or a fishbone, where the line meets
+        /// the last topic in it.
+        var anchor: CGPoint?
+        /// A fishbone's child's bone.
+        var bone: Bone?
+    }
+
+    /// A run of blocks made one: its size, each block's top left, and where
+    /// the line it lies along meets it, for a timeline or a fishbone.
+    struct Run {
+        var size: CGSize
+        var places: [CGPoint]
+        var anchor: CGPoint?
+    }
+
+    /// What a bone's block holds, as a fishbone keeps bones clear of one
+    /// another: which side of the spine it lies on, and its parts measured
+    /// from its foot, forward being away from the fishbone's topic and down
+    /// being down.
+    struct Bone {
+        var above: Bool
+        var slabs: [Slab]
+    }
+
+    /// A part of a bone between two heights, its left and right edges each
+    /// straight from its value at the top to its value at the bottom: a
+    /// rect, or the bone's own line, which slants.
+    struct Slab {
+        var top: CGFloat
+        var bottom: CGFloat
+        var topLeft: CGFloat
+        var bottomLeft: CGFloat
+        var topRight: CGFloat
+        var bottomRight: CGFloat
+
+        init(_ rect: CGRect) {
+            top = rect.minY
+            bottom = rect.maxY
+            topLeft = rect.minX
+            bottomLeft = rect.minX
+            topRight = rect.maxX
+            bottomRight = rect.maxX
+        }
+
+        /// A straight line, from one point to another lower down.
+        init(from upper: CGPoint, to lower: CGPoint) {
+            top = upper.y
+            bottom = lower.y
+            topLeft = upper.x
+            topRight = upper.x
+            bottomLeft = lower.x
+            bottomRight = lower.x
+        }
     }
 
     /// One way of laying a topic's children out. A shape is a function from
     /// the topic's own size and its children's blocks to a block, with what
     /// the engine needs around it: how its lanes stack, so that groups in
-    /// them are stacked the same way, and the line to each child. A new
-    /// shape is a new type returned by `shape(for:under:)`;
-    /// nothing else changes.
+    /// them are stacked the same way, what its children hang from, and the
+    /// line to each child. A new shape is a new type returned by
+    /// `shape(for:under:)`; nothing else changes.
+    ///
+    /// `arrange` is called for every topic that shows, a leaf and a folded
+    /// topic too, which have no lanes or empty ones, and must give a block
+    /// that holds at least `own`. It is sometimes called a second time with
+    /// a larger `own`, the topic's frame grown to hold its fold dot, and
+    /// must then treat `own` as the topic.
     protocol Shape {
-        /// Which way the topic's children grow.
+        /// Which way the topic's children grow, and so where its fold dot
+        /// is.
         var growth: MapGrowth { get }
+        /// The way its children follow one another: down a column, or
+        /// right or left along a row.
+        var sequence: MapGrowth { get }
         /// How many lanes the children are sorted into: two for a map's
         /// centre, the right side then the left, and one for the rest.
         var lanes: Int { get }
         /// The way the children in a lane carry on growing, right or left.
         func direction(ofLane lane: Int) -> Direction
-        /// How a lane, or a group in it, is stacked.
+        /// How a lane, or a group in it, is stacked, and which way a
+        /// summary's bracket points.
         func stacking(ofLane lane: Int, _ context: ShapeContext) -> Stacking
+        /// What a child hangs from: `index` is its place among the lane's
+        /// topics, `nil` for a summary's topic.
+        func parent(ofChild index: Int?, inLane lane: Int) -> Parent
+        /// What the topic's children inherit when they name no shape of
+        /// their own, given the shape in effect at the topic.
+        func handedDown(_ structure: MapStructure) -> MapStructure
         /// The topic's own frame and its children's blocks, lane by lane,
         /// arranged into one block.
-        func arrange(own: CGSize, lanes: [[CGSize]], _ context: ShapeContext) -> Arrangement
-        /// The line from the topic to a child in a lane.
-        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine
+        func arrange(own: CGSize, lanes: [[Extent]], _ context: ShapeContext) -> Arrangement
+        /// A run of a lane's blocks made one, for a boundary or a summary.
+        func run(_ pieces: [Extent], lane: Int, _ context: ShapeContext) -> Run
+        /// Lines that reach no topic, a timeline's line or a fishbone's
+        /// spine, in the block's coordinates, once the topic's frame in the
+        /// block is settled.
+        func lines(frame: CGRect, lanes: [[Extent]], places: [[CGPoint]], _ context: ShapeContext) -> [MapLine]
+        /// The line from the topic to a child in a lane, or `nil` for a
+        /// child that is joined to it by standing on its line.
+        func line(from parent: CGRect, to child: CGRect, child id: String, lane: Int, _ context: ShapeContext) -> MapLine?
     }
 
     /// The shape a topic lays its children out in, from the shape in effect
     /// at it and what it hangs from. Under a parent whose children grow to a
     /// side, a tree to a side grows the way its parent does whatever side it
-    /// names, so that it never grows back across the line to it. Under an
-    /// org chart, and at a root, right and left mean what they say. Only the
-    /// root shown can have two sides.
+    /// names, so that it never grows back across the line to it, and a
+    /// timeline or a fishbone is mirrored, its topic toward its parent.
+    /// Under an org chart, and at a root, right and left mean what they say
+    /// and a timeline's or a fishbone's topic is at the left. Only the root
+    /// shown can have two sides.
+    ///
+    /// A timeline's child stands on its line, and anything growing to a
+    /// side from it would lie along the line too, so it is a list growing
+    /// away from the line unless it is an org chart, which grows down out of
+    /// the way. A fishbone's child is always at the end of its bone, with
+    /// its own topics along it, laid out in the shape it has.
     static func shape(for structure: MapStructure, under parent: Parent) -> any Shape {
-        // Timeline and fishbone are laid out as a tree to the right until
-        // they have shapes of their own.
+        switch parent {
+        case let .bone(above, direction):
+            return BoneShape(direction: direction, above: above)
+        case let .slot(above, direction):
+            if structure == .org { return OrgChartShape(direction: direction) }
+            return ListShape(direction: direction, vertical: above ? .up : .down, onLine: true)
+        default:
+            break
+        }
         switch (structure, parent) {
         case (.map, .shownRoot): return TwoSidedShape()
-        case let (.map, .side(direction)), let (.map, .row(direction)),
+        case let (.map, .side(direction)), let (.map, .row(direction)), let (.map, .rising(direction)),
              let (.right, .side(direction)), let (.left, .side(direction)),
-             let (.timeline, .side(direction)), let (.fishbone, .side(direction)):
+             let (.right, .rising(direction)), let (.left, .rising(direction)):
             return SideTreeShape(direction: direction)
-        case (.map, .floating), (.right, _), (.timeline, _), (.fishbone, _): return SideTreeShape(direction: .right)
+        case (.map, _), (.right, _): return SideTreeShape(direction: .right)
         case (.left, _): return SideTreeShape(direction: .left)
+        case let (.timeline, .side(direction)), let (.timeline, .rising(direction)):
+            return TimelineShape(direction: direction)
+        case (.timeline, _): return TimelineShape(direction: .right)
+        case let (.fishbone, .side(direction)), let (.fishbone, .rising(direction)):
+            return FishboneShape(direction: direction)
+        case (.fishbone, _): return FishboneShape(direction: .right)
         case (.org, _): return OrgChartShape(direction: parent.direction)
+        case let (.tree, .rising(direction)): return ListShape(direction: direction, vertical: .up)
         case (.tree, _): return ListShape(direction: parent.direction)
         }
+    }
+}
+
+extension MapLayout.Shape {
+    /// Under a shape that grows down or up, a row; under one that grows to
+    /// a side, that side.
+    func parent(ofChild index: Int?, inLane lane: Int) -> MapLayout.Parent {
+        let direction = direction(ofLane: lane)
+        return growth == .down || growth == .up ? .row(direction) : .side(direction)
+    }
+
+    func handedDown(_ structure: MapStructure) -> MapStructure {
+        structure
+    }
+
+    /// Stacked as the lane stacks.
+    func run(_ pieces: [MapLayout.Extent], lane: Int, _ context: MapLayout.ShapeContext) -> MapLayout.Run {
+        let stacked = stacking(ofLane: lane, context).stack(pieces.map(\.size))
+        return MapLayout.Run(size: stacked.size, places: stacked.places, anchor: nil)
+    }
+
+    func lines(frame: CGRect, lanes: [[MapLayout.Extent]], places: [[CGPoint]],
+               _ context: MapLayout.ShapeContext) -> [MapLine] {
+        []
     }
 }
 
@@ -317,6 +479,12 @@ extension MapLayout {
         var frame: CGRect = .zero
         var parts: [Part] = []
         var mark: Mark?
+        /// Where a line it lies along meets it, and a bone's parts: see
+        /// `Extent`.
+        var anchor: CGPoint?
+        var bone: Bone?
+        /// Lines its shape draws that reach no topic.
+        var lines: [MapLine] = []
     }
 
     /// A block inside another, at its top left.
@@ -332,7 +500,7 @@ extension MapLayout {
     /// What a group's block draws.
     enum Mark {
         /// Its frame is the whole block.
-        case boundary(id: String)
+        case boundary(id: String, titled: Bool)
         case brace(topic: String, MapBrace)
     }
 
@@ -483,26 +651,23 @@ extension MapLayout {
                     }
                 }
 
-                let structure = nodes[at].structure
+                let inherited = shape.handedDown(nodes[at].structure)
                 var made: [Lane] = []
                 for (lane, members) in lanes.enumerated() {
-                    let direction = shape.direction(ofLane: lane)
-                    let parent: Parent = shape.growth == .down || shape.growth == .up
-                        ? .row(direction) : .side(direction)
-                    func child(_ id: String) -> Int {
-                        let own = document.topics[id]?.structure ?? structure
-                        let node = addNode(id, structure: own, under: parent, size: size)
+                    func child(_ id: String, at index: Int?) -> Int {
+                        let own = document.topics[id]?.structure ?? inherited
+                        let node = addNode(id, structure: own, under: shape.parent(ofChild: index, inLane: lane), size: size)
                         stack.append(node)
                         return node
                     }
                     var result = Lane()
-                    result.members = members.map(child)
+                    result.members = members.enumerated().map { child($1, at: $0) }
                     var kept: [Group] = []
                     for (met, raw) in groups[lane].enumerated() {
                         let kind: Group.Kind
                         switch raw.kind {
                         case let .boundary(id, titled): kind = .boundary(id: id, titled: titled)
-                        case let .summary(id): kind = .summary(node: child(id))
+                        case let .summary(id): kind = .summary(node: child(id, at: nil))
                         }
                         kept.append(Group(low: raw.low, high: raw.high, kind: kind, met: met))
                     }
@@ -564,10 +729,11 @@ extension MapLayout {
                 let context = context(at)
                 var lanes: [[Piece]] = []
                 for (index, lane) in node.lanes.enumerated() {
-                    lanes.append(stackGroups(lane, stacking: node.shape.stacking(ofLane: index, context), lane: index))
+                    lanes.append(stackGroups(lane, shape: node.shape, context: context, lane: index))
                 }
-                let sizes = lanes.map { $0.map { blocks[$0.block].size } }
-                var arrangement = node.shape.arrange(own: node.size, lanes: sizes, context)
+                let extents = lanes.map { $0.map { extent(of: $0.block) } }
+                let sizes = extents.map { $0.map(\.size) }
+                var arrangement = node.shape.arrange(own: node.size, lanes: extents, context)
                 var frame = arrangement.frame
                 if node.hasToggle {
                     // The dot must lie inside the block and clear of every
@@ -576,15 +742,18 @@ extension MapLayout {
                     // topic is put back in its place in that box. Where it
                     // does, as for an unfolded tree to a side, nothing
                     // moves.
+                    // A child block may be a boundary's, whose edge the dot
+                    // keeps half the padding clear of, as of a topic.
                     let block = CGRect(origin: .zero, size: arrangement.size)
                     let dot = disc(of: frame, growth: node.shape.growth)
+                    let room = dot.insetBy(dx: -metrics.boundaryPadding / 2, dy: -metrics.boundaryPadding / 2)
                     let children = zip(sizes, arrangement.places).flatMap { sizes, places in
                         zip(sizes, places).map { CGRect(origin: $1, size: $0) }
                     }
-                    if !block.contains(dot) || children.contains(where: { Self.overlap($0, dot) }) {
+                    if !block.contains(dot) || children.contains(where: { Self.overlap($0, room) }) {
                         let own = CGRect(origin: .zero, size: node.size)
                         let box = own.union(disc(of: own, growth: node.shape.growth))
-                        arrangement = node.shape.arrange(own: box.size, lanes: sizes, context)
+                        arrangement = node.shape.arrange(own: box.size, lanes: extents, context)
                         frame = CGRect(x: arrangement.frame.minX - box.minX, y: arrangement.frame.minY - box.minY,
                                        width: node.size.width, height: node.size.height)
                     }
@@ -595,16 +764,25 @@ extension MapLayout {
                         parts.append(Part(block: piece.block, offset: offset, lane: index, joined: piece.joined))
                     }
                 }
-                blocks.append(Block(size: arrangement.size, node: at, frame: frame, parts: parts))
+                let lines = node.shape.lines(frame: frame, lanes: extents, places: arrangement.places, context)
+                blocks.append(Block(size: arrangement.size, node: at, frame: frame, parts: parts,
+                                    anchor: arrangement.anchor, bone: arrangement.bone, lines: lines))
                 nodes[at].block = blocks.count - 1
             }
+        }
+
+        /// A block as the shape above it sees it.
+        private func extent(of index: Int) -> Extent {
+            let block = blocks[index]
+            return Extent(size: block.size, frame: block.node == nil ? nil : block.frame, anchor: block.anchor,
+                          bone: block.bone)
         }
 
         /// A lane's pieces, each group's run made one block. The lane is read
         /// once with a stack of the groups open at each topic: a group opens
         /// at its first topic and, at its last, is closed into a block that
         /// takes its place in the group around it.
-        private mutating func stackGroups(_ lane: Lane, stacking: Stacking, lane index: Int) -> [Piece] {
+        private mutating func stackGroups(_ lane: Lane, shape: any Shape, context: ShapeContext, lane index: Int) -> [Piece] {
             var open: [(group: Int?, pieces: [Piece])] = [(nil, [])]
             var next = 0
             for (at, member) in lane.members.enumerated() {
@@ -615,7 +793,8 @@ extension MapLayout {
                 open[open.count - 1].pieces.append(Piece(block: nodes[member].block, joined: true))
                 while let top = open.last, let group = top.group, lane.groups[group].high <= at {
                     open.removeLast()
-                    let block = groupBlock(lane.groups[group], pieces: top.pieces, stacking: stacking, lane: index)
+                    let block = groupBlock(lane.groups[group], pieces: top.pieces, shape: shape, context: context,
+                                           lane: index)
                     open[open.count - 1].pieces.append(Piece(block: block, joined: true))
                 }
             }
@@ -628,13 +807,18 @@ extension MapLayout {
             var joined: Bool
         }
 
-        /// A group's block, added to the blocks. Its run is stacked as the
-        /// lane stacks; a boundary pads it, and a summary puts its bracket
-        /// and its topic's block beyond it.
-        private mutating func groupBlock(_ group: Group, pieces: [Piece], stacking: Stacking, lane: Int) -> Int {
-            let run = stacking.stack(pieces.map { blocks[$0.block].size })
+        /// A group's block, added to the blocks. Its run is made as the
+        /// shape makes a run of its lane; a boundary pads it, and a summary
+        /// puts its bracket and its topic's block beyond it. Where the line
+        /// meets the run, it meets the group.
+        private mutating func groupBlock(_ group: Group, pieces: [Piece], shape: any Shape, context: ShapeContext,
+                                         lane: Int) -> Int {
+            let run = shape.run(pieces.map { extent(of: $0.block) }, lane: lane, context)
             var parts = zip(pieces, run.places).map { piece, offset in
                 Part(block: piece.block, offset: offset, lane: lane, joined: piece.joined)
+            }
+            func moved(_ point: CGPoint?, by offset: CGPoint) -> CGPoint? {
+                point.map { CGPoint(x: $0.x + offset.x, y: $0.y + offset.y) }
             }
             let block: Block
             switch group.kind {
@@ -646,16 +830,18 @@ extension MapLayout {
                     parts[index].offset.y += top
                 }
                 let size = CGSize(width: run.size.width + 2 * room, height: run.size.height + top + room)
-                block = Block(size: size, parts: parts, mark: .boundary(id: id))
+                block = Block(size: size, parts: parts, mark: .boundary(id: id, titled: titled),
+                              anchor: moved(run.anchor, by: CGPoint(x: room, y: top)))
             case let .summary(node):
                 let topic = nodes[node].block
-                let summary = stacking.summarize(run: run.size, topic: blocks[topic].size, metrics)
+                let summary = shape.stacking(ofLane: lane, context).summarize(run: run.size, topic: blocks[topic].size, metrics)
                 for index in parts.indices {
                     parts[index].offset.x += summary.run.x
                     parts[index].offset.y += summary.run.y
                 }
                 parts.append(Part(block: topic, offset: summary.topic, lane: lane, joined: false))
-                block = Block(size: summary.size, parts: parts, mark: .brace(topic: nodes[node].id, summary.brace))
+                block = Block(size: summary.size, parts: parts, mark: .brace(topic: nodes[node].id, summary.brace),
+                              anchor: moved(run.anchor, by: summary.run))
             }
             blocks.append(block)
             return blocks.count - 1
@@ -681,16 +867,24 @@ extension MapLayout {
                     layout.frames[node.id] = frame
                     layout.order.append(node.id)
                     layout.growth[node.id] = node.shape.growth
+                    layout.sequence[node.id] = node.shape.sequence
                     if node.hasToggle { layout.toggles[node.id] = toggle(of: frame, growth: node.shape.growth) }
-                    if let owner, joined {
-                        layout.lines.append(nodes[owner].shape.line(from: placed[owner], to: frame, child: node.id,
-                                                                    lane: lane, context(owner)))
+                    if let owner, joined,
+                        let line = nodes[owner].shape.line(from: placed[owner], to: frame, child: node.id, lane: lane,
+                                                           context(owner)) {
+                        layout.lines.append(line)
+                    }
+                    for line in block.lines {
+                        var placedLine = line
+                        placedLine.points = line.points.map { CGPoint(x: $0.x + origin.x, y: $0.y + origin.y) }
+                        layout.lines.append(placedLine)
                     }
                     inside = at
                 } else if let mark = block.mark {
                     switch mark {
-                    case let .boundary(id):
+                    case let .boundary(id, titled):
                         layout.boundaries[id] = CGRect(origin: origin, size: block.size)
+                        if titled { layout.titledBoundaries.insert(id) }
                     case let .brace(topic, brace):
                         layout.braces[topic] = MapBrace(
                             from: CGPoint(x: brace.from.x + origin.x, y: brace.from.y + origin.y),

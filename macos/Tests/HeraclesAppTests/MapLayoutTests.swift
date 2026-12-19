@@ -342,6 +342,223 @@ struct MapLayoutTests {
         #expect(toB1.points[0].x - toB1.points[1].x == 40)
     }
 
+    @Test func aTimelinePutsChildrenAlongALineAndTheirListsAboveAndBelowInTurn() throws {
+        let map = try read(mapJSON([
+            #""id": "c", "structure": "timeline""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+            #""id": "a2", "parent": "a""#, #""id": "b", "parent": "c""#, #""id": "b1", "parent": "b""#,
+            #""id": "d", "parent": "c""#,
+        ]))
+        let layout = layOut(map)
+        // The centre at the left, its children 32 apart along the line at
+        // its middle height, each centred on it.
+        #expect(layout.frames["c"] == CGRect(x: -40, y: -15, width: 80, height: 30))
+        #expect(layout.frames["a"] == CGRect(x: 72, y: -15, width: 80, height: 30))
+        #expect(layout.frames["b"] == CGRect(x: 206, y: -15, width: 80, height: 30))
+        #expect(layout.frames["d"] == CGRect(x: 340, y: -15, width: 80, height: 30))
+        // The first child's list hangs below it, 14 beyond its fold dot's
+        // room; the second's rises above it.
+        #expect(layout.frames["a1"] == CGRect(x: 94, y: 49, width: 80, height: 30))
+        #expect(layout.frames["a2"] == CGRect(x: 94, y: 85, width: 80, height: 30))
+        #expect(layout.frames["b1"] == CGRect(x: 228, y: -79, width: 80, height: 30))
+        #expect(layout.order == ["c", "a", "a1", "a2", "b", "b1", "d"])
+        #expect(layout.growth["c"] == .right && layout.growth["a"] == .down && layout.growth["b"] == .up)
+        #expect(layout.toggles["a"] == CGPoint(x: 112, y: 28) && layout.toggles["b"] == CGPoint(x: 246, y: -28))
+
+        // One line, reaching no topic of its own, from the centre to the
+        // last child; the children stand on it with no line of their own.
+        let line = try #require(layout.lines.first { $0.topic == nil })
+        #expect(line.kind == .straight && line.points == [CGPoint(x: 40, y: 0), CGPoint(x: 340, y: 0)])
+        #expect(!layout.lines.contains { ["a", "b", "d"].contains($0.topic) })
+        let toA1 = try #require(layout.lines.first { $0.topic == "a1" })
+        #expect(toA1.kind == .elbow && toA1.growth == .down)
+        #expect(toA1.points == [CGPoint(x: 83, y: 15), CGPoint(x: 83, y: 64), CGPoint(x: 94, y: 64)])
+        // Above the line the elbow goes up from the child's top edge.
+        let toB1 = try #require(layout.lines.first { $0.topic == "b1" })
+        #expect(toB1.kind == .elbow && toB1.growth == .up)
+        #expect(toB1.points == [CGPoint(x: 217, y: -15), CGPoint(x: 217, y: -64), CGPoint(x: 228, y: -64)])
+
+        // A list above the line has its last row nearest the line.
+        let two = try read(mapJSON([
+            #""id": "c", "structure": "timeline""#, #""id": "a", "parent": "c""#, #""id": "b", "parent": "c""#,
+            #""id": "b1", "parent": "b""#, #""id": "b2", "parent": "b""#,
+        ]))
+        let rising = layOut(two)
+        let b = try #require(rising.frames["b"])
+        let b1 = try #require(rising.frames["b1"]), b2 = try #require(rising.frames["b2"])
+        #expect(b1.maxY + 6 == b2.minY && b2.maxY < b.minY)
+
+        // On the left of a map it is mirrored, its head toward the centre.
+        let left = try read(mapJSON([
+            #""id": "c""#, #""id": "t", "parent": "c", "side": "left", "structure": "timeline""#,
+            #""id": "t1", "parent": "t""#, #""id": "t2", "parent": "t""#,
+        ]))
+        let mirrored = layOut(left)
+        let t = try #require(mirrored.frames["t"]), t1 = try #require(mirrored.frames["t1"])
+        let t2 = try #require(mirrored.frames["t2"])
+        #expect(t1.maxX == t.minX - 32 && t2.maxX == t1.minX - 32 && t1.midY == t.midY && t2.midY == t.midY)
+        let mirroredLine = try #require(mirrored.lines.first { $0.topic == nil })
+        #expect(mirroredLine.points == [CGPoint(x: t.minX, y: t.midY), CGPoint(x: t2.maxX, y: t2.midY)])
+    }
+
+    @Test func aFishbonePutsBonesAboveAndBelowInTurnAndNoBoneStartsBeforeTheLast() throws {
+        let map = try read(mapJSON([
+            #""id": "c", "structure": "fishbone""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+            #""id": "b", "parent": "c""#, #""id": "d", "parent": "c""#, #""id": "d1", "parent": "d""#,
+            #""id": "d2", "parent": "d""#, #""id": "e", "parent": "c""#,
+        ]))
+        let layout = layOut(map)
+        #expect(layout.frames["c"] == CGRect(x: -40, y: -15, width: 80, height: 30))
+        let slant = 1 / tan(CGFloat.pi / 3)
+        var feet: [CGFloat] = []
+        for (index, id) in ["a", "b", "d", "e"].enumerated() {
+            let frame = try #require(layout.frames[id])
+            let bone = try #require(layout.lines.first { $0.topic == id })
+            let above = index % 2 == 0
+            #expect(bone.kind == .straight && bone.growth == (above ? .up : .down), "\(id)")
+            // It leaves the spine and reaches the middle of the topic's edge
+            // toward the spine, slanting away from the head at 60 degrees.
+            let foot = bone.points[0], tip = bone.points[1]
+            #expect(foot.y == 0, "\(id)")
+            #expect(tip == CGPoint(x: frame.midX, y: above ? frame.maxY : frame.minY), "\(id)")
+            #expect(near((tip.x - foot.x) / abs(tip.y - foot.y), slant), "\(id)")
+            #expect(above ? frame.maxY <= -28 : frame.minY >= 28, "\(id)")
+            feet.append(foot.x)
+            #expect(layout.growth[id] == (above ? .up : .down))
+        }
+        // The first bone clears the centre by 28, and none starts before
+        // the one before it.
+        #expect(feet[0] >= 40 + 28)
+        #expect(zip(feet, feet.dropFirst()).allSatisfy { $0 <= $1 }, "\(feet)")
+        let spine = try #require(layout.lines.first { $0.topic == nil })
+        #expect(spine.kind == .straight && spine.points == [CGPoint(x: 40, y: 0), CGPoint(x: feet[3], y: 0)])
+        #expect(layout.growth["c"] == .right)
+
+        // A bone's topics are rows along it, between the spine and its
+        // topic, each joined by a rib of 16, read from the top.
+        let a = try #require(layout.frames["a"]), a1 = try #require(layout.frames["a1"])
+        #expect(a1.minY > a.maxY && a1.maxY <= -16)
+        let rib = try #require(layout.lines.first { $0.topic == "a1" })
+        #expect(rib.kind == .straight && rib.growth == .right)
+        #expect(rib.points[1] == CGPoint(x: a1.minX, y: a1.midY))
+        #expect(near(rib.points[1].x - rib.points[0].x, 16) && rib.points[0].y == a1.midY)
+        let boneA = try #require(layout.lines.first { $0.topic == "a" })
+        // The rib starts on the bone.
+        let along = (boneA.points[1].y - rib.points[0].y) / (boneA.points[1].y - boneA.points[0].y)
+        #expect(near(rib.points[0].x, boneA.points[1].x + (boneA.points[0].x - boneA.points[1].x) * along))
+        let d = try #require(layout.frames["d"])
+        let d1 = try #require(layout.frames["d1"]), d2 = try #require(layout.frames["d2"])
+        #expect(d1.maxY + 10 == d2.minY && d2.maxY <= -16 && d1.minY >= d.maxY + 10)
+        // Bones on one side keep 28 clear: `d` starts to the right of all
+        // of `a`.
+        #expect(d1.minX >= a1.maxX + 28 || d1.minY >= a1.maxY + 28)
+        #expect(layout.toggles["a"] == CGPoint(x: a.midX, y: a.minY - 13))
+
+        // On the left of a map it is mirrored, its head toward the centre.
+        let left = try read(mapJSON([
+            #""id": "c""#, #""id": "f", "parent": "c", "side": "left", "structure": "fishbone""#,
+            #""id": "f1", "parent": "f""#, #""id": "f11", "parent": "f1""#, #""id": "f2", "parent": "f""#,
+        ]))
+        let mirrored = layOut(left)
+        let f = try #require(mirrored.frames["f"]), f1 = try #require(mirrored.frames["f1"])
+        let f11 = try #require(mirrored.frames["f11"])
+        #expect(f1.maxX < f.minX && f1.maxY <= f.midY - 28)
+        #expect(f11.maxX < f1.midX)
+        let mirroredSpine = try #require(mirrored.lines.first { $0.topic == nil })
+        #expect(mirroredSpine.points[0] == CGPoint(x: f.minX, y: f.midY) && mirroredSpine.points[1].x < f.minX - 28)
+        let mirroredRib = try #require(mirrored.lines.first { $0.topic == "f11" })
+        #expect(mirroredRib.growth == .left && mirroredRib.points[1] == CGPoint(x: f11.maxX, y: f11.midY))
+    }
+
+    @Test func aBoundaryOrASummaryOfATimelinesChildrenHoldsTheirBlocks() throws {
+        let counter = Counter()
+        var map = try read(mapJSON([
+            #""id": "c", "structure": "timeline""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+            #""id": "b", "parent": "c""#, #""id": "b1", "parent": "b""#, #""id": "d", "parent": "c""#,
+        ]))
+        let addedBoundary = map.addBoundary(around: ["a"], newID: counter.next)
+        let addedSummary = map.addSummary(of: ["a", "b"], newID: counter.next)
+        let boundary = try #require(addedBoundary), summary = try #require(addedSummary)
+        let layout = layOut(map)
+        let a = try #require(layout.frames["a"]), b = try #require(layout.frames["b"]), d = try #require(layout.frames["d"])
+        let a1 = try #require(layout.frames["a1"]), b1 = try #require(layout.frames["b1"])
+        // Still on the line, in order.
+        #expect(a.midY == 0 && b.midY == 0 && d.midY == 0 && a.maxX < b.minX && b.maxX < d.minX)
+        // The frame is the union of the child's block padded by 10.
+        let frame = try #require(layout.boundaries[boundary])
+        #expect(frame == a.union(a1).insetBy(dx: -10, dy: -10))
+        // The bracket lies above the union of what it sums up, the frame
+        // too, with its topic over it.
+        let brace = try #require(layout.braces[summary]), topic = try #require(layout.frames[summary])
+        #expect(brace.growth == .up && brace.from.y == brace.to.y)
+        #expect(brace.from.y == min(frame.minY, b1.minY))
+        #expect(brace.from.x == frame.minX && brace.to.x == b1.maxX)
+        #expect(topic.maxY == brace.from.y - 24)
+        #expect(near(topic.midX, (brace.from.x + brace.to.x) / 2))
+        #expect(!layout.lines.contains { $0.topic == summary })
+    }
+
+    // MARK: The outline
+
+    @Test func theOutlineIsRowsIndentedByDepth() throws {
+        let map = try read(mapJSON([
+            #""id": "c""#, #""id": "a", "parent": "c", "side": "left""#, #""id": "a1", "parent": "a""#,
+            #""id": "b", "parent": "c""#, #""id": "b1", "parent": "b""#,
+        ]))
+        var asked: [String: Int] = [:]
+        let layout = MapLayout.make(map, outlineWidth: 500) { id in
+            asked[id, default: 0] += 1
+            return id == "c" ? CGSize(width: 100, height: 40) : CGSize(width: 80, height: 30)
+        }
+        #expect(layout.frames["c"] == CGRect(x: 0, y: 0, width: 100, height: 40))
+        #expect(layout.frames["a"] == CGRect(x: 22, y: 46, width: 80, height: 30))
+        #expect(layout.frames["a1"] == CGRect(x: 44, y: 82, width: 80, height: 30))
+        #expect(layout.frames["b"] == CGRect(x: 22, y: 118, width: 80, height: 30))
+        #expect(layout.frames["b1"] == CGRect(x: 44, y: 154, width: 80, height: 30))
+        #expect(layout.order == ["c", "a", "a1", "b", "b1"])
+        #expect(asked.count == 5 && asked.values.allSatisfy { $0 == 1 })
+        #expect(layout.lines.isEmpty && layout.boundaries.isEmpty && layout.braces.isEmpty && layout.rule == nil)
+        #expect(layout.toggles == ["a": CGPoint(x: 9, y: 61), "b": CGPoint(x: 9, y: 133)])
+        #expect(layout.growth.count == 5 && layout.growth.values.allSatisfy { $0 == .down })
+
+        // Folded, a topic hides what is under it; a branch shown alone is
+        // the list's first row.
+        var folded = map
+        folded.setFolded(["a"], true)
+        let shorter = MapLayout.make(folded, outlineWidth: 500) { _ in CGSize(width: 80, height: 30) }
+        #expect(shorter.order == ["c", "a", "b", "b1"])
+        #expect(shorter.frames["b"] == CGRect(x: 22, y: 72, width: 80, height: 30))
+        let branch = MapLayout.make(map, root: "b", outlineWidth: 500) { _ in CGSize(width: 80, height: 30) }
+        #expect(branch.order == ["b", "b1"])
+        #expect(branch.frames["b"] == CGRect(x: 0, y: 0, width: 80, height: 30))
+        #expect(branch.frames["b1"] == CGRect(x: 22, y: 36, width: 80, height: 30))
+    }
+
+    @Test func theOutlineListsASummaryAfterItsRunAndFloatingTopicsUnderARule() throws {
+        let counter = Counter()
+        var map = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "b", "parent": "c""#, #""id": "b1", "parent": "b""#,
+            #""id": "d", "parent": "c""#,
+        ]))
+        let addedSummary = map.addSummary(of: ["a", "b"], newID: counter.next)
+        let summary = try #require(addedSummary)
+        let addedUnder = map.addChild(of: summary, newID: counter.next)
+        let underSummary = try #require(addedUnder)
+        map.addBoundary(around: ["a"], newID: counter.next)
+        let floating = map.addFloating(at: CGPoint(x: 900, y: 900), newID: counter.next)
+        let addedUnderFloating = map.addChild(of: floating, newID: counter.next)
+        let underFloating = try #require(addedUnderFloating)
+        let layout = MapLayout.make(map, outlineWidth: 500) { _ in CGSize(width: 80, height: 30) }
+        #expect(layout.order == ["c", "a", "b", "b1", summary, underSummary, "d", floating, underFloating])
+        #expect(layout.frames[summary] == CGRect(x: 22, y: 144, width: 80, height: 30))
+        #expect(layout.frames[underSummary] == CGRect(x: 44, y: 180, width: 80, height: 30))
+        #expect(layout.frames["d"] == CGRect(x: 22, y: 216, width: 80, height: 30))
+        #expect(layout.frames[floating] == CGRect(x: 0, y: 252, width: 80, height: 30))
+        #expect(layout.frames[underFloating] == CGRect(x: 22, y: 288, width: 80, height: 30))
+        #expect(layout.rule == 249)
+        #expect(layout.boundaries.isEmpty && layout.braces.isEmpty && layout.lines.isEmpty)
+        #expect(layout.toggles[floating] == CGPoint(x: -13, y: 267))
+    }
+
     // MARK: Fold dots
 
     @Test func aFoldedOrgChartInAColumnKeepsItsDotOffTheNextSibling() throws {
@@ -545,6 +762,18 @@ struct MapLayoutTests {
                 return sizes[id] ?? .zero
             }
             Self.check(layout, of: map, sizes: sizes, asked: asked, seed: seed)
+            Self.checkOutline(of: map, sizes: sizes, seed: seed)
+
+            // The same map with a timeline or a fishbone at the centre, so
+            // that both are drawn at the root as often as in branches.
+            var lined = map
+            lined.update([map.rootID]) { $0.structure = seed.isMultiple(of: 2) ? .timeline : .fishbone }
+            var linedAsked: [String: Int] = [:]
+            let linedLayout = MapLayout.make(lined) { id in
+                linedAsked[id, default: 0] += 1
+                return sizes[id] ?? .zero
+            }
+            Self.check(linedLayout, of: lined, sizes: sizes, asked: linedAsked, seed: seed)
         }
     }
 
@@ -695,14 +924,54 @@ struct MapLayoutTests {
                 Issue.record("seed \(seed): \(problem)")
             }
         }
+        // A line that reaches no topic, a timeline's line or a fishbone's
+        // spine, leaves its topic's edge and ends on the edge of one of its
+        // children or at the foot of one of their bones. It crosses no frame
+        // but those standing on it.
+        var heads: [String] = []
+        for line in layout.lines where line.topic == nil {
+            guard let first = line.points.first, let last = line.points.last,
+                let head = layout.order.first(where: { id in
+                    layout.frames[id].map { Self.onEdge(first, of: $0) } == true && !map.children(of: id).isEmpty
+                })
+            else {
+                Issue.record("seed \(seed): a line from nothing: \(line)")
+                continue
+            }
+            heads.append(head)
+            #expect(line.kind == .straight, "seed \(seed): the line of \(head) is not straight")
+            let children = map.children(of: head)
+            let reaches = children.contains { child in
+                layout.frames[child].map { Self.onEdge(last, of: $0) } == true
+                    || layout.lines.contains { $0.topic == child && $0.points.first.map { Self.touching($0, last) } == true }
+            }
+            #expect(reaches, "seed \(seed): the line of \(head) ends on nothing of its own")
+            let root = Self.tree(of: head, in: map)
+            for (other, frame) in layout.frames where Self.tree(of: other, in: map) == root {
+                let standing = children.contains(other) && frame.minY < first.y && frame.maxY > first.y
+                if standing { continue }
+                #expect(!Self.crosses(first, last, frame), "seed \(seed): the line of \(head) crosses \(other)")
+            }
+        }
+
         for line in layout.lines {
-            guard let topic = line.topic, let first = line.points.first, let last = line.points.last,
+            guard let topic = line.topic else { continue }
+            guard let first = line.points.first, let last = line.points.last,
                 let to = layout.frames[topic], let parent = map.topic(topic)?.parent, let from = layout.frames[parent]
             else {
                 Issue.record("seed \(seed): a line to nothing: \(line)")
                 continue
             }
-            #expect(Self.onEdge(first, of: from), "seed \(seed): the line to \(topic) leaves \(parent) off its edge")
+            // A line leaves its parent's edge, or a bone leaves its
+            // parent's spine, or a rib its parent's bone.
+            let leaves = Self.onEdge(first, of: from) || layout.lines.contains { other in
+                guard other.kind == .straight, other.topic == parent || (other.topic == nil && heads.contains(parent)),
+                    let one = other.points.first, let two = other.points.last
+                else { return false }
+                if other.topic == nil && !Self.onEdge(one, of: from) { return false }
+                return Self.distance(from: first, toSegment: one, two) < 0.5
+            }
+            #expect(leaves, "seed \(seed): the line to \(topic) leaves \(parent) off its edge")
             #expect(Self.onEdge(last, of: to), "seed \(seed): the line to \(topic) arrives off its edge")
             // It runs the way it leaves, so a branch never grows back
             // across the line to it.
@@ -749,14 +1018,95 @@ struct MapLayoutTests {
             let lanes = parent == map.rootID && !sides.isEmpty
                 ? [children.filter { sides[$0] == .right }, children.filter { sides[$0] != .right }]
                 : [children]
-            let row = layout.growth[parent] == .down
+            // Not the way they grow: a list hung below a timeline's line
+            // grows down and stacks a column.
+            let row = layout.sequence[parent] == .right
+            let alongALine = heads.contains(parent)
+            let backward = layout.growth[parent] == .left
             for lane in lanes {
                 for (before, after) in zip(lane, lane.dropFirst()) {
                     guard let one = layout.frames[before], let next = layout.frames[after] else { continue }
-                    let inOrder = row ? one.maxX <= next.minX + 0.001 : one.maxY <= next.minY + 0.001
+                    let inOrder: Bool
+                    if alongALine {
+                        // Along a timeline's line the frames, along a
+                        // fishbone's spine the bones' feet.
+                        let feet = [before, after].compactMap { id in layout.lines.first { $0.topic == id }?.points.first }
+                        if feet.count == 2 {
+                            inOrder = backward ? feet[0].x >= feet[1].x - 0.001 : feet[0].x <= feet[1].x + 0.001
+                        } else {
+                            inOrder = backward ? one.minX >= next.maxX - 0.001 : one.maxX <= next.minX + 0.001
+                        }
+                    } else {
+                        inOrder = row ? one.maxX <= next.minX + 0.001 : one.maxY <= next.minY + 0.001
+                    }
                     #expect(inOrder, "seed \(seed): \(before) and \(after) under \(parent) are out of order")
                 }
             }
+        }
+    }
+
+    private static func touching(_ one: CGPoint, _ other: CGPoint) -> Bool {
+        abs(one.x - other.x) < 0.5 && abs(one.y - other.y) < 0.5
+    }
+
+    private static func distance(from point: CGPoint, toSegment one: CGPoint, _ two: CGPoint) -> CGFloat {
+        let dx = two.x - one.x, dy = two.y - one.y
+        let length = dx * dx + dy * dy
+        let t = length == 0 ? 0 : max(0, min(1, ((point.x - one.x) * dx + (point.y - one.y) * dy) / length))
+        return hypot(point.x - (one.x + t * dx), point.y - (one.y + t * dy))
+    }
+
+    /// What every outline of any map must be: a row to each topic that
+    /// shows, depth first, each indented by its depth, 6 below the one
+    /// before, a summary's topic after its run, floating topics under the
+    /// rule.
+    private static func checkOutline(of map: MindMapDocument, sizes: [String: CGSize], seed: UInt64) {
+        var asked: [String: Int] = [:]
+        let layout = MapLayout.make(map, outlineWidth: 640) { id in
+            asked[id, default: 0] += 1
+            return sizes[id] ?? .zero
+        }
+        let showing = map.allTopics.filter(map.isVisible)
+        #expect(Set(layout.frames.keys) == Set(showing), "seed \(seed): what shows in the outline")
+        #expect(asked.count == showing.count && asked.values.allSatisfy { $0 == 1 }, "seed \(seed): outline sizes")
+        #expect(layout.order.count == showing.count, "seed \(seed): the outline's order")
+        #expect(layout.lines.isEmpty && layout.boundaries.isEmpty && layout.braces.isEmpty, "seed \(seed): outline marks")
+        var y: CGFloat = 0
+        var depths: [String: Int] = [:]
+        for (at, id) in layout.order.enumerated() {
+            guard let frame = layout.frames[id] else { continue }
+            let depth = map.depth(of: id)
+            depths[id] = depth
+            #expect(frame.origin == CGPoint(x: CGFloat(depth) * 22, y: y) && frame.size == sizes[id],
+                    "seed \(seed): the row of \(id) is at \(frame)")
+            #expect(layout.growth[id] == .down, "seed \(seed): outline growth")
+            if at > 0 {
+                let previous = layout.order[at - 1]
+                let before = depths[previous] ?? 0
+                #expect(depth <= before + 1, "seed \(seed): \(id) is too deep after \(previous)")
+                if depth == before + 1 { #expect(map.topic(id)?.parent == previous, "seed \(seed): \(id) not under \(previous)") }
+            }
+            let hasToggle = !(map.childOrder[id] ?? []).isEmpty && id != map.rootID
+            #expect(layout.toggles[id] == (hasToggle ? CGPoint(x: frame.minX - 13, y: frame.midY) : nil),
+                    "seed \(seed): the outline's dot of \(id)")
+            y = frame.maxY + 6
+        }
+        let index = Dictionary(uniqueKeysWithValues: layout.order.enumerated().map { ($1, $0) })
+        for id in layout.order {
+            guard let names = map.topic(id)?.summary, let at = index[id] else { continue }
+            for name in names {
+                for member in [name] + map.descendants(of: name) {
+                    if let place = index[member] { #expect(place < at, "seed \(seed): \(id) is before \(member)") }
+                }
+            }
+        }
+        let firstFloating = map.floating.compactMap { layout.frames[$0] }.first
+        if let firstFloating {
+            let attached = ([map.rootID] + map.descendants(of: map.rootID)).compactMap { layout.frames[$0] }
+            let last = attached.map(\.maxY).max() ?? 0
+            #expect(layout.rule == (last + firstFloating.minY) / 2, "seed \(seed): the rule")
+        } else {
+            #expect(layout.rule == nil, "seed \(seed): a rule with nothing floating")
         }
     }
 

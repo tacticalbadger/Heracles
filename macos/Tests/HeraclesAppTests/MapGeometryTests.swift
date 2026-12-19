@@ -1,0 +1,289 @@
+import CoreGraphics
+import Foundation
+import Testing
+
+@testable import HeraclesApp
+
+/// A document of topics, each given as its attributes.
+private func mapJSON(_ topics: [String]) -> String {
+    let nodes = topics.map { #"{"type": "mindTopic", "attrs": {\#($0)}}"# }
+    return #"{"type": "doc", "content": ["# + nodes.joined(separator: ",") + "]}"
+}
+
+/// Ids made by counting, `n1`, `n2` and so on.
+private final class Counter {
+    var count = 0
+    func next() -> String {
+        count += 1
+        return "n\(count)"
+    }
+}
+
+private func read(_ json: String) throws -> MindMapDocument {
+    try #require(MindMapDocument(json: json))
+}
+
+/// Every topic 80 by 30.
+private func layOut(_ map: MindMapDocument) -> MapLayout {
+    MapLayout.make(map) { _ in CGSize(width: 80, height: 30) }
+}
+
+private let topicSize = CGSize(width: 80, height: 30)
+
+private func middle(_ rect: CGRect) -> CGPoint {
+    CGPoint(x: rect.midX, y: rect.midY)
+}
+
+/// A centre growing right with three main topics: `c` at (-40, -15), and
+/// `a`, `b`, `d` at x 96 and y -63, -15 and 33.
+private func threeMain() throws -> MindMapDocument {
+    try read(mapJSON([
+        #""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "b", "parent": "c""#,
+        #""id": "d", "parent": "c""#,
+    ]))
+}
+
+struct MapGeometryTests {
+    // MARK: The pointer
+
+    @Test func thePointerFindsATopicAToggleABoundarysEdgeAndARelationship() throws {
+        let counter = Counter()
+        var map = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+            #""id": "b", "parent": "c""#, #""id": "d", "parent": "c""#,
+        ]))
+        let addedBoundary = map.addBoundary(around: ["b", "d"], newID: counter.next)
+        let addedRelation = map.addRelation(from: "a1", to: "d", newID: counter.next)
+        let boundary = try #require(addedBoundary), relation = try #require(addedRelation)
+        let floating = map.addFloating(at: CGPoint(x: -60, y: -20), newID: counter.next)
+        let layout = layOut(map)
+        let c = try #require(layout.frames["c"]), a = try #require(layout.frames["a"])
+
+        #expect(layout.topic(at: middle(a)) == "a")
+        #expect(layout.topic(at: CGPoint(x: 2000, y: 2000)) == nil)
+        // A floating topic lies over the centre and wins where it does.
+        let float = try #require(layout.frames[floating])
+        #expect(float.intersects(c))
+        let shared = float.intersection(c)
+        #expect(layout.topic(at: middle(shared)) == floating)
+
+        let dot = try #require(layout.toggles["a"])
+        #expect(layout.toggle(at: CGPoint(x: dot.x + 3, y: dot.y - 2), within: 8) == "a")
+        #expect(layout.toggle(at: CGPoint(x: dot.x + 30, y: dot.y), within: 8) == nil)
+
+        let frame = try #require(layout.boundaries[boundary])
+        #expect(layout.boundary(at: CGPoint(x: frame.maxX + 2, y: frame.midY), within: 4) == boundary)
+        #expect(layout.boundary(at: CGPoint(x: frame.midX, y: frame.minY + 3), within: 4) == boundary)
+        #expect(layout.boundary(at: CGPoint(x: frame.midX, y: frame.minY - 10), within: 4) == nil)
+        // Well inside, the point is on a topic or on nothing, not the
+        // boundary.
+        let b = try #require(layout.frames["b"])
+        #expect(layout.boundary(at: middle(b), within: 4) == nil)
+        // A titled boundary takes a click in the strip at its top.
+        map.setTitle(boundary, MindMapDocument.inline("Group"))
+        let titled = layOut(map)
+        let titledFrame = try #require(titled.boundaries[boundary])
+        #expect(titled.boundary(at: CGPoint(x: titledFrame.midX, y: titledFrame.minY + 14), within: 4) == boundary)
+        #expect(layout.boundary(at: CGPoint(x: frame.midX, y: frame.minY + 14), within: 4) == nil)
+
+        let curve = MapCurve.relation(from: try #require(layout.frames["a1"]), to: try #require(layout.frames["d"]))
+        #expect(map.relation(at: curve.middle, in: layout, within: 4) == relation)
+        #expect(map.relation(at: CGPoint(x: curve.middle.x + 40, y: curve.middle.y + 200), in: layout, within: 4) == nil)
+        // Folded out of sight, an end does not show and nor does the
+        // relationship.
+        var folded = map
+        folded.setFolded(["a"], true)
+        #expect(folded.relation(at: curve.middle, in: layOut(folded), within: 400) == nil)
+
+        let box = CGRect(x: 90, y: -70, width: 20, height: 60)
+        #expect(layout.topics(in: box) == ["a", "b"])
+    }
+
+    @Test func anArrowKeyGoesToTheNearestTopicThatWay() throws {
+        let map = try read(mapJSON([
+            #""id": "c""#, #""id": "r", "parent": "c", "side": "right""#, #""id": "r1", "parent": "r""#,
+            #""id": "r2", "parent": "r""#, #""id": "r3", "parent": "r""#, #""id": "s", "parent": "c", "side": "right""#,
+            #""id": "l", "parent": "c", "side": "left""#,
+        ]))
+        let layout = layOut(map)
+        #expect(layout.nearest(from: "c", toward: .right) == "r")
+        #expect(layout.nearest(from: "c", toward: .left) == "l")
+        #expect(layout.nearest(from: "r", toward: .down) == "s")
+        // Straight above beats nearer but further across.
+        #expect(layout.nearest(from: "s", toward: .up) == "r")
+        #expect(layout.nearest(from: "r", toward: .right) == "r2")
+        #expect(layout.nearest(from: "l", toward: .left) == nil)
+        #expect(layout.nearest(from: "ghost", toward: .left) == nil)
+    }
+
+    // MARK: Drops
+
+    @Test func aDropOntoATopicIsItsLastChild() throws {
+        let map = try threeMain()
+        let layout = layOut(map)
+        let a = try #require(layout.frames["a"])
+        let drop = map.drop(of: ["d"], at: middle(a), in: layout, reach: 20, size: topicSize)
+        #expect(drop == MapDrop(place: .child(of: "a", at: nil, side: nil), mark: .onto("a")))
+        // Something new, a note or a picture, is dropped the same way.
+        let new = map.drop(of: [], at: middle(a), in: layout, reach: 20, size: topicSize)
+        #expect(new?.place == .child(of: "a", at: nil, side: nil))
+        // What it gives, `move` takes.
+        var moved = map
+        let place = try #require(drop).place
+        let didMove = moved.move(["d"], to: place)
+        #expect(didMove)
+        #expect(moved.children(of: "a") == ["d"])
+    }
+
+    @Test func aDropNearAGapIsThatPlace() throws {
+        let map = try threeMain()
+        let layout = layOut(map)
+        // Before the first: 5 above `a`, a line where the new topic's left
+        // edge would be.
+        let first = map.drop(of: [], at: CGPoint(x: 130, y: -70), in: layout, reach: 20, size: topicSize)
+        #expect(first == MapDrop(place: .child(of: "c", at: 0, side: nil),
+                                 mark: .gap(CGPoint(x: 96, y: -68), CGPoint(x: 176, y: -68))))
+        // Between `a` and `b`.
+        let between = map.drop(of: [], at: CGPoint(x: 150, y: -24), in: layout, reach: 20, size: topicSize)
+        #expect(between == MapDrop(place: .child(of: "c", at: 1, side: nil),
+                                   mark: .gap(CGPoint(x: 96, y: -24), CGPoint(x: 176, y: -24))))
+        // After the last.
+        let last = map.drop(of: [], at: CGPoint(x: 120, y: 75), in: layout, reach: 20, size: topicSize)
+        #expect(last == MapDrop(place: .child(of: "c", at: 3, side: nil),
+                                mark: .gap(CGPoint(x: 96, y: 68), CGPoint(x: 176, y: 68))))
+
+        // On a map with two sides a gap on the left is on the left, its `at`
+        // counted among all the centre's children.
+        let sides = try read(mapJSON([
+            #""id": "c""#, #""id": "r1", "parent": "c", "side": "right""#, #""id": "l1", "parent": "c", "side": "left""#,
+            #""id": "l2", "parent": "c", "side": "left""#, #""id": "r2", "parent": "c", "side": "right""#,
+        ]))
+        let twoSided = layOut(sides)
+        let l1 = try #require(twoSided.frames["l1"]), l2 = try #require(twoSided.frames["l2"])
+        let gapY = (l1.maxY + l2.minY) / 2
+        let left = sides.drop(of: [], at: CGPoint(x: -130, y: gapY), in: twoSided, reach: 20, size: topicSize)
+        #expect(left == MapDrop(place: .child(of: "c", at: 2, side: .left),
+                                mark: .gap(CGPoint(x: l1.maxX, y: gapY), CGPoint(x: l1.maxX - 80, y: gapY))))
+        // After the last on the left: just after it in the whole list.
+        let afterLeft = sides.drop(of: [], at: CGPoint(x: -130, y: l2.maxY + 5), in: twoSided, reach: 20, size: topicSize)
+        #expect(afterLeft?.place == .child(of: "c", at: 3, side: .left))
+        // A side with no topics takes one at the end.
+        let oneSided = try read(mapJSON([#""id": "c""#, #""id": "r1", "parent": "c", "side": "right""#]))
+        let lone = layOut(oneSided)
+        let empty = oneSided.drop(of: [], at: CGPoint(x: -110, y: 0), in: lone, reach: 20, size: topicSize)
+        #expect(empty?.place == .child(of: "c", at: nil, side: .left))
+    }
+
+    @Test func aDropFarFromEverythingFloats() throws {
+        let map = try threeMain()
+        let layout = layOut(map)
+        let far = CGPoint(x: 1000, y: 1000)
+        let drop = map.drop(of: ["b"], at: far, in: layout, reach: 20, size: topicSize)
+        #expect(drop == MapDrop(place: .floating(CGPoint(x: 960, y: 985)),
+                                mark: .float(CGRect(x: 960, y: 985, width: 80, height: 30))))
+        #expect(map.drop(of: ["b"], at: far, in: layout, reach: 20, size: topicSize, floats: false) == nil)
+    }
+
+    @Test func aBranchIsNotDroppedInsideItself() throws {
+        let map = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+            #""id": "a2", "parent": "a""#, #""id": "b", "parent": "c""#,
+        ]))
+        let layout = layOut(map)
+        let a1 = try #require(layout.frames["a1"]), a2 = try #require(layout.frames["a2"])
+        let a = try #require(layout.frames["a"])
+        // Over its own child, between its children, and over itself: never
+        // under itself, and nothing at all when it may not float.
+        for point in [middle(a1), CGPoint(x: a1.midX, y: (a1.maxY + a2.minY) / 2), middle(a)] {
+            let drop = map.drop(of: ["a"], at: point, in: layout, reach: 6, size: topicSize, floats: false)
+            if case let .child(parent, _, _) = drop?.place {
+                #expect(parent != "a" && parent != "a1" && parent != "a2", "\(point)")
+            }
+            let floating = map.drop(of: ["a"], at: point, in: layout, reach: 6, size: topicSize)
+            if case let .child(parent, _, _) = floating?.place {
+                #expect(!["a", "a1", "a2"].contains(parent), "\(point)")
+            }
+        }
+        #expect(map.drop(of: ["a"], at: middle(a1), in: layout, reach: 6, size: topicSize, floats: false) == nil)
+        // Over itself it lands in the gap it already sits in.
+        let home = map.drop(of: ["a"], at: middle(a), in: layout, reach: 20, size: topicSize)
+        #expect(home?.place == .child(of: "c", at: 0, side: nil))
+    }
+
+    @Test func theCentreIsNotDropped() throws {
+        let map = try threeMain()
+        let layout = layOut(map)
+        let b = try #require(layout.frames["b"])
+        #expect(map.drop(of: ["c"], at: middle(b), in: layout, reach: 20, size: topicSize) == nil)
+        #expect(map.drop(of: ["c"], at: CGPoint(x: 900, y: 900), in: layout, reach: 20, size: topicSize) == nil)
+        #expect(map.drop(of: ["ghost"], at: middle(b), in: layout, reach: 20, size: topicSize) == nil)
+    }
+
+    @Test func aGapCountsWithoutWhatIsDragged() throws {
+        let map = try threeMain()
+        let layout = layOut(map)
+        let d = try #require(layout.frames["d"])
+        let drop = map.drop(of: ["b"], at: CGPoint(x: 120, y: d.maxY + 6), in: layout, reach: 20, size: topicSize)
+        #expect(drop?.place == .child(of: "c", at: 2, side: nil))
+        var moved = map
+        let place = try #require(drop).place
+        let didMove = moved.move(["b"], to: place)
+        #expect(didMove)
+        #expect(moved.children(of: "c") == ["a", "d", "b"])
+        // Dropped in the gap it sits in, it stays.
+        let b = try #require(layout.frames["b"])
+        let home = map.drop(of: ["b"], at: middle(b), in: layout, reach: 20, size: topicSize)
+        #expect(home?.place == .child(of: "c", at: 1, side: nil))
+    }
+
+    @Test func aDropInTheOutlineIsOntoARowOrInTheGapAtThePointer() throws {
+        let map = try read(mapJSON([
+            #""id": "c""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#, #""id": "b", "parent": "c""#,
+        ]))
+        let layout = MapLayout.make(map, outlineWidth: 400) { _ in topicSize }
+        // Rows: c at y 0, a at 36 (x 22), a1 at 72 (x 44), b at 108 (x 22).
+        let onto = map.drop(of: ["b"], at: CGPoint(x: 300, y: 50), in: layout, reach: 20, size: topicSize, floats: false)
+        #expect(onto == MapDrop(place: .child(of: "a", at: nil, side: nil), mark: .onto("a")))
+        // Between a1 and b, far to the right of a1's edge: a1's first child.
+        let deeper = map.drop(of: [], at: CGPoint(x: 100, y: 105), in: layout, reach: 20, size: topicSize, floats: false)
+        #expect(deeper == MapDrop(place: .child(of: "a1", at: 0, side: nil),
+                                  mark: .gap(CGPoint(x: 66, y: 105), CGPoint(x: 400, y: 105))))
+        // Near a1's edge: its next sibling.
+        let sibling = map.drop(of: [], at: CGPoint(x: 50, y: 105), in: layout, reach: 20, size: topicSize, floats: false)
+        #expect(sibling?.place == .child(of: "a", at: 1, side: nil))
+        // Left of a1's edge, a1 being the last child: after its parent, on
+        // its side of the map.
+        let out = map.drop(of: [], at: CGPoint(x: 30, y: 105), in: layout, reach: 20, size: topicSize, floats: false)
+        #expect(out == MapDrop(place: .child(of: "c", at: 1, side: .right),
+                               mark: .gap(CGPoint(x: 22, y: 105), CGPoint(x: 400, y: 105))))
+        // A branch is not put inside itself.
+        let inside = map.drop(of: ["a"], at: CGPoint(x: 300, y: 80), in: layout, reach: 20, size: topicSize, floats: false)
+        if case let .child(parent, _, _) = inside?.place { #expect(parent != "a1" && parent != "a") }
+    }
+
+    // MARK: Relationships
+
+    @Test func aRelationshipsCurveLeavesTheNearerEdges() throws {
+        let from = CGRect(x: 0, y: 0, width: 80, height: 30)
+        let across = MapCurve.relation(from: from, to: CGRect(x: 200, y: 100, width: 80, height: 30))
+        #expect(across.start == CGPoint(x: 80, y: 15) && across.end == CGPoint(x: 200, y: 115))
+        let back = MapCurve.relation(from: CGRect(x: 200, y: 100, width: 80, height: 30), to: from)
+        #expect(back.start == CGPoint(x: 200, y: 115) && back.end == CGPoint(x: 80, y: 15))
+        let below = MapCurve.relation(from: from, to: CGRect(x: 10, y: 200, width: 80, height: 30))
+        #expect(below.start == CGPoint(x: 40, y: 30) && below.end == CGPoint(x: 50, y: 200))
+        let above = MapCurve.relation(from: from, to: CGRect(x: 10, y: -200, width: 80, height: 30))
+        #expect(above.start == CGPoint(x: 40, y: 0) && above.end == CGPoint(x: 50, y: -170))
+
+        // Bowed to one side: its controls lie off the straight line, both
+        // on the same side of it.
+        for curve in [across, below] {
+            let dx = curve.end.x - curve.start.x, dy = curve.end.y - curve.start.y
+            func side(_ point: CGPoint) -> CGFloat { (point.x - curve.start.x) * dy - (point.y - curve.start.y) * dx }
+            #expect(abs(side(curve.control1)) > 1 && side(curve.control1).sign == side(curve.control2).sign)
+            #expect(abs(side(curve.middle)) > 1)
+            #expect(curve.distance(to: curve.middle) < 0.5)
+            #expect(curve.distance(to: curve.start) < 0.001 && curve.distance(to: curve.end) < 0.001)
+            #expect(curve.distance(to: CGPoint(x: curve.middle.x, y: curve.middle.y + 1000)) > 500)
+        }
+    }
+}

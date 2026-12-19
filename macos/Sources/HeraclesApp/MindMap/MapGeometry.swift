@@ -109,8 +109,10 @@ extension MapLayout {
 
     /// The boundary whose edge is nearest the point, within `reach` of it on
     /// either side, or whose title's strip at its top holds it. Of two as
-    /// near, the smaller, which is inside the other.
+    /// near, the smaller, which is inside the other. None in the outline,
+    /// which draws no boundaries.
     func boundary(at point: CGPoint, within reach: CGFloat) -> String? {
+        guard !isOutline else { return nil }
         var found: (id: String, distance: CGFloat, area: CGFloat)?
         for (id, frame) in boundaries.sorted(by: { $0.key < $1.key }) {
             var distance: CGFloat
@@ -162,17 +164,12 @@ extension MapLayout {
     }
 }
 
-/// The way a topic's children run, and so how a gap among them is found and
-/// drawn: down a column, along an org chart's row, along a timeline's line,
-/// or by their bones' feet along a fishbone's spine.
-private enum GapRun {
-    case column, row, line, bones
-}
-
 extension MindMapDocument {
     /// The relationship nearest the point within `reach` of its curve, of
     /// those both of whose ends show; the later in the document on a tie.
+    /// None in the outline, which draws no relationships.
     func relation(at point: CGPoint, in layout: MapLayout, within reach: CGFloat) -> String? {
+        guard !layout.isOutline else { return nil }
         var found: (id: String, distance: CGFloat)?
         for relation in relations {
             guard let from = layout.frames[relation.from], let to = layout.frames[relation.to] else { continue }
@@ -209,13 +206,14 @@ extension MindMapDocument {
             !dragged.contains(parent) && fits(heights, at: .child(of: parent, at: nil, side: nil), outside: Set(going))
         }
 
-        if !floats, let width = layout.outlineWidth {
-            return outlineDrop(at: point, in: layout, width: width, dragged: dragged, takes: takes)
+        if !floats && layout.isOutline {
+            return outlineDrop(at: point, in: layout, width: layout.outlineWidth ?? 0, dragged: dragged, takes: takes)
         }
         if let target = layout.order.last(where: { layout.frames[$0]?.contains(point) == true && takes($0) }) {
             return MapDrop(place: .child(of: target, at: nil, side: nil), mark: .onto(target))
         }
-        if let gap = nearestGap(to: point, in: layout, reach: reach, size: size, dragged: dragged, takes: takes) {
+        if let gap = nearestGap(to: point, in: layout, reach: reach, size: size, moving: roots, dragged: dragged,
+                                takes: takes) {
             return gap
         }
         guard floats else { return nil }
@@ -224,8 +222,9 @@ extension MindMapDocument {
     }
 
     /// The gap nearest the point within reach, as `drop` describes it.
-    private func nearestGap(to point: CGPoint, in layout: MapLayout, reach: CGFloat, size: CGSize, dragged: Set<String>,
-                            takes: (String) -> Bool) -> MapDrop? {
+    /// `moving` are the roots of what is dragged.
+    private func nearestGap(to point: CGPoint, in layout: MapLayout, reach: CGFloat, size: CGSize, moving: [String],
+                            dragged: Set<String>, takes: (String) -> Bool) -> MapDrop? {
         // Each showing topic's frame together with everything under it that
         // shows, worked out once from the bottom up: `order` puts every
         // topic after its parent.
@@ -244,23 +243,16 @@ extension MindMapDocument {
         var best: (drop: MapDrop, distance: CGFloat)?
 
         for parent in layout.order {
-            guard let parentFrame = layout.frames[parent], topics[parent]?.folded != true, takes(parent) else { continue }
-            let kids = children(of: parent).filter { layout.frames[$0] != nil }
+            // The cheap questions first: whether its children show, and
+            // only then whether it may take what is dragged.
+            guard let parentFrame = layout.frames[parent], topics[parent]?.folded != true else { continue }
+            let all = children(of: parent)
+            let kids = all.filter { layout.frames[$0] != nil }
             let twoSided = parent == layout.order.first && structure(of: parent) == .map
-            guard !kids.isEmpty || twoSided else { continue }
-            let whole = children(of: parent).filter { !dragged.contains($0) }
+            guard !kids.isEmpty || twoSided, takes(parent) else { continue }
+            let whole = all.filter { !dragged.contains($0) }
             let sequence = layout.sequence[parent] ?? .down
-
-            let run: GapRun
-            if sequence == .down {
-                run = .column
-            } else if kids.contains(where: { lineTo[$0]?.kind == .straight }) {
-                run = .bones
-            } else if kids.contains(where: { lineTo[$0] != nil }) {
-                run = .row
-            } else {
-                run = .line
-            }
+            let run = layout.runs[parent] ?? .column
 
             var lanes: [(side: MapSide?, kids: [String], outward: CGFloat)]
             if twoSided {
@@ -281,14 +273,14 @@ extension MindMapDocument {
                 func span(_ id: String) -> (low: CGFloat, high: CGFloat) {
                     let extent = extents[id] ?? .zero
                     switch run {
-                    case .column: return (extent.minY, extent.maxY)
-                    case .row, .line: return (extent.minX, extent.maxX)
+                    case .column, .list: return (extent.minY, extent.maxY)
+                    case .row, .timeline: return (extent.minX, extent.maxX)
                     case .bones:
                         let foot = lineTo[id]?.points.first?.x ?? extent.midX
                         return (foot, foot)
                     }
                 }
-                let backward = run != .column && sequence == .left
+                let backward = (run == .timeline || run == .bones) && sequence == .left
                 let margin: CGFloat = run == .bones ? MapMetrics.standard.fishboneBoneGap / 2 : 5
                 // The dragged children lying in each gap, by the gap.
                 var between: [[String]] = Array(repeating: [], count: members.count + 1)
@@ -321,7 +313,9 @@ extension MindMapDocument {
                     let distance = MapLayout.distance(from: point, toSegment: mark.0, mark.1)
                     guard distance <= reach, distance < (best?.distance ?? .infinity) else { continue }
                     let place: Int?
-                    if members.isEmpty {
+                    if let home = homeIndex(of: moving, sitting: between[index], among: all, dragged: dragged) {
+                        place = home
+                    } else if members.isEmpty {
                         place = nil
                     } else if index < members.count {
                         place = whole.firstIndex(of: members[index])
@@ -336,16 +330,32 @@ extension MindMapDocument {
         return best?.drop
     }
 
+    /// The place, counted without what is dragged, of a gap that what is
+    /// dragged already sits in: every root of it lies there, one after
+    /// another among all its parent's children. Put back there, it is left
+    /// exactly where it is. On a map with two sides the next topic on its
+    /// side may lie further on in the whole list, past topics on the other
+    /// side, and so the gap's usual place would move it among them. `nil`
+    /// for any other gap.
+    private func homeIndex(of moving: [String], sitting: [String], among all: [String], dragged: Set<String>) -> Int? {
+        guard !moving.isEmpty, !sitting.isEmpty, Set(moving).isSubset(of: sitting),
+            let first = moving.compactMap({ all.firstIndex(of: $0) }).min()
+        else { return nil }
+        let places = moving.compactMap { all.firstIndex(of: $0) }.sorted()
+        guard places.count == moving.count, places.last == first + moving.count - 1 else { return nil }
+        return all[..<first].filter { !dragged.contains($0) }.count
+    }
+
     /// The line drawn at a gap: across the way the run goes, from where the
     /// leading edge of what is dropped would be. `position` is where the gap
     /// lies along the run, `nan` for a lane with nothing in it, which is
     /// beside its parent.
-    private func gapMark(run: GapRun, position: CGFloat, neighbour: String?, parent: CGRect, outward: CGFloat,
+    private func gapMark(run: MapRun, position: CGFloat, neighbour: String?, parent: CGRect, outward: CGFloat,
                          size: CGSize, layout: MapLayout, lineTo: [String: MapLine]) -> (CGPoint, CGPoint) {
         let frame = neighbour.flatMap { layout.frames[$0] }
         let end = neighbour.flatMap { lineTo[$0]?.points.last }
         switch run {
-        case .column:
+        case .column, .list:
             guard let frame, !position.isNaN else {
                 // An empty side of a map: where a main topic's edge would be.
                 let gap = MapMetrics.standard.centreGap
@@ -359,7 +369,7 @@ extension MindMapDocument {
             let lead = end?.y ?? frame?.minY ?? parent.maxY
             let x = position.isNaN ? parent.midX : position
             return (CGPoint(x: x, y: lead), CGPoint(x: x, y: lead + size.height))
-        case .line, .bones:
+        case .timeline, .bones:
             // Along a timeline's line or a fishbone's spine, centred on it.
             let x = position.isNaN ? (outward > 0 ? parent.maxX : parent.minX) : position
             return (CGPoint(x: x, y: parent.midY - size.height / 2), CGPoint(x: x, y: parent.midY + size.height / 2))
@@ -367,14 +377,20 @@ extension MindMapDocument {
     }
 
     /// A drop in the outline. Over a row, its last child. Between rows, in
-    /// the gap after the row above the pointer: that row's first child when
-    /// the pointer is more than an indent to the right of its leading edge
-    /// and it can take children, and otherwise its next sibling, or when it
-    /// is the last child of its parent and the pointer is left of its
-    /// leading edge, the next sibling of the nearest ancestor up that line
-    /// whose leading edge is at or left of the pointer. The mark is a line
-    /// across the pane at the gap, from the leading edge the topic would
-    /// have.
+    /// the gap after the row above the pointer, and always at the place that
+    /// puts it in that gap, where its mark is:
+    /// - under a row whose own rows follow it, that row's first child;
+    /// - under a row with nothing showing under it, its first child when the
+    ///   pointer is more than an indent right of its leading edge and it can
+    ///   take children, and otherwise its next sibling; with the pointer left
+    ///   of its leading edge, the next sibling of an ancestor, climbing only
+    ///   while the row is the last of that ancestor's branch and no summary's
+    ///   row of the ancestor's parent comes next, and stopping at the first
+    ///   whose leading edge is at or left of the pointer. Where a summary's
+    ///   row comes next, a next sibling would land after it, and so the gap
+    ///   is the row's first child.
+    /// Above the first row is no place. The mark is a line across the pane at
+    /// the gap, from the leading edge the topic would have.
     private func outlineDrop(at point: CGPoint, in layout: MapLayout, width: CGFloat, dragged: Set<String>,
                              takes: (String) -> Bool) -> MapDrop? {
         let rows = layout.order.filter { layout.frames[$0] != nil && !dragged.contains($0) }
@@ -387,28 +403,37 @@ extension MindMapDocument {
             let frame = layout.frames[rows[above]]
         else { return nil }
         let row = rows[above]
-        let next = above + 1 < rows.count ? layout.frames[rows[above + 1]] : nil
+        let nextRow = above + 1 < rows.count ? rows[above + 1] : nil
+        let next = nextRow.flatMap { layout.frames[$0] }
         let y = next.map { (frame.maxY + $0.minY) / 2 } ?? frame.maxY + MapMetrics.standard.listRowGap / 2
         let indent = MapMetrics.standard.listIndent
-        func remaining(_ parent: String) -> [String] { children(of: parent).filter { !dragged.contains($0) } }
+        func gap(from lead: CGFloat) -> MapDrop.Mark { .gap(CGPoint(x: lead, y: y), CGPoint(x: width, y: y)) }
 
-        func firstChild(of id: String, at frame: CGRect) -> MapDrop? {
-            guard takes(id) else { return nil }
-            let lead = frame.minX + indent
-            return MapDrop(place: .child(of: id, at: 0, side: nil), mark: .gap(CGPoint(x: lead, y: y), CGPoint(x: width, y: y)))
+        func firstChild() -> MapDrop? {
+            takes(row) ? MapDrop(place: .child(of: row, at: 0, side: nil), mark: gap(from: frame.minX + indent)) : nil
         }
-        if point.x > frame.minX + indent, let drop = firstChild(of: row, at: frame) { return drop }
+        // Its own rows follow it: the gap is before the first of them.
+        if let nextRow, ancestors(of: nextRow).contains(row) { return firstChild() }
+        if point.x > frame.minX + indent, takes(row) { return firstChild() }
 
+        // Whether a topic put after `id` among its siblings lands directly
+        // under `row`: the next row is not in `id`'s branch, nor a summary's
+        // row of `id`'s parent, which would come before it.
+        func endsWith(_ id: String) -> Bool {
+            guard let parent = topics[id]?.parent, layout.frames[parent] != nil else { return false }
+            guard let nextRow else { return true }
+            if nextRow == id || ancestors(of: nextRow).contains(id) { return false }
+            return !(topics[nextRow]?.summary != nil && topics[nextRow]?.parent == parent)
+        }
+        guard endsWith(row) else { return firstChild() }
         var current = row
-        while let parent = topics[current]?.parent, topics[current]?.summary == nil, remaining(parent).last == current,
-            point.x < (layout.frames[current]?.minX ?? 0), topics[parent]?.parent != nil, layout.frames[parent] != nil {
+        while point.x < (layout.frames[current]?.minX ?? 0), let parent = topics[current]?.parent, endsWith(parent) {
             current = parent
         }
-        guard let parent = topics[current]?.parent, let currentFrame = layout.frames[current] else {
-            return firstChild(of: current, at: layout.frames[current] ?? frame)
+        guard let parent = topics[current]?.parent, let currentFrame = layout.frames[current], takes(parent) else {
+            return nil
         }
-        guard takes(parent) else { return nil }
-        let whole = remaining(parent)
+        let whole = children(of: parent).filter { !dragged.contains($0) }
         let index: Int?
         if let names = topics[current]?.summary {
             index = names.compactMap { whole.firstIndex(of: $0) }.max().map { $0 + 1 }
@@ -416,8 +441,6 @@ extension MindMapDocument {
             index = whole.firstIndex(of: current).map { $0 + 1 }
         }
         let side = parent == rootID && isTwoSided ? mainSides[current] : nil
-        let lead = currentFrame.minX
-        return MapDrop(place: .child(of: parent, at: index, side: side),
-                       mark: .gap(CGPoint(x: lead, y: y), CGPoint(x: width, y: y)))
+        return MapDrop(place: .child(of: parent, at: index, side: side), mark: gap(from: currentFrame.minX))
     }
 }

@@ -7,6 +7,14 @@ enum MapGrowth: Sendable {
     case right, left, down, up
 }
 
+/// How a topic's children are laid one after another, for whoever must find
+/// the gaps between them: down a column beside it, down a list under it,
+/// along an org chart's row, along a timeline's line, or by their bones' feet
+/// along a fishbone's spine.
+enum MapRun: Sendable {
+    case column, list, row, timeline, bones
+}
+
 /// Every measure the layout uses, in points, as the design gives them. The
 /// engine reads no number from anywhere else. Type sizes and a topic's
 /// padding are the topic's own measure, made where a topic is measured.
@@ -24,6 +32,8 @@ struct MapMetrics: Equatable, Sendable {
     var listRowGap: CGFloat = 6
     // Timeline.
     var timelineColumnGap: CGFloat = 32
+    /// From a timeline's child's fold dot to its list: 14 beyond the fold
+    /// dot, which lies between the child and its list.
     var timelineListGap: CGFloat = 14
     // Fishbone.
     var fishboneAngle: CGFloat = 60
@@ -145,11 +155,16 @@ struct MapLayout: Equatable, Sendable {
     /// column, right along an org chart's row, right or left along a
     /// timeline's line or a fishbone's spine.
     var sequence: [String: MapGrowth] = [:]
+    /// How each showing topic's children are laid one after another.
+    var runs: [String: MapRun] = [:]
     /// The boundaries with a title, whose frames have a strip at the top
     /// for it.
     var titledBoundaries: Set<String> = []
     /// The outline's rule above floating topics.
     var rule: CGFloat?
+    /// The layout is the outline, which draws no relationships or
+    /// boundaries.
+    var isOutline = false
     /// The width of the pane, for a layout that is the outline.
     var outlineWidth: CGFloat?
     /// `nil` with nothing showing.
@@ -346,6 +361,8 @@ struct MapLayout: Equatable, Sendable {
         /// The way its children follow one another: down a column, or
         /// right or left along a row.
         var sequence: MapGrowth { get }
+        /// How its children are laid one after another.
+        var runKind: MapRun { get }
         /// How many lanes the children are sorted into: two for a map's
         /// centre, the right side then the left, and one for the rest.
         var lanes: Int { get }
@@ -868,6 +885,7 @@ extension MapLayout {
                     layout.order.append(node.id)
                     layout.growth[node.id] = node.shape.growth
                     layout.sequence[node.id] = node.shape.sequence
+                    layout.runs[node.id] = node.shape.runKind
                     if node.hasToggle { layout.toggles[node.id] = toggle(of: frame, growth: node.shape.growth) }
                     if let owner, joined,
                         let line = nodes[owner].shape.line(from: placed[owner], to: frame, child: node.id, lane: lane,

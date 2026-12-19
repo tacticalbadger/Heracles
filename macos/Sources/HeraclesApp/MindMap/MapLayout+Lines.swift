@@ -61,6 +61,7 @@ extension MapLayout {
         var direction: Direction
         var growth: MapGrowth { direction.growth }
         var sequence: MapGrowth { direction.growth }
+        var runKind: MapRun { .timeline }
         var lanes: Int { 1 }
 
         func direction(ofLane lane: Int) -> Direction { direction }
@@ -138,6 +139,7 @@ extension MapLayout {
         var direction: Direction
         var growth: MapGrowth { direction.growth }
         var sequence: MapGrowth { direction.growth }
+        var runKind: MapRun { .bones }
         var lanes: Int { 1 }
 
         func direction(ofLane lane: Int) -> Direction { direction }
@@ -208,6 +210,7 @@ extension MapLayout {
         var above: Bool
         var growth: MapGrowth { above ? .up : .down }
         var sequence: MapGrowth { .down }
+        var runKind: MapRun { .column }
         var lanes: Int { 1 }
 
         func direction(ofLane lane: Int) -> Direction { direction }
@@ -352,6 +355,7 @@ extension MapLayout {
     static func outline(_ document: MindMapDocument, root: String?, width: CGFloat, metrics: MapMetrics,
                         size: (String) -> CGSize) -> MapLayout {
         var layout = MapLayout()
+        layout.isOutline = true
         layout.outlineWidth = width
         let shown = root ?? document.rootID
         guard document.topics[shown] != nil else { return layout }
@@ -376,6 +380,7 @@ extension MapLayout {
                 layout.order.append(id)
                 layout.growth[id] = .down
                 layout.sequence[id] = .down
+                layout.runs[id] = .list
                 bounds = bounds.union(frame)
                 let under = (document.childOrder[id] ?? []).filter { document.topics[$0] != nil }
                 if !under.isEmpty && id != document.rootID {

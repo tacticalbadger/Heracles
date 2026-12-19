@@ -261,6 +261,128 @@ struct MapGeometryTests {
         if case let .child(parent, _, _) = inside?.place { #expect(parent != "a1" && parent != "a") }
     }
 
+    @Test func inTheOutlineTheGapUnderAnExpandedRowIsItsFirstChild() throws {
+        let map = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+            #""id": "a2", "parent": "a""#, #""id": "b", "parent": "c""#,
+        ]))
+        let layout = MapLayout.make(map, outlineWidth: 400) { _ in topicSize }
+        let a = try #require(layout.frames["a"]), a1 = try #require(layout.frames["a1"])
+        let y = (a.maxY + a1.minY) / 2
+        // Near `a`'s edge, and left of it: still directly under `a`, which is
+        // where the mark is, and so `a`'s first child.
+        for x: CGFloat in [5, 25, 40, 100] {
+            let drop = map.drop(of: [], at: CGPoint(x: x, y: y), in: layout, reach: 20, size: topicSize, floats: false)
+            #expect(drop == MapDrop(place: .child(of: "a", at: 0, side: nil),
+                                    mark: .gap(CGPoint(x: 44, y: y), CGPoint(x: 400, y: y))), "\(x)")
+        }
+        // Above the centre's row is no place.
+        #expect(map.drop(of: [], at: CGPoint(x: 10, y: -3), in: layout, reach: 20, size: topicSize, floats: false) == nil)
+    }
+
+    @Test func aClimbStopsWhereRowsStillFollow() throws {
+        let counter = Counter()
+        var map = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+            #""id": "a11", "parent": "a1""#, #""id": "a2", "parent": "a""#, #""id": "b", "parent": "c""#,
+        ]))
+        let added = map.addSummary(of: ["a1", "a2"], newID: counter.next)
+        let s = try #require(added)
+        let layout = MapLayout.make(map, outlineWidth: 400) { _ in topicSize }
+        #expect(layout.order == ["c", "a", "a1", "a11", "a2", s, "b"])
+        func gapAfter(_ id: String, before next: String) throws -> CGFloat {
+            let one = try #require(layout.frames[id]), other = try #require(layout.frames[next])
+            return (one.maxY + other.minY) / 2
+        }
+        // After `a11`, far left: up to `a1`, whose sibling `a2` still
+        // follows, so no further.
+        let afterA11 = map.drop(of: [], at: CGPoint(x: 5, y: try gapAfter("a11", before: "a2")), in: layout, reach: 20,
+                                size: topicSize, floats: false)
+        #expect(afterA11?.place == .child(of: "a", at: 1, side: nil))
+        // After `a2`, the summary's row follows: a sibling of `a2` or of any
+        // ancestor would land below that row, so the gap is `a2`'s first
+        // child.
+        let afterA2 = map.drop(of: [], at: CGPoint(x: 5, y: try gapAfter("a2", before: s)), in: layout, reach: 20,
+                               size: topicSize, floats: false)
+        #expect(afterA2?.place == .child(of: "a2", at: 0, side: nil))
+        // After the summary's row, the climb goes to `a`.
+        let afterSummary = map.drop(of: [], at: CGPoint(x: 5, y: try gapAfter(s, before: "b")), in: layout, reach: 20,
+                                    size: topicSize, floats: false)
+        #expect(afterSummary?.place == .child(of: "c", at: 1, side: nil))
+    }
+
+    @Test func everyGapInTheOutlineLandsWhereItsMarkIs() throws {
+        let counter = Counter()
+        var map = try read(mapJSON([
+            #""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+            #""id": "a11", "parent": "a1""#, #""id": "a2", "parent": "a""#, #""id": "b", "parent": "c""#,
+            #""id": "b1", "parent": "b""#, #""id": "d", "parent": "c""#,
+        ]))
+        let added = map.addSummary(of: ["a1", "a2"], newID: counter.next)
+        _ = try #require(added)
+        let layout = MapLayout.make(map, outlineWidth: 400) { _ in topicSize }
+        let rows = layout.order.filter { $0 != "d" }
+        var landed = 0
+        for (at, row) in rows.enumerated() {
+            let frame = try #require(layout.frames[row])
+            let next = at + 1 < rows.count ? layout.frames[rows[at + 1]] : nil
+            let y = next.map { (frame.maxY + $0.minY) / 2 } ?? frame.maxY + 3
+            for x: CGFloat in [2, 15, 30, 40, 50, 60, 70, 90, 140] {
+                let drop = map.drop(of: ["d"], at: CGPoint(x: x, y: y), in: layout, reach: 20, size: topicSize,
+                                    floats: false)
+                guard let drop else { continue }
+                guard case let .gap(start, _) = drop.mark else {
+                    Issue.record("a gap after \(row) at \(x) is marked \(drop.mark)")
+                    continue
+                }
+                #expect(start.y == y)
+                var moved = map
+                let didMove = moved.move(["d"], to: drop.place)
+                #expect(didMove, "after \(row) at \(x)")
+                let after = MapLayout.make(moved, outlineWidth: 400) { _ in topicSize }
+                let index = try #require(after.order.firstIndex(of: row))
+                #expect(index + 1 < after.order.count && after.order[index + 1] == "d",
+                        "after \(row) at \(x): \(drop.place) puts d at \(after.order)")
+                // It lands with the leading edge the mark gives it.
+                #expect(after.frames["d"]?.minX == start.x, "after \(row) at \(x)")
+                landed += 1
+            }
+        }
+        #expect(landed > 40)
+    }
+
+    @Test func theOutlineHasNoRelationshipsOrBoundariesToHit() throws {
+        let counter = Counter()
+        var map = try threeMain()
+        let addedBoundary = map.addBoundary(around: ["a", "b"], newID: counter.next)
+        let addedRelation = map.addRelation(from: "a", to: "d", newID: counter.next)
+        _ = try #require(addedBoundary)
+        _ = try #require(addedRelation)
+        let outline = MapLayout.make(map, outlineWidth: 400) { _ in topicSize }
+        #expect(outline.isOutline && !layOut(map).isOutline)
+        let a = try #require(outline.frames["a"]), d = try #require(outline.frames["d"])
+        let curve = MapCurve.relation(from: a, to: d)
+        #expect(map.relation(at: curve.middle, in: outline, within: 400) == nil)
+        #expect(outline.boundary(at: a.origin, within: 400) == nil)
+    }
+
+    @Test func aTopicPutBackInItsOwnGapLeavesTheMapAsItWas() throws {
+        let map = try read(mapJSON([
+            #""id": "c""#, #""id": "r1", "parent": "c", "side": "right""#, #""id": "l1", "parent": "c", "side": "left""#,
+            #""id": "l11", "parent": "l1""#, #""id": "r2", "parent": "c", "side": "right""#,
+            #""id": "l2", "parent": "c", "side": "left""#, #""id": "r21", "parent": "r2""#, #""id": "r22", "parent": "r2""#,
+        ]))
+        let layout = layOut(map)
+        for id in layout.order where id != map.rootID {
+            let frame = try #require(layout.frames[id])
+            let drop = map.drop(of: [id], at: middle(frame), in: layout, reach: 20, size: topicSize)
+            let place = try #require(drop?.place, "\(id)")
+            var moved = map
+            _ = moved.move([id], to: place)
+            #expect(moved == map, "\(id): \(place) gives \(moved.children(of: "c"))")
+        }
+    }
+
     // MARK: Relationships
 
     @Test func aRelationshipsCurveLeavesTheNearerEdges() throws {

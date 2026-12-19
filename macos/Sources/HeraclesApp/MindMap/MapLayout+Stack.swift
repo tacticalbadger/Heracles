@@ -108,6 +108,7 @@ extension MapLayout {
         var direction: Direction
         var growth: MapGrowth { direction.growth }
         var sequence: MapGrowth { .down }
+        var runKind: MapRun { .column }
         var lanes: Int { 1 }
 
         func direction(ofLane lane: Int) -> Direction { direction }
@@ -145,6 +146,7 @@ extension MapLayout {
     struct TwoSidedShape: Shape {
         var growth: MapGrowth { .right }
         var sequence: MapGrowth { .down }
+        var runKind: MapRun { .column }
         var lanes: Int { 2 }
 
         func direction(ofLane lane: Int) -> Direction { lane == 0 ? .right : .left }
@@ -185,6 +187,7 @@ extension MapLayout {
         var direction: Direction
         var growth: MapGrowth { .down }
         var sequence: MapGrowth { .right }
+        var runKind: MapRun { .row }
         var lanes: Int { 1 }
 
         func direction(ofLane lane: Int) -> Direction { direction }
@@ -224,8 +227,9 @@ extension MapLayout {
     /// turned over top to bottom and not end to end: its rows are stacked
     /// above the topic in their order, the last nearest it, its lines go up
     /// from the topic's top edge, and its rows' lists grow up too. On a
-    /// timeline's line a list stands 14 from its topic, not 6, and its fold
-    /// dot is above or below its topic, the way it grows.
+    /// timeline's line the topic's fold dot is above or below it, the way
+    /// the list grows, since it cannot sit on the line, and the list stands
+    /// 14 beyond the fold dot, not 6 from the topic: 34 from the topic.
     struct ListShape: Shape {
         var direction: Direction
         /// `.up` for a list that grows up, `.down` for one hung below a
@@ -244,6 +248,7 @@ extension MapLayout {
         var rises: Bool { vertical == .up }
         var growth: MapGrowth { vertical ?? direction.growth }
         var sequence: MapGrowth { .down }
+        var runKind: MapRun { .list }
         var lanes: Int { 1 }
 
         func direction(ofLane lane: Int) -> Direction { direction }
@@ -262,6 +267,8 @@ extension MapLayout {
                 return Arrangement(size: own, frame: CGRect(origin: .zero, size: own), places: [[]])
             }
             let indent = context.metrics.listIndent
+            // On a timeline's line, `own` holds the fold dot's room when the
+            // topic has one, so the list stands 14 beyond the fold dot.
             let gap = onLine ? context.metrics.timelineListGap : context.metrics.listRowGap
             let width = max(own.width, indent + column.size.width)
             let topicY = rises ? column.size.height + gap : 0

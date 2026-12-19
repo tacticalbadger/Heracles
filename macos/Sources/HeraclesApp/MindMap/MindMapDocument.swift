@@ -314,7 +314,15 @@ struct MindMapDocument: Equatable, Sendable {
     /// and rounded to halves as it is written, so that a map read and
     /// written comes back equal.
     private static func number(_ value: JSONValue?) -> CGFloat {
-        guard let number = value?.doubleValue, number.isFinite else { return 0 }
+        held(value?.doubleValue ?? .nan)
+    }
+
+    /// A number as it is written and read back: 0 for one that is not
+    /// finite, held within reach, and rounded to halves. An edit that puts a
+    /// topic somewhere stores this, so that the map it leaves reads back
+    /// equal.
+    static func held(_ number: Double) -> CGFloat {
+        guard number.isFinite else { return 0 }
         return CGFloat((min(max(number, -farthest), farthest) * 2).rounded() / 2)
     }
 

@@ -462,6 +462,11 @@ things.
   to another topic of the same one: so a topic moved about inside a
   boundary stays in it, and one moved out past its edge is out. **A
   topic put down between two that one holds is in it.**
+- **When every topic one holds is moved, it goes with them.** A
+  boundary round one branch stays round it wherever the branch is put,
+  and a summary's own topic goes to the new parent with what it sums
+  up. Moved to float, where there are no siblings, a boundary is
+  dropped and a summary's topic stays behind as an ordinary topic.
 - **After every change these are made whole again.** A relationship
   with an end that has gone is removed. A boundary or a summary drops
   the names of topics that have gone or are no longer its siblings. A
@@ -486,6 +491,8 @@ things.
   is on the left.
 - **A branch cannot be dropped inside itself**, and the centre is not
   dragged.
+- **A branch dropped on a folded topic unfolds it**, so that what was
+  dropped stays in sight. So does a paste under one.
 - **A floating topic** is the one thing placed by hand. Dropped on a
   topic or in a gap it is attached.
 - **Selecting** is the whiteboard's: a click, Shift-click to add or

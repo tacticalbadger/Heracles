@@ -225,7 +225,7 @@ design keeps it from happening.
 | A stray drag or key moves or loses a branch on a mind map without showing it would | While a branch is dragged the map shows where it will land: the topic outlined, a line at the gap, or a ghost floating. A branch is never dropped inside itself, and the centre is not dragged. Delete with the caret in a title never deletes the topic, a letter with nothing selected does nothing, and Return while an input method is composing only confirms it. Tested, with the events a drag and a key make put to the real canvas. Not tried with a real mouse. |
 | A mind map shown in a web view | The canvas draws every topic itself, and one text view is moved to the title being typed in. There is no web view and no script. |
 | Work lost on a mind map | A title being typed and a topic's note are in the map at every keystroke. The map is saved a third of a second after the last change, when its pane closes and when the app quits. A map saved in another window is read in without the caret leaving its title, and before a view of a map is worked on every other view hands over what it holds. A hundred steps can be undone. Tested, with the caret in a title while the map is saved, read in from elsewhere, its topic deleted elsewhere, the note trashed, the pane closed, the app quitting, Undo chosen, and the look or the shape changed. |
-| A mind map gets slow at a few hundred topics | Titles are measured once and remembered, and only what changed is drawn again. Measured at 2,000 topics with twenty relationships: a letter typed lays the map out again in 6.3 ms and a save takes 8 ms, built for release. See [Mind maps](#mind-maps). |
+| A mind map gets slow at a few hundred topics | Titles are measured once and remembered, and only what changed is drawn again. Measured at 2,000 topics with twenty relationships: a letter typed lays the map out again in 7.0 ms and a save takes 8 ms, built for release. See [Mind maps](#mind-maps). |
 | A deep mind map cannot be saved | Its topics lie side by side in its document, each naming its parent, so the document is three levels deep however deep the map is. A map is at most 100 topics deep, held where a map is read, and nothing recurses over a file's own nesting. Tested with chains 5,000 deep, in the app and in each reader. |
 | A relationship, a boundary or a summary on a mind map left pointing at nothing, or at the wrong topics | After every change they are made whole again: a relationship with an end gone is removed, a boundary or a summary keeps only the siblings it still holds, and a summary with none left becomes an ordinary topic, so nothing typed is lost to a move. A copy takes what lies wholly inside it. Tested through a move, a copy, a delete and the step undone. |
 | An XMind file crashes the app, or comes in with its topics in another order | It is read by the core's readers of zip and XML, its nesting counted before it is read, without opening anything outside it or reaching the network. A file of more than 20,000 topics is cut there and says so. Tested with a million open brackets, topics 5,000 deep, 30,000 topics, links to nowhere and pictures that are not there; the order of topics is checked in each reader. Three real XMind files were read by hand; later ones were not. |
@@ -1101,20 +1101,23 @@ release, then built for testing:
 
 | What | For release | For testing |
 |---|---|---|
-| Open (read, measure every title, lay out) | 66.3 ms | 150.8 ms |
-| Lay out again, every title remembered | 5.8 ms | 66.1 ms |
-| Type a letter (measure it, lay out again) | 6.3 ms | 66.7 ms |
-| Type a letter and write the map | 12.6 ms | 76.5 ms |
-| Save: write the map | 6.0 ms | 10.7 ms |
+| Open (read, measure every title, lay out) | 68.0 ms | 146.1 ms |
+| Lay out again, every title remembered | 6.5 ms | 65.6 ms |
+| Type a letter (measure it, lay out again) | 7.0 ms | 65.5 ms |
+| Type a letter and write the map | 13.2 ms | 76.2 ms |
+| Save: write the map | 6.0 ms | 10.2 ms |
 | Save: the core keeps it | 1.9 ms | 2.1 ms |
-| Save in all | 7.9 ms | 12.8 ms |
-| Draw what is in view at true size | 5.8 ms | 8.5 ms |
+| Save in all | 7.9 ms | 12.3 ms |
+| Draw what is in view at true size | 5.6 ms | 6.8 ms |
 
 The map is 305 KB as stored. The design's aims were a save under 50 ms
 and a letter under a frame (16 ms), and built for release both are met.
-Finding the twenty relationships their ways is most of the time to lay
-out again: about 2 ms built for release, and about 50 ms built for
-testing, where a letter is then four frames.
+Finding the twenty relationships their ways, and placing their words
+once with them, is most of the time to lay out again: about 2 ms built
+for release, and about 50 ms built for testing, where a letter is then
+four frames. Most of a draw is the dashes of the relationships that pass
+through the view, each long curve dashed whole: drawn without dashes the
+same view takes 1.9 ms.
 The test holds each to a second, so that it fails only when something
 has collapsed, not when the machine is busy. Nothing stops a map growing
 past 2,000 topics, and no bigger map was measured.

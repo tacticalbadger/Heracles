@@ -6,6 +6,10 @@ import AppKit
 /// In this order: boundaries, lines, braces, topics, relationships, and
 /// then, unless the map is being written out, the fold dots and what shows
 /// the selection. Only what meets the rectangle to be drawn is drawn.
+///
+/// The pane's drawing takes the controller's layout, boxes, selection and
+/// view as they are. A drawing to write out is given a layout and boxes of
+/// its own and none of the pane's state, so that the pane is not touched.
 /// Every colour is one of the system's, so a map follows light and dark.
 @MainActor
 struct MapDrawing {
@@ -16,6 +20,12 @@ struct MapDrawing {
     let layout: MapLayout
     let look: MapLook
     let zoom: CGFloat
+    /// Each topic's box, when the layout is not the controller's own.
+    private let boxes: [String: TopicBox]?
+    /// What shows as selected, and the title the text view shows: nothing
+    /// when the map is being written out.
+    private let selection: Set<String>
+    private let typing: String?
 
     /// What a selection outline, a fold dot and the ＋ reach beyond a
     /// topic's frame, so that a topic just outside what is drawn still
@@ -33,6 +43,29 @@ struct MapDrawing {
         layout = controller.layout
         look = MapLook.named(controller.document.look)
         zoom = controller.zoom
+        boxes = nil
+        selection = controller.selection
+        typing = controller.typing
+    }
+
+    /// The map as `layout` lays it out, to be written out: at its true size,
+    /// with nothing selected and every title drawn from the document.
+    init(exporting controller: MindMapController, layout: MapLayout, boxes: [String: TopicBox], dirty: CGRect) {
+        self.controller = controller
+        self.dirty = dirty
+        isExporting = true
+        document = controller.document
+        self.layout = layout
+        look = MapLook.named(controller.document.look)
+        zoom = 1
+        self.boxes = boxes
+        selection = []
+        typing = nil
+    }
+
+    private func box(of id: String) -> TopicBox? {
+        if let boxes { return boxes[id] }
+        return controller.box(of: id)
     }
 
     func draw() {
@@ -42,7 +75,7 @@ struct MapDrawing {
         drawBraces()
         for id in layout.order {
             guard let frame = layout.frames[id], frame.insetBy(dx: -Self.reach, dy: -Self.reach).intersects(dirty),
-                let topic = document.topics[id], let box = controller.box(of: id)
+                let topic = document.topics[id], let box = box(of: id)
             else { continue }
             drawTopic(topic, frame: frame, box: box)
         }
@@ -69,7 +102,6 @@ struct MapDrawing {
     // MARK: Boundaries
 
     private func drawBoundaries() {
-        let selection = controller.selection
         for boundary in document.boundaries {
             guard let rect = layout.boundaries[boundary.id], rect.insetBy(dx: -4, dy: -4).intersects(dirty) else { continue }
             let colour = look.usesColor ? boundary.color.nsColor : NSColor.labelColor
@@ -82,7 +114,7 @@ struct MapDrawing {
             frame.stroke()
             let title = MindMapDocument.plainText(boundary.title)
             // A title being typed is the text view's to show.
-            guard !title.isEmpty, controller.typing != boundary.id else { continue }
+            guard !title.isEmpty, typing != boundary.id else { continue }
             let words = NSAttributedString(string: title, attributes: [
                 .font: Self.boundaryTitleFont, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: Self.truncating,
             ])
@@ -301,7 +333,7 @@ struct MapDrawing {
             ])
             word.draw(at: CGPoint(x: rect.minX, y: rect.minY + (rect.height - word.size().height) / 2))
         }
-        if controller.typing == id && !isExporting {
+        if typing == id {
             // The text view over it shows the title being typed.
         } else if !isExporting, MindMapCanvasView.drawsAsBar(fontSize: style.font.pointSize, zoom: zoom) {
             NSColor.tertiaryLabelColor.setFill()
@@ -392,11 +424,20 @@ struct MapDrawing {
         let scale = min(rect.width / max(size.width, 1), rect.height / max(size.height, 1), 1)
         let fitted = CGSize(width: size.width * scale, height: size.height * scale)
         let place = CGRect(x: rect.midX - fitted.width / 2, y: rect.midY - fitted.height / 2, width: fitted.width, height: fitted.height)
-        let tinted = NSImage(size: fitted, flipped: false) { bounds in
+        var tinted = NSImage(size: fitted, flipped: false) { bounds in
             configured.draw(in: bounds)
             colour.set()
             bounds.fill(using: .sourceAtop)
             return true
+        }
+        // A PDF cannot paint only where something was drawn, and would show
+        // a square: written out, the symbol is made a picture first, at four
+        // times its size so that it stays sharp when printed.
+        if isExporting {
+            var proposed = CGRect(origin: .zero, size: fitted)
+            let hints: [NSImageRep.HintKey: Any] = [.ctm: NSAffineTransform(transform: AffineTransform(scale: 4))]
+            guard let picture = tinted.cgImage(forProposedRect: &proposed, context: nil, hints: hints) else { return }
+            tinted = NSImage(cgImage: picture, size: fitted)
         }
         tinted.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
@@ -416,7 +457,6 @@ struct MapDrawing {
     // MARK: Relationships
 
     private func drawRelations() {
-        let selection = controller.selection
         for relation in document.relations {
             guard let from = layout.frames[relation.from], let to = layout.frames[relation.to] else { continue }
             let curve = MapCurve.relation(from: from, to: to)
@@ -434,7 +474,7 @@ struct MapDrawing {
             path.stroke()
             colour.setFill()
             BoardArrowView.head(at: curve.end, from: curve.control2 == curve.end ? curve.start : curve.control2).fill()
-            if controller.typing == relation.id, !isExporting, let rect = controller.titleRect(of: relation.id) {
+            if typing == relation.id, let rect = controller.titleRect(of: relation.id) {
                 // The words being typed are the text view's, on paper that
                 // hides the line under them.
                 WhiteboardCanvasView.paper.setFill()

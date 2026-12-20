@@ -100,6 +100,12 @@ struct HeraclesCommands: Commands {
                 // An ordinary page, to edit, beside the PDF it is the text of.
                 Button("Make a Page of Its Text") { workspace?.makePageOfActivePDF() }
                     .disabled(workspace?.canMakePageOfActivePDF != true)
+                // A map beside a page, and a page beside a map, each made of
+                // the other and opened.
+                Button("Make a Mind Map of This Page") { workspace?.makeMindMapOfActivePage() }
+                    .disabled(workspace?.canMakeMindMap(of: workspace?.activeNote) != true)
+                Button("Make a Page of This Mind Map") { workspace?.makePageOfActiveMindMap() }
+                    .disabled(workspace?.canMakePage(ofMindMap: workspace?.activeNote) != true)
                 Divider()
                 // No shortcut: ⌘⌫ is "delete to the start of the line" while typing.
                 Button("Move to Trash") { workspace?.trashActive() }

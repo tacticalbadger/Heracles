@@ -75,12 +75,13 @@ struct MindMapCommandTests {
         #expect(can.isSuperset(of: ["zoomIn", "zoomOut", "actualSize", "zoomToFit", "selectAll", "foldAll", "look.bold", "shape.org",
                                     "find", "outline.on"]))
         #expect(can.isDisjoint(with: ["shape.same", "color.red", "color.none", "addChild", "delete", "editTitle", "undo"]))
-        // Not built yet, and so never offered; and with nothing selected,
-        // nothing a topic carries and no branch to show alone.
+        // With nothing selected, nothing a topic carries and no branch to
+        // show alone; and the map is always there to write out.
         #expect(can.isDisjoint(with: [
             "duplicate", "boundary", "summary", "checkbox", "marker", "label", "link", "picture", "note",
-            "showBranchOnly", "showWholeMap", "outline.off", "exportPDF", "exportPNG", "exportOPML",
+            "showBranchOnly", "showWholeMap", "outline.off",
         ]))
+        #expect(can.isSuperset(of: ["exportPDF", "exportPNG", "exportOPML"]))
         #expect(try state().shape == .right)
         let fresh = try state()
         #expect(fresh.look == .classic && fresh.zoom == 1 && !fresh.isOutline)
@@ -139,9 +140,11 @@ struct MindMapCommandTests {
         try openMap(editable: false)
         map.select(["a"])
         let can = try state().can
-        // And it is copied from, found in, and looked at as an outline or
-        // a branch at a time.
-        #expect(can == ["zoomIn", "zoomOut", "actualSize", "zoomToFit", "selectAll", "copy", "find", "outline.on", "showBranchOnly"])
+        // It is copied from, found in, and looked at as an outline or a
+        // branch at a time.
+        // And it is written out, as a whiteboard in the trash is.
+        #expect(can == ["zoomIn", "zoomOut", "actualSize", "zoomToFit", "selectAll", "copy", "find", "outline.on", "showBranchOnly",
+                        "exportPDF", "exportPNG", "exportOPML"])
     }
 
     @Test func commandDIsTheMapsWhileAMapHasTheKeyboard() throws {
@@ -252,4 +255,163 @@ struct MindMapCommandTests {
         workspace.registerMap(nil, in: workspace.tree.focusedLeafID)
         #expect(workspace.mindMapState == nil)
     }
+
+    // A map and a page made of each other, and a file brought in.
+
+    @Test func aMapIsMadeOfThePageInThePaneAndOpened() throws {
+        let page = try #require(workspace.createNote(.page))
+        model.rename(page.id, to: "Weekend")
+        model.saveDocument(page.id, content: #"{"type":"doc","content":[{"type":"heading","attrs":{"level":1,"blockId":"h1"},"content":[{"type":"text","text":"Friday"}]},{"type":"paragraph","attrs":{"blockId":"p1"},"content":[{"type":"text","text":"Ferry"}]}]}"#, origin: "test")
+        // The page is open in an editor, with words typed and not yet saved.
+        let editor = EditorCoordinator(model: model)
+        let editorWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        editorWindow.isReleasedWhenClosed = false
+        editorWindow.contentView = editor.editor.scrollView
+        defer { editorWindow.close() }
+        editor.show(noteID: page.id, editable: true, change: model.documentChange(for: page.id))
+        editor.editor.select(.caret("h1", 6))
+        editor.editor.insertText(" evening")
+        #expect(model.document(for: page.id)?.content.contains("Friday evening") == false, "not saved yet")
+
+        #expect(workspace.canMakeMindMap(of: workspace.activeNote))
+        let made = try #require(workspace.makeMindMapOfActivePage())
+        #expect(made.kind == .mindMap && made.title == "Weekend")
+        #expect(workspace.activeNote?.id == made.id, "it is opened in the pane")
+        let content = try #require(model.document(for: made.id)).content
+        let document = try #require(MindMapDocument(json: content, newID: MindMapDocument.randomID))
+        let main = document.children(of: document.rootID)
+        #expect(main.map(document.plainTitle(of:)) == ["Friday evening"], "what was typed in the page is in the map")
+        #expect(main.map { document.topics[$0]?.color } == [.blue], "a main topic the core made is given a colour")
+        #expect(document.plainTitle(of: document.rootID) == "Weekend")
+        #expect(model.library.note(page.id)?.kind == .page, "the page is left as it was")
+
+        // A page in the trash is not made into a map, and nothing is made.
+        model.trash(page.id)
+        workspace.tree.open(page.id)
+        let trashed = try #require(model.library.note(page.id))
+        #expect(!workspace.canMakeMindMap(of: trashed))
+        #expect(workspace.makeMindMapOfActivePage() == nil)
+    }
+
+    @Test func aPageIsMadeOfTheMapWithWhatWasJustTyped() throws {
+        let note = try openMap()
+        // The same map in a second pane, with a title being typed there.
+        let other = MindMapCoordinator(model: model)
+        other.map.pasteboard = BoardHarness.clipboard()
+        let otherWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        otherWindow.isReleasedWhenClosed = false
+        otherWindow.contentView = other.map.scrollView
+        defer { otherWindow.close() }
+        other.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+        other.map.select(["d"])
+        other.map.perform(.editTitle)
+        other.map.textView.selectAll(nil)
+        other.map.textView.insertText("Dinner", replacementRange: other.map.textView.selectedRange())
+        // And one in this pane.
+        map.select(["b"])
+        map.perform(.editTitle)
+        map.textView.selectAll(nil)
+        map.textView.insertText("Breakfast", replacementRange: map.textView.selectedRange())
+
+        #expect(workspace.canMakePage(ofMindMap: workspace.activeNote))
+        let made = try #require(workspace.makePageOfActiveMindMap())
+        #expect(made.kind == .page)
+        #expect(workspace.activeNote?.id == made.id, "it is opened in the pane")
+        let text = try #require(model.document(for: made.id)).content
+        #expect(text.contains("Breakfast") && text.contains("Dinner"), "what was just typed in either view: \(text)")
+        #expect(map.typing == nil && other.map.typing == nil)
+    }
+
+    @Test func theItemsAreOfferedOnlyWhereTheyApply() throws {
+        #expect(!workspace.canMakeMindMap(of: nil) && !workspace.canMakePage(ofMindMap: nil))
+        let page = try #require(workspace.createNote(.page))
+        #expect(workspace.canMakeMindMap(of: page) && !workspace.canMakePage(ofMindMap: page))
+        #expect(workspace.makePageOfActiveMindMap() == nil, "a page is no map")
+        let board = try #require(workspace.createNote(.whiteboard))
+        #expect(!workspace.canMakeMindMap(of: board) && !workspace.canMakePage(ofMindMap: board))
+        let note = try openMap()
+        let shown = try #require(model.library.note(note.id))
+        #expect(workspace.canMakePage(ofMindMap: shown) && !workspace.canMakeMindMap(of: shown))
+        #expect(workspace.makeMindMapOfActivePage() == nil, "a map is no page")
+        #expect(try state().can.isSuperset(of: ["exportPDF", "exportPNG", "exportOPML"]))
+        model.trash(note.id)
+        let trashed = try #require(model.library.note(note.id))
+        #expect(!workspace.canMakePage(ofMindMap: trashed))
+        #expect(MapExport.pdf.fileExtension == "pdf" && MapExport.png.contentType == .png && MapExport.opml.fileExtension == "opml")
+    }
+
+    @Test func anXMindFileDroppedOnTheSidebarIsImported() throws {
+        #expect(Workspace.importExtensions.contains("xmind"))
+        let folder = directory.appendingPathComponent("files")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let content = #"[{"title":"Sheet","rootTopic":{"title":"Garden","children":{"attached":[{"title":"Beds"},{"title":"Shed"},{"title":"Pond"}]}}}]"#
+        let file = folder.appendingPathComponent("Allotment.xmind")
+        try storedZip([("content.json", Data(content.utf8))]).write(to: file)
+
+        let imported = workspace.importFiles([file])
+        let note = try #require(imported.first)
+        #expect(imported.count == 1 && note.kind == .mindMap && note.title == "Allotment")
+        #expect(workspace.activeNote?.id == note.id, "it is opened")
+        let stored = try #require(model.document(for: note.id)).content
+        let document = try #require(MindMapDocument(json: stored, newID: MindMapDocument.randomID))
+        let main = document.children(of: document.rootID)
+        #expect(main.map(document.plainTitle(of:)) == ["Beds", "Shed", "Pond"])
+        #expect(main.map { document.topics[$0]?.color } == [.blue, .green, .orange])
+    }
+}
+
+/// A zip that stores its files as they are, without squeezing them, as an
+/// XMind file may: each file's header and bytes, the list of them, and the
+/// record that ends it.
+func storedZip(_ files: [(name: String, data: Data)]) -> Data {
+    var out = Data()
+    var central = Data()
+    func le16(_ value: Int, into data: inout Data) { withUnsafeBytes(of: UInt16(value).littleEndian) { data.append(contentsOf: $0) } }
+    func le32(_ value: UInt32, into data: inout Data) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+    for (name, data) in files {
+        let offset = UInt32(out.count)
+        let crc = crc32(data)
+        let nameBytes = Data(name.utf8)
+        le32(0x0403_4b50, into: &out)
+        for value in [20, 0, 0, 0, 0] { le16(value, into: &out) }
+        le32(crc, into: &out)
+        le32(UInt32(data.count), into: &out)
+        le32(UInt32(data.count), into: &out)
+        le16(nameBytes.count, into: &out)
+        le16(0, into: &out)
+        out.append(nameBytes)
+        out.append(data)
+
+        le32(0x0201_4b50, into: &central)
+        for value in [20, 20, 0, 0, 0, 0] { le16(value, into: &central) }
+        le32(crc, into: &central)
+        le32(UInt32(data.count), into: &central)
+        le32(UInt32(data.count), into: &central)
+        le16(nameBytes.count, into: &central)
+        for value in [0, 0, 0, 0] { le16(value, into: &central) }
+        le32(0, into: &central)
+        le32(offset, into: &central)
+        central.append(nameBytes)
+    }
+    let centralOffset = UInt32(out.count)
+    out.append(central)
+    le32(0x0605_4b50, into: &out)
+    for value in [0, 0, files.count, files.count] { le16(value, into: &out) }
+    le32(UInt32(central.count), into: &out)
+    le32(centralOffset, into: &out)
+    le16(0, into: &out)
+    return out
+}
+
+/// The CRC-32 a zip checks each file by.
+func crc32(_ data: Data) -> UInt32 {
+    let table: [UInt32] = (0..<256).map { index in
+        var value = UInt32(index)
+        for _ in 0..<8 { value = value & 1 == 1 ? 0xEDB8_8320 ^ (value >> 1) : value >> 1 }
+        return value
+    }
+    var crc: UInt32 = 0xFFFF_FFFF
+    for byte in data { crc = table[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8) }
+    return crc ^ 0xFFFF_FFFF
 }

@@ -168,11 +168,26 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
     /// Close an open note, end the typing, save, and wait for any save
     /// still on its way. The app's quit sequence waits on this.
     func flush() async {
+        settle()
+        await lastWrite?.value
+        await lastRename?.value
+    }
+
+    /// What `flush` does before it waits: close an open note, end the
+    /// typing, and save now. For what reads the map from the library at
+    /// once, an export or a conversion, so that what was just typed is in it.
+    func settle() {
         map.closeNote()
         map.endTyping()
         save()
-        await lastWrite?.value
-        await lastRename?.value
+    }
+
+    /// Read in what another view of the map saved since this one last read
+    /// it, unless this one holds changes of its own, which win.
+    func catchUp() {
+        guard let shown, !isDirty, let document = model.document(for: shown.noteID), document.revision > shown.revision else { return }
+        map.refresh(json: document.content)
+        self.shown?.revision = document.revision
     }
 
     // MARK: What the map asks of the app
@@ -212,9 +227,7 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
             other.save()
             handedOver = true
         }
-        guard handedOver, !isDirty, let document = model.document(for: shown.noteID), document.revision > shown.revision else { return }
-        self.map.refresh(json: document.content)
-        self.shown?.revision = document.revision
+        if handedOver { catchUp() }
     }
 
     func mindMapDidFocus(_ map: MindMapController) {

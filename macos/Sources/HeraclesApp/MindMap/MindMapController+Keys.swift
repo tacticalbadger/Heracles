@@ -146,6 +146,10 @@ extension MindMapController {
         case .copy:
             // A map that cannot be changed is still copied from.
             return !copiedTopics.isEmpty
+        case .exportPDF, .exportPNG, .exportOPML:
+            // A map always has its centre to write out, and one in the
+            // trash is written out as a whiteboard in the trash is.
+            return true
         case .note:
             // A note that is not empty is read on a map that cannot be changed.
             guard let id = selectedTopic else { return false }
@@ -209,7 +213,6 @@ extension MindMapController {
             return !copiedTopics.isEmpty && !(branch.map(selection.contains) ?? false)
         case .paste:
             return canPaste(from: pasteboard)
-        // Task 19: the three exports.
         default:
             return false
         }
@@ -356,7 +359,9 @@ extension MindMapController {
             showBranch(id)
         case .showWholeMap:
             showWholeMap()
-        default:
+        case .exportPDF, .exportPNG, .exportOPML:
+            // The app around the map asks where to, and writes the file:
+            // `Workspace.sendToMap` takes these before they come here.
             break
         }
     }

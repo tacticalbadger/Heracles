@@ -275,6 +275,9 @@ public final class Workspace {
     @discardableResult
     public func exportActiveNote(to destination: URL) -> Bool {
         guard let note = activeNote else { return false }
+        // A map is written as the page it would make, from the library:
+        // what is being typed on it is saved first.
+        if note.kind == .mindMap { settleMapViews(of: note.id) }
         return model.attempt { try model.store.exportMarkdown(noteId: note.id, destination: destination.path) } != nil
     }
 

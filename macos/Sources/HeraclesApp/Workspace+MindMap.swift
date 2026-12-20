@@ -142,12 +142,69 @@ extension Workspace {
     /// Pass a command on to the map with the keyboard. With none, nothing
     /// happens.
     func sendToMap(_ command: MapCommand) {
-        focusedMap?.perform(command)
+        switch command {
+        // Where to is the window's to ask.
+        case .exportPDF: chooseMindMapExportDestination(.pdf)
+        case .exportPNG: chooseMindMapExportDestination(.png)
+        case .exportOPML: chooseMindMapExportDestination(.opml)
+        default: focusedMap?.perform(command)
+        }
     }
 
     /// One of the View menu's zoom items: the map's when a map has the
     /// keyboard, and otherwise the whiteboard's.
     func zoom(_ board: BoardCommand, _ map: MapCommand) {
         if focusedMap != nil { sendToMap(map) } else { send(board) }
+    }
+}
+
+// A map and a page made of each other. The core does the work, from what
+// the library holds; the app first has every view of the note hand over
+// what it holds, and then opens what was made, as Make a Page of Its Text
+// does for a PDF.
+extension Workspace {
+    /// Every view of a map closes its open note, ends its typing and saves,
+    /// and the one in the pane with the keyboard reads in what the others
+    /// handed over: what the library holds is then what was just typed.
+    func settleMapViews(of noteID: String) {
+        let views = model.editors(MindMapCoordinator.self).filter { $0.shownNoteID == noteID }
+        let focused = views.first { $0.map === focusedMap }
+        for view in views where view !== focused { view.settle() }
+        focused?.catchUp()
+        focused?.settle()
+    }
+
+    /// Whether a mind map can be made of a note: a page out of the trash.
+    func canMakeMindMap(of note: Note?) -> Bool {
+        guard let note else { return false }
+        return note.kind == .page && !note.trashed
+    }
+
+    /// Whether a page can be made of a note: a mind map out of the trash.
+    func canMakePage(ofMindMap note: Note?) -> Bool {
+        guard let note else { return false }
+        return note.kind == .mindMap && !note.trashed
+    }
+
+    /// Make a mind map of the page in the focused pane, right after it, and
+    /// show it there. What is being typed in the page is saved first.
+    @discardableResult
+    func makeMindMapOfActivePage() -> Note? {
+        guard let note = activeNote, canMakeMindMap(of: note) else { return nil }
+        for editor in model.editors(EditorCoordinator.self) where editor.shownNoteID == note.id { editor.save() }
+        guard let made = model.attempt({ try model.store.mindMapFromPage(noteId: note.id) }) else { return nil }
+        tree.open(made.id)
+        return made
+    }
+
+    /// Make a page of the mind map in the focused pane, right after it, and
+    /// show it there. What is being typed on the map is saved first.
+    @discardableResult
+    func makePageOfActiveMindMap() -> Note? {
+        guard let note = activeNote, canMakePage(ofMindMap: note) else { return nil }
+        settleMapViews(of: note.id)
+        guard let made = model.attempt({ try model.store.pageFromMindMap(noteId: note.id) }) else { return nil }
+        tree.open(made.id)
+        return made
     }
 }

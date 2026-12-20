@@ -444,6 +444,20 @@ struct MindMapViewsTests {
         #expect(map.findField.stringValue.isEmpty)
     }
 
+    @Test func theMenusStillActOnTheMapWhileTheFindFieldHasTheKeyboard() throws {
+        let harness = fruitMap()
+        let map = harness.map
+        harness.showFindBar()
+        map.select(["fig"])
+        map.perform(.find)
+        #expect(harness.findEditor != nil, "the field has the keyboard")
+        // What a menu item, or its Command key, sends: Duplicate.
+        let topics = map.document.topics.count
+        #expect(map.canPerform(.duplicate))
+        map.perform(.duplicate)
+        #expect(map.document.topics.count == topics + 1)
+    }
+
     @Test func lettersReturnAndDeleteInTheFindFieldAreTheFields() throws {
         let harness = fruitMap()
         let map = harness.map

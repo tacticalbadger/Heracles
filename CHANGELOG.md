@@ -21,7 +21,8 @@ Not in a release yet.
   markers, labels, one of nine colours, a link, a picture, and a note
   typed with the editor a page has.
 - **Relationships, boundaries and summaries.** An arrow from one topic to
-  another with words on it (**Mind Map ▸ Relationship**, ⌘L), a frame
+  another with words on it (**Mind Map ▸ Relationship**, ⌘L), which takes
+  the way round that crosses the fewest other topics, a frame
   round a group of siblings, and a bracket over several with a topic of
   its own.
 - **Seven shapes and five looks.** Mind Map, Tree to the Right and to the
@@ -48,8 +49,8 @@ Not in a release yet.
   adds a table for mind maps and alters nothing that was there. A
   library this version has opened is refused by 0.6.0 and every version
   before it, which say it was written by a newer version. The Windows
-  app cannot open such a library either, until it takes this core and
-  has a canvas for mind maps of its own.
+  app cannot open such a library either until it takes this core, and
+  then cannot open a mind map until it has a canvas of its own.
 
 - **The library is whole in `heracles.db` when the app is not running.**
   SQLite writes each change to a log beside the database,

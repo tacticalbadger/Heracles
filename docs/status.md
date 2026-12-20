@@ -72,7 +72,7 @@ across a library that it left behind.
 
 ## Built
 
-**The core** (`core/`, Rust, 670 tests via `cargo test`):
+**The core** (`core/`, Rust, 671 tests via `cargo test`):
 
 - SQLite schema with foreign keys, `ON DELETE CASCADE`, WAL, and one write
   transaction per user action. `CHECK` constraints hold the invariants:
@@ -115,7 +115,7 @@ across a library that it left behind.
   [Mind maps](#mind-maps) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 1,360 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 1,368 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -225,7 +225,7 @@ design keeps it from happening.
 | A stray drag or key moves or loses a branch on a mind map without showing it would | While a branch is dragged the map shows where it will land: the topic outlined, a line at the gap, or a ghost floating. A branch is never dropped inside itself, and the centre is not dragged. Delete with the caret in a title never deletes the topic, a letter with nothing selected does nothing, and Return while an input method is composing only confirms it. Tested, with the events a drag and a key make put to the real canvas. Not tried with a real mouse. |
 | A mind map shown in a web view | The canvas draws every topic itself, and one text view is moved to the title being typed in. There is no web view and no script. |
 | Work lost on a mind map | A title being typed and a topic's note are in the map at every keystroke. The map is saved a third of a second after the last change, when its pane closes and when the app quits. A map saved in another window is read in without the caret leaving its title, and before a view of a map is worked on every other view hands over what it holds. A hundred steps can be undone. Tested, with the caret in a title while the map is saved, read in from elsewhere, its topic deleted elsewhere, the note trashed, the pane closed, the app quitting, Undo chosen, and the look or the shape changed. |
-| A mind map gets slow at a few hundred topics | Titles are measured once and remembered, and only what changed is drawn again. Measured at 2,000 topics: a letter typed lays the map out again in 4.1 ms and a save takes 9 ms, built for release. See [Mind maps](#mind-maps). |
+| A mind map gets slow at a few hundred topics | Titles are measured once and remembered, and only what changed is drawn again. Measured at 2,000 topics with twenty relationships: a letter typed lays the map out again in 6.3 ms and a save takes 8 ms, built for release. See [Mind maps](#mind-maps). |
 | A deep mind map cannot be saved | Its topics lie side by side in its document, each naming its parent, so the document is three levels deep however deep the map is. A map is at most 100 topics deep, held where a map is read, and nothing recurses over a file's own nesting. Tested with chains 5,000 deep, in the app and in each reader. |
 | A relationship, a boundary or a summary on a mind map left pointing at nothing, or at the wrong topics | After every change they are made whole again: a relationship with an end gone is removed, a boundary or a summary keeps only the siblings it still holds, and a summary with none left becomes an ordinary topic, so nothing typed is lost to a move. A copy takes what lies wholly inside it. Tested through a move, a copy, a delete and the step undone. |
 | An XMind file crashes the app, or comes in with its topics in another order | It is read by the core's readers of zip and XML, its nesting counted before it is read, without opening anything outside it or reaching the network. A file of more than 20,000 topics is cut there and says so. Tested with a million open brackets, topics 5,000 deep, 30,000 topics, links to nowhere and pictures that are not there; the order of topics is checked in each reader. Three real XMind files were read by hand; later ones were not. |
@@ -1046,10 +1046,14 @@ written as a rule in the design. Any can be overturned.
   own colour until Colour ▸ None is chosen for it.
 - A map made from a file, or from a page, is given branch colours the
   file did not have, by the same rule. A summary's topic gets none.
-- A relationship takes its own curve straight from one topic to the
-  other and can cross other topics: it is not routed round them. Its
-  words go at the place along it nearest the middle where they cover no
-  topic and no fold dot, and at the middle if there is none.
+- A relationship takes, of eight ways between its two topics, the first
+  that crosses no other topic, or else the one that crosses the fewest:
+  the plain curve, bowed one way or the other, bowed further, or out and
+  round from the same edge of both. That is not always none, and it is
+  still drawn over what it crosses. The way can change as topics are
+  added or moved. Its words go at the place along it nearest the middle
+  where they cover no topic and no fold dot, and at the middle if there
+  is none.
 - While the find field has the keyboard, what is typed, Return, Delete,
   Tab, the arrows, Escape and Command-Z are the field's, and the menus
   and their Command keys still act on the map.
@@ -1089,29 +1093,33 @@ written as a rule in the design. Any can be overturned.
 - A boundary's title longer than the boundary is cut short with an
   ellipsis.
 
-**Measured** at 2,000 topics eight deep with titles of one to six words,
+**Measured** at 2,000 topics eight deep with titles of one to six words
+and twenty relationships with words between topics anywhere on the map,
 made in memory the same each run, by `MindMapLimitTests` (the test's
 own comment has the command to run it built for release). On this Mac, built for
 release, then built for testing:
 
 | What | For release | For testing |
 |---|---|---|
-| Open (read, measure every title, lay out) | 72.8 ms | 96.9 ms |
-| Lay out again, every title remembered | 3.6 ms | 16.0 ms |
-| Type a letter (measure it, lay out again) | 4.1 ms | 17.1 ms |
-| Type a letter and write the map | 11.1 ms | 27.1 ms |
-| Save: write the map | 6.8 ms | 10.1 ms |
-| Save: the core keeps it | 2.2 ms | 2.1 ms |
-| Save in all | 9.0 ms | 12.2 ms |
-| Draw what is in view at true size | 1.3 ms | 2.1 ms |
+| Open (read, measure every title, lay out) | 66.3 ms | 150.8 ms |
+| Lay out again, every title remembered | 5.8 ms | 66.1 ms |
+| Type a letter (measure it, lay out again) | 6.3 ms | 66.7 ms |
+| Type a letter and write the map | 12.6 ms | 76.5 ms |
+| Save: write the map | 6.0 ms | 10.7 ms |
+| Save: the core keeps it | 1.9 ms | 2.1 ms |
+| Save in all | 7.9 ms | 12.8 ms |
+| Draw what is in view at true size | 5.8 ms | 8.5 ms |
 
-The map is 301 KB as stored. The design's aims were a save under 50 ms
+The map is 305 KB as stored. The design's aims were a save under 50 ms
 and a letter under a frame (16 ms), and built for release both are met.
+Finding the twenty relationships their ways is most of the time to lay
+out again: about 2 ms built for release, and about 50 ms built for
+testing, where a letter is then four frames.
 The test holds each to a second, so that it fails only when something
 has collapsed, not when the machine is busy. Nothing stops a map growing
 past 2,000 topics, and no bigger map was measured.
 
-**Found on the way, in the last task:**
+**Found on the way, while the build was checked as a whole:**
 
 - **A new map did not open with the caret in its centre**, as the design
   says. The window check found it. The model now marks a map just made,
@@ -1123,6 +1131,14 @@ past 2,000 topics, and no bigger map was measured.
   and the text view that types them. While the words are typed, the
   place they had when the caret arrived is kept until it leaves, so the
   text view does not jump from under the caret.
+- **A relationship ran through the topics between its ends**, through a
+  main topic's title in the map and down through eight rows of the list,
+  seen in the snapshot. It now takes the way that crosses the fewest, as
+  above. A curve is taken as the straight pieces between 48 points along
+  it, so that a long one does not step over a topic one line high.
+- **In Ink a ticked checkbox was the accent colour.** It is now the
+  text's colour with the tick in the paper's, on the map and in the
+  outline.
 - **The menu bar's keys for a map cannot be read by the window check.**
   The menu bar follows the key window, and the check's copy of the app is
   never the active app, so it has none. The Mind Map menu's keys come
@@ -1137,13 +1153,15 @@ All fifteen were looked at on 2026-12-19. Left as they are:
   d…").
 - In an org chart, the lines down to the topics inside a boundary cross
   the boundary's title.
-- A relationship is drawn over the topics and lines it crosses, so its
-  dashes run across a main topic's title in the sample (most plainly in
-  Bold, white on red).
+- Where every way crosses something, a relationship is drawn over what
+  it crosses. In the sample, Tree to the Right's arrow crosses the
+  picture of one topic and grazes another's title, Tree to the Left's
+  the same picture and the end of a title, and the timeline's the title
+  of a summary's topic. In the other shapes it crosses lines and no
+  topic.
 - A floating topic keeps its place when the shape changes, and in Tree
   to the Right it lies over a boundary and a topic of the map.
-- In Ink a ticked checkbox keeps the accent colour, and pictures and
-  emoji keep theirs.
+- In Ink, pictures and emoji keep their own colours.
 
 ## The database file
 
@@ -1478,9 +1496,9 @@ as it was written.
 
 - **Mind maps were checked by tests, by pictures and in the running app,
   and not by hand. Nothing here was done with a real mouse or
-  trackpad.** Not published yet. The core's half has 97 tests: the kind
+  trackpad.** Not published yet. The core's half has 98 tests: the kind
   in the store, the map as a document and the two conversions, and the
-  three readers and OPML written. The app's half has 416: the map as a
+  three readers and OPML written. The app's half has 424: the map as a
   value and every edit, the layout in every shape, the geometry, and the
   canvas, its keys, its typing, its menus, its note sheet, the clipboard
   and drops, the outline and Find, the coordinator, the menus and
@@ -1500,9 +1518,11 @@ as it was written.
   `--snapshot` drew fifteen pictures of a map, and all were looked at.
   What they showed and was left: a boundary's title longer than the
   boundary cut short; in an org chart, lines crossing a boundary's
-  title; a relationship's dashes drawn over the topics it crosses; a
-  floating topic lying over the map in Tree to the Right; and in Ink, a
-  ticked checkbox, pictures and emoji in colour. Never done: a click,
+  title; in Tree to the Right, Tree to the Left and the timeline, a
+  relationship that crosses a topic or two because every way it could
+  take crosses something, drawn over them; a floating topic lying over
+  the map in Tree to the Right; and in Ink, pictures and emoji in colour.
+  Never done: a click,
   drag, double-click, right-click or Option-drag with a real mouse; a
   pinch, or Command with a real scroll wheel; Space held to pan; whether
   a drag feels right and the place a branch will land is easy to read;

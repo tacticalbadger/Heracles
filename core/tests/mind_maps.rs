@@ -90,6 +90,30 @@ fn its_topics_labels_notes_and_relationships_are_found_by_search() {
 }
 
 #[test]
+fn a_word_only_in_a_label_a_note_a_relationship_or_a_boundary_finds_the_map() {
+    let (_dir, store) = open();
+    let note = mind_map(&store, "Journey");
+    let map = json!({"type": "doc", "content": [
+        {"type": "mindMap", "attrs": {"theme": "classic"}},
+        {"type": "mindTopic", "attrs": {"id": "c"}, "content": [title("Centre")]},
+        {"type": "mindTopic", "attrs": {"id": "a", "parent": "c", "side": "right"}, "content": [
+            title("First"),
+            {"type": "mindLabel", "content": [{"type": "text", "text": "zzlabelword"}]},
+            {"type": "mindNote", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "zznoteword"}]}]}]},
+        {"type": "mindTopic", "attrs": {"id": "b", "parent": "c", "side": "right"}, "content": [title("Second")]},
+        {"type": "mindBoundary", "attrs": {"id": "g", "topics": ["a", "b"]}, "content": [title("zzboundaryword")]},
+        {"type": "mindRelation", "attrs": {"id": "r", "from": "a", "to": "b"}, "content": [title("zzrelationword")]},
+    ]});
+    store.save_document(&note.id, &map.to_string(), None).unwrap();
+    for word in ["zzlabelword", "zznoteword", "zzboundaryword", "zzrelationword"] {
+        let hits = store.search_notes(word, 10).unwrap();
+        assert_eq!(hits.len(), 1, "{word}");
+        assert_eq!(hits[0].note.id, note.id, "{word}");
+    }
+}
+
+#[test]
 fn what_the_core_does_not_know_is_kept_as_it_was() {
     let (_dir, store) = open();
     let note = mind_map(&store, "Journey");

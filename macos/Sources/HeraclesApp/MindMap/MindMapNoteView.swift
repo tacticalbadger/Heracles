@@ -47,6 +47,11 @@ struct MindMapNoteView: View {
         coordinator.keepPlace = { [workspace] in workspace.mapPlaces[$0] = $1 }
         coordinator.show(noteID: note.id, editable: !note.trashed, change: model.documentChange(for: note.id))
         workspace.registerMap(coordinator.map, in: leafID)
+        // A map just made opens ready to type in its centre.
+        if model.freshMindMap == note.id {
+            model.freshMindMap = nil
+            coordinator.map.typeInFreshCentre()
+        }
     }
 }
 

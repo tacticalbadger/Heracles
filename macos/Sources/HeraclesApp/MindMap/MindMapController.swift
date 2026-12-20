@@ -166,6 +166,9 @@ final class MindMapController: NSObject {
     /// leaves, so that the text view does not jump from under the caret as
     /// the words grow.
     @ObservationIgnored var typingWordsPlace: CGFloat?
+    /// The caret was put in a fresh map's centre before the canvas was in a
+    /// window, and takes the keyboard when it is.
+    @ObservationIgnored var caretWaitsForWindow = false
     /// Something was typed since the caret arrived, so that this view's
     /// title wins over another window's.
     @ObservationIgnored var typedSinceArrival = false
@@ -730,8 +733,22 @@ final class MindMapController: NSObject {
     /// Scroll so that a point of the map is in the middle of the pane.
     func center(on point: CGPoint) { viewport.center(on: point) }
 
-    /// The canvas was put in a window: its pane is on the screen.
-    func canvasDidMoveToWindow() { viewport.canvasDidMoveToWindow() }
+    /// The canvas was put in a window: its pane is on the screen. A caret
+    /// put in a fresh map's centre before then takes the keyboard now.
+    func canvasDidMoveToWindow() {
+        viewport.canvasDidMoveToWindow()
+        guard caretWaitsForWindow, let window = canvas.window else { return }
+        caretWaitsForWindow = false
+        if typing != nil { window.makeFirstResponder(textView) }
+    }
+
+    /// A map just made opens with the caret in its centre: the keyboard
+    /// goes there at once, or when the canvas is put in a window.
+    func typeInFreshCentre() {
+        guard isEditable else { return }
+        beginTyping(document.rootID)
+        caretWaitsForWindow = typing != nil && canvas.window == nil
+    }
 
     func canvasDidFocus() {
         host?.mindMapWillBeUsed(self)

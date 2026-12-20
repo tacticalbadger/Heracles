@@ -49,6 +49,9 @@ public final class AppModel {
     /// Called after each batch of changes, for work that follows the data
     /// without being shown: rescheduling reminders.
     @ObservationIgnored var afterChange: (() -> Void)?
+    /// The mind map just made, which the first pane to show it opens with
+    /// the caret in its centre, and then forgets.
+    @ObservationIgnored var freshMindMap: String?
     @ObservationIgnored private var feed: FeedObserver?
     @ObservationIgnored private let editors = NSHashTable<AnyObject>.weakObjects()
 
@@ -132,7 +135,9 @@ public final class AppModel {
 
     @discardableResult
     public func createNote(_ kind: NoteKind, in parentID: String?, title: String? = nil) -> Note? {
-        attempt { try store.createNote(new: NewNote(kind: kind, parentId: parentID, title: title)) }
+        let note = attempt { try store.createNote(new: NewNote(kind: kind, parentId: parentID, title: title)) }
+        if let note, kind == .mindMap { freshMindMap = note.id }
+        return note
     }
 
     public func rename(_ id: String, to title: String) {

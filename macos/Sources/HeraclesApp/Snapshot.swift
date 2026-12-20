@@ -54,6 +54,7 @@ public enum Snapshot {
             try await drawTables(model: model, to: file)
             try await drawPDF(model: model, to: file)
             try await drawWhiteboard(model: model, to: file)
+            try await drawMindMap(model: model, to: file)
             try await drawEmoji(to: file)
             try await drawGitHub(model: model, to: file)
             return true
@@ -113,6 +114,7 @@ public enum Snapshot {
         _ = try store.createNote(new: NewNote(parentId: section.id, title: "Ferry times", content: tableDocument()))
         try importSamplePDF(into: section.id, store: store)
         try makeSampleWhiteboard(in: section.id, linkingTo: page.id, store: store)
+        try makeSampleMindMap(in: section.id, store: store)
         _ = try store.setNoteFavorited(id: page.id, favorited: true)
         let archived = try store.createNote(new: NewNote(parentId: notebook.id, title: "Last year"))
         _ = try store.setNoteArchived(id: archived.id, archived: true)
@@ -238,6 +240,102 @@ public enum Snapshot {
                 } else {
                     board.center(on: CGPoint(x: 540, y: 320))
                     board.select(["friday"])
+                }
+            }
+        }
+    }
+
+    /// A mind map of about thirty topics with one of everything on it:
+    /// markers, a checkbox ticked and one not, labels, a link, a note, a
+    /// picture, a folded branch, a boundary, a summary, a relationship with
+    /// words that runs past the centre, and a floating topic.
+    private static func makeSampleMindMap(in parent: String, store: Store) throws {
+        let picture = try store.storeImage(bytes: samplePicture(), mime: "image/png")
+        func text(_ string: String) -> String { #"[{"type":"text","text":"\#(string)"}]"# }
+        func topic(_ id: String, _ title: String, _ attrs: String = "", labels: [String] = [], extra: [String] = []) -> String {
+            let content = [#"{"type":"mindTitle","content":\#(text(title))}"#]
+                + labels.map { #"{"type":"mindLabel","content":\#(text($0))}"# } + extra
+            return #"{"type":"mindTopic","attrs":{"id":"\#(id)"\#(attrs.isEmpty ? "" : "," + attrs)},"content":[\#(content.joined(separator: ","))]}"#
+        }
+        let note = #"{"type":"mindNote","content":[{"type":"paragraph","content":\#(text("Leave by seven. The harbour car park fills by half past eight."))}]}"#
+        let image = #"{"type":"image","attrs":{"src":"\#(picture.url)","alt":null,"title":null}}"#
+        let nodes = [
+            #"{"type":"mindMap","attrs":{"theme":"classic"}}"#,
+            topic("c", "Coast trip"),
+            topic("fri", "Friday", #""parent":"c","side":"right","color":"blue""#),
+            topic("ferry", "Book the ferry", #""parent":"fri","check":"done","markers":["⭐"],"href":"https://example.com/ferries""#),
+            topic("car", "Pack the car", #""parent":"fri""#, labels: ["boots", "tent"]),
+            topic("tent", "Tent and pegs", #""parent":"car""#),
+            topic("stove", "Stove and gas", #""parent":"car""#),
+            topic("lantern", "The lantern", #""parent":"car","check":"todo""#),
+            topic("drive", "Drive to the harbour", #""parent":"fri""#, extra: [note]),
+            topic("sat", "Saturday", #""parent":"c","side":"right","color":"green""#),
+            topic("path", "Coast path", #""parent":"sat","markers":["🥾"]"#),
+            topic("lunch", "Lunch at the inn", #""parent":"sat""#, extra: [image]),
+            topic("swim", "Swim if it is warm", #""parent":"sat","check":"todo""#),
+            topic("sun", "Sunday", #""parent":"c","side":"right","color":"orange","folded":true"#),
+            topic("museum", "Museum", #""parent":"sun""#),
+            topic("last", "Last ferry 17:40", #""parent":"sun""#),
+            topic("budget", "Budget", #""parent":"c","side":"left","color":"purple""#),
+            topic("fare", "Ferry 18.50", #""parent":"budget""#),
+            topic("camp", "Camping 24.00", #""parent":"budget""#),
+            topic("food", "Food 40.00", #""parent":"budget""#),
+            topic("total", "About 80 in all", #""parent":"budget","summary":["fare","camp","food"]"#),
+            topic("pack", "Packing", #""parent":"c","side":"left","color":"red""#),
+            topic("boots", "Boots", #""parent":"pack""#),
+            topic("rain", "Rain jackets", #""parent":"pack""#),
+            topic("camera", "Camera", #""parent":"pack","markers":["📷"]"#),
+            topic("map", "The paper map", #""parent":"pack""#),
+            topic("ideas", "Ideas", #""parent":"c","side":"left","color":"teal""#),
+            topic("kayak", "Kayak hire", #""parent":"ideas""#),
+            topic("light", "Lighthouse tour", #""parent":"ideas","markers":["💡"]"#),
+            topic("dog", "Ask about the dog", #""x":300,"y":220"#),
+            #"{"type":"mindBoundary","attrs":{"id":"wear","topics":["boots","rain"],"color":"gray"},"content":[{"type":"mindTitle","content":\#(text("Wear on the day"))}]}"#,
+            #"{"type":"mindRelation","attrs":{"id":"needs","from":"path","to":"boots"},"content":[{"type":"mindTitle","content":\#(text("needs"))}]}"#,
+        ]
+        let map = try store.createNote(new: NewNote(kind: .mindMap, parentId: parent, title: "Coast trip", icon: "🧭"))
+        _ = try store.saveDocument(noteId: map.id, content: #"{"type":"doc","content":[\#(nodes.joined(separator: ","))]}"#, origin: nil)
+    }
+
+    /// The sample mind map in a pane: each of the seven shapes in Classic,
+    /// each of the five looks as a mind map, the map in the dark, as an
+    /// outline, and with the caret in a title and the slash menu open. Each
+    /// shape and look is set without a step and without saving, so that
+    /// each picture starts from the map as it was made.
+    private static func drawMindMap(model: AppModel, to file: (String) -> URL) async throws {
+        guard let note = try model.store.listNotes().first(where: { $0.kind == .mindMap }) else { return }
+        enum Extra { case none, outline, typing }
+        var pictures: [(name: String, shape: MapStructure, look: MapLookName, dark: Bool, extra: Extra)] = []
+        for shape in MapStructure.allCases { pictures.append(("mindmap-\(shape.rawValue)", shape, .classic, false, .none)) }
+        for look in MapLookName.allCases { pictures.append(("mindmap-\(look.rawValue)", .map, look, false, .none)) }
+        pictures.append(("mindmap-dark", .map, .classic, true, .none))
+        pictures.append(("mindmap-outline", .map, .classic, false, .outline))
+        pictures.append(("mindmap-typing", .map, .classic, false, .typing))
+        for picture in pictures {
+            let workspace = Workspace(model: model)
+            workspace.open(note.id)
+            try await draw(
+                PaneNodeView(node: workspace.tree.root, workspace: workspace).environment(model).frame(width: 1100, height: 700),
+                to: file(picture.name), appearance: NSAppearance(named: picture.dark ? .darkAqua : .aqua)
+            ) {
+                guard let map = workspace.focusedMap else { return }
+                map.changeQuietly { document in
+                    document.look = picture.look
+                    document.update([document.rootID]) { $0.structure = picture.shape }
+                }
+                switch picture.extra {
+                case .none:
+                    map.perform(.zoomToFit)
+                case .outline:
+                    map.perform(.outline(true))
+                    map.select(["car"])
+                case .typing:
+                    map.perform(.actualSize)
+                    map.select(["swim"])
+                    map.perform(.editTitle)
+                    for key in " /" {
+                        map.textView.insertText(String(key), replacementRange: map.textView.selectedRange())
+                    }
                 }
             }
         }

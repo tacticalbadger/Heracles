@@ -275,6 +275,8 @@ public enum SelfTest {
                 boardPDF?.pageCount == 1 && boardPDF?.page(at: 0)?.string?.contains("zzboardtyped") == true)
             boardWindow.close()
 
+            await checkMindMap(store: store, model: model, check: check)
+
             check("nothing went wrong along the way", model.lastError == nil)
         } catch {
             check("self-test ran to completion (\(error))", false)
@@ -288,6 +290,79 @@ public enum SelfTest {
 
         print(failures == 0 ? "\nSELF-TEST PASSED" : "\nSELF-TEST FAILED (\(failures))")
         return failures == 0
+    }
+
+    /// A mind map: made through the model, shown by its coordinator in a
+    /// window off the screen, a centre and two topics typed with Tab and
+    /// Return through the real text view, a checkbox ticked with a click,
+    /// saved, found by search, named for its centre, undone, and exported.
+    private static func checkMindMap(store: Store, model: AppModel, check: (String, Bool) -> Void) async {
+        guard let note = model.createNote(.mindMap, in: model.library.notebooks.first?.note.id) else {
+            check("a mind map is made", false)
+            return
+        }
+        let maps = MindMapCoordinator(model: model)
+        let map = maps.map
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = map.scrollView
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderBack(nil)
+        window.layoutIfNeeded()
+        defer { window.close() }
+        maps.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+        let centre = map.document.rootID
+        check("a new mind map is a note of its own kind holding only its centre",
+              note.kind == .mindMap && note.title == MindMapCoordinator.defaultTitle && map.document.topics.count == 1)
+
+        func typing() -> TopicTextView? { window.firstResponder as? TopicTextView }
+        func type(_ text: String) {
+            for letter in text {
+                guard let view = typing() else { return }
+                view.insertText(String(letter), replacementRange: view.selectedRange())
+            }
+        }
+        map.select([centre])
+        map.perform(.editTitle)
+        type("Self-test trip zzmaptyped")
+        typing()?.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        type("[] Ferry")
+        typing()?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        type("Boots")
+        typing()?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        let children = map.document.children(of: centre)
+        check("a centre and two topics are typed with Tab and Return through the text view",
+              map.typing == nil && children.count == 2 && children.map(map.document.plainTitle) == ["Ferry", "Boots"]
+                  && map.document.plainTitle(of: centre) == "Self-test trip zzmaptyped")
+
+        let ferry = children.first ?? ""
+        if let box = map.box(of: ferry), let tick = box.checkbox, let frame = map.layout.frames[ferry] {
+            let point = CGPoint(x: frame.minX + tick.midX, y: frame.minY + tick.midY)
+            map.pointerDown(at: point, modifiers: [], clicks: 1)
+            map.pointerUp(at: point, modifiers: [])
+        }
+        check("a click on a topic's checkbox ticks it", map.document.topics[ferry]?.check == .done)
+
+        await maps.flush()
+        let saved = (try? store.getDocument(noteId: note.id)?.content) ?? ""
+        check("the map is saved to the core with its three topics",
+              saved.components(separatedBy: #""mindTopic""#).count - 1 == 3 && saved.contains("Boots"))
+        check("and the map is found by a title on it",
+              (try? store.searchNotes(query: "zzmaptyped", limit: 5).map(\.note.kind)) == [.mindMap])
+        let renamed = await waitUntil { model.library.note(note.id)?.title == "Self-test trip zzmaptyped" }
+        check("a new map takes the name of its centre", renamed)
+
+        map.undo()
+        let untick = map.document.topics[ferry]?.check == .todo
+        map.undo()
+        check("Undo takes back the tick, and then the last topic",
+              untick && map.document.children(of: centre).map(map.document.plainTitle) == ["Ferry"])
+
+        let pdf = map.pdfData().flatMap { PDFDocument(data: $0) }
+        check("the map is exported as one page of PDF holding its centre's title as text",
+              pdf?.pageCount == 1 && pdf?.page(at: 0)?.string?.contains("zzmaptyped") == true)
+        await maps.flush()
     }
 
     /// Whether the bundle holds both forms of its icon: the layered one in

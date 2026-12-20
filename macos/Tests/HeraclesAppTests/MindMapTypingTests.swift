@@ -448,6 +448,35 @@ struct MindMapTypingTests {
         #expect(grown.contains(map.textView.frame.origin))
     }
 
+    @Test func aFreshMapHasTheCaretInItsCentreOnceItsCanvasIsInAWindow() throws {
+        _ = NSApplication.shared
+        let map = MindMapController()
+        let fresh = MindMapDocument(newID: MindMapDocument.randomID)
+        map.load(json: fresh.json)
+        // Not yet in a window: the caret is in the centre, and waits for one.
+        map.typeInFreshCentre()
+        #expect(map.typing == fresh.rootID && map.selection == [fresh.rootID])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = map.scrollView
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderBack(nil)
+        defer { window.close() }
+        #expect(window.firstResponder === map.textView)
+        map.textView.insertText("Trip", replacementRange: map.textView.selectedRange())
+        #expect(map.document.plainTitle(of: fresh.rootID) == "Trip")
+
+        // Already in a window, the keyboard goes there at once; and not in
+        // a map that cannot be changed.
+        let harness = MapHarness(MindMapDocument(newID: MindMapDocument.randomID).json)
+        harness.map.typeInFreshCentre()
+        #expect(harness.map.typing == harness.map.document.rootID && harness.typingIn === harness.map.textView)
+        let trashed = MapHarness(MindMapDocument(newID: MindMapDocument.randomID).json)
+        trashed.map.isEditable = false
+        trashed.map.typeInFreshCentre()
+        #expect(trashed.map.typing == nil)
+    }
+
     @Test func aRelationshipsWordsAreTypedWhereTheyAreDrawnAndStayThereWhileTyped() throws {
         let harness = MapHarness(tripMap())
         let map = harness.map

@@ -485,6 +485,17 @@ struct MapGeometryTests {
         #expect(far.wordsFraction(on: farCurve, size: words) == 0.5)
     }
 
+    @Test func theyMoveOffAFoldDotToo() throws {
+        // Seen in the snapshot: the words sat on a folded topic's count.
+        var (layout, curve) = wordsLayout([:])
+        layout.toggles["from"] = curve.middle
+        let fraction = layout.wordsFraction(on: curve, size: words)
+        #expect(fraction != 0.5)
+        let box = curve.wordsBox(at: fraction, size: words).insetBy(dx: -2, dy: -2)
+        let dot = CGRect(x: curve.middle.x - 12, y: curve.middle.y - 7, width: 24, height: 14)
+        #expect(!box.intersects(dot))
+    }
+
     @Test func aClickOnARelationshipsWordsFindsIt() throws {
         let counter = Counter()
         var map = try threeMain()

@@ -44,6 +44,16 @@ struct WorkspaceTests {
         #expect(beside.parentId == board.parentId, "a whiteboard holds no notes")
     }
 
+    @Test func aNewMindMapIsTheFreshOneForItsPaneToOpenReadyToType() throws {
+        #expect(model.freshMindMap == nil)
+        let map = try #require(workspace.createNote(.mindMap))
+        #expect(map.kind == .mindMap && workspace.tree.activeNoteID == map.id)
+        #expect(model.freshMindMap == map.id)
+        // Another kind of note is not.
+        _ = try #require(workspace.createNote(.page))
+        #expect(model.freshMindMap == map.id)
+    }
+
     @Test func aNotesIconIsChosenInOnePaneAtATime() throws {
         let a = try #require(workspace.createNote(.page))
         let first = workspace.tree.focusedLeafID

@@ -199,6 +199,16 @@ extension HeraclesCommands {
         map != nil
     }
 
+    /// The keys of the Mind Map menu's items, by title: given only while a
+    /// map has the keyboard, so that none is taken from a page.
+    static func mapKeys(with map: MindMapState?) -> [String: KeyboardShortcut] {
+        guard map != nil else { return [:] }
+        return [
+            "Edit Title": KeyboardShortcut(.return), "Duplicate": KeyboardShortcut("d"),
+            "Relationship": KeyboardShortcut("l"), "Fold": KeyboardShortcut("/"),
+        ]
+    }
+
     /// The Whiteboard menu. Its items act on the board in the pane with
     /// the keyboard, and are greyed out when that pane shows none.
     @ViewBuilder
@@ -257,13 +267,13 @@ extension HeraclesCommands {
         item("Add Sibling", .addSibling)
         item("Add Parent", .addParent)
         item("Edit Title", .editTitle)
-            .keyboardShortcut(state != nil ? KeyboardShortcut(.return) : nil)
+            .keyboardShortcut(Self.mapKeys(with: state)["Edit Title"])
         item("Delete Topic Only", .deleteTopicOnly)
         item("Duplicate", .duplicate)
-            .keyboardShortcut(state != nil ? KeyboardShortcut("d") : nil)
+            .keyboardShortcut(Self.mapKeys(with: state)["Duplicate"])
         Divider()
         item("Relationship", .relationship)
-            .keyboardShortcut(state != nil ? KeyboardShortcut("l") : nil)
+            .keyboardShortcut(Self.mapKeys(with: state)["Relationship"])
         item("Boundary", .boundary)
         item("Summary", .summary)
         Divider()
@@ -299,7 +309,7 @@ extension HeraclesCommands {
         .disabled(!can(.look(.classic)))
         Divider()
         item("Fold", .fold)
-            .keyboardShortcut(state != nil ? KeyboardShortcut("/") : nil)
+            .keyboardShortcut(Self.mapKeys(with: state)["Fold"])
         item("Fold All", .foldAll)
         item("Unfold All", .unfoldAll)
         item("Show Branch Only", .showBranchOnly)

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HeraclesCore
+import SwiftUI
 import Testing
 
 @testable import HeraclesApp
@@ -33,6 +34,19 @@ struct MindMapCommandTests {
     }
 
     private var map: MindMapController { coordinator.map }
+
+    @Test func theMindMapMenusKeysAreGivenOnlyWhileAMapHasTheKeyboard() {
+        #expect(HeraclesCommands.mapKeys(with: nil).isEmpty)
+        let state = MindMapState(can: [], zoom: 1, isOutline: false, look: .classic, shape: .map)
+        let keys = HeraclesCommands.mapKeys(with: state)
+        #expect(keys["Relationship"]?.key == KeyEquivalent("l") && keys["Relationship"]?.modifiers == .command)
+        #expect(keys["Fold"]?.key == KeyEquivalent("/") && keys["Fold"]?.modifiers == .command)
+        #expect(keys["Duplicate"]?.key == KeyEquivalent("d") && keys["Edit Title"]?.key == .return)
+        // Command-D and Command-F are the map's with a map, the note's and
+        // Find in PDF's without.
+        #expect(HeraclesCommands.duplicatesTheNote(with: nil, map: nil) && !HeraclesCommands.findsInTheMap(with: nil))
+        #expect(!HeraclesCommands.duplicatesTheNote(with: nil, map: state) && HeraclesCommands.findsInTheMap(with: state))
+    }
 
     /// Make a mind map holding `treeMap`, open it in the focused pane, and
     /// show it as its pane would.

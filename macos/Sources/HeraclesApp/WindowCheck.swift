@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HeraclesCore
+import SwiftUI
 
 /// A check of what only the running app has: its menu bar and its windows.
 /// No unit test reaches those, and the self-test starts no app. Run by
@@ -684,6 +685,105 @@ public enum WindowCheck {
             check("nothing went wrong with the whiteboard", model.lastError == nil)
         } catch {
             check("the whiteboard could be checked (\(error))", false)
+        }
+
+        // The mind map. Its menus are read as the menu bar has them, with a
+        // page and then a map in the pane with the keyboard; one is made the
+        // way File ▸ New Mind Map makes one, and typed in, found and shown
+        // as an outline through the map its pane shows.
+        do {
+            check("File has New Mind Map", menuItem("New Mind Map", in: "File") != nil)
+            check(
+                "File has the three exports of a mind map",
+                ["PDF", "PNG", "OPML"].allSatisfy { menuItem("Export Mind Map as \($0)…", in: "File") != nil })
+            let mapMenu = NSApp.mainMenu?.items.first { $0.title == "Mind Map" }?.submenu
+            mapMenu?.delegate?.menuNeedsUpdate?(mapMenu ?? NSMenu())
+            mapMenu?.update()
+            let wanted = [
+                "Add Child", "Add Sibling", "Add Parent", "Edit Title", "Delete Topic Only", "Duplicate", "Relationship", "Boundary",
+                "Summary", "Checkbox", "Marker…", "Label…", "Link…", "Picture…", "Note", "Colour", "Shape", "Look", "Fold",
+                "Fold All", "Unfold All", "Show Branch Only", "Show Whole Map",
+            ]
+            let titles = mapMenu.map { $0.items.filter { !$0.isSeparatorItem }.map(\.title) }
+            check("there is a Mind Map menu, with its items in the design's order", titles == wanted)
+            if titles != wanted { print("NOTE: the Mind Map menu has \(titles ?? [])") }
+            check("Edit has Find in Mind Map…", menuItem("Find in Mind Map…", in: "Edit") != nil)
+
+            // The menu bar takes its keys from the window that is key, which
+            // this copy, not being the active app and taking no keyboard,
+            // never has. So the keys are read from the rules the menu bar
+            // follows, given what the window says has the keyboard.
+            func keys(of workspace: Workspace) -> (duplicate: Bool, find: Bool, relationship: KeyEquivalent?, fold: KeyEquivalent?) {
+                let state = workspace.mindMapState
+                let mapKeys = HeraclesCommands.mapKeys(with: state)
+                let command = { (title: String) in mapKeys[title].flatMap { $0.modifiers == .command ? $0.key : nil } }
+                return (!HeraclesCommands.duplicatesTheNote(with: workspace.whiteboardState, map: state),
+                        HeraclesCommands.findsInTheMap(with: state), command("Relationship"), command("Fold"))
+            }
+
+            let workspace = try require(anchors().first?.workspace, "no window says whose panes it has")
+            let notebook = model.library.notebooks[0].note
+            let page = try model.store.createNote(new: NewNote(parentId: notebook.id, title: "Packing notes"))
+            workspace.open(page.id)
+            let notes = await waitUntil {
+                let now = keys(of: workspace)
+                return workspace.activeNote?.id == page.id && !now.duplicate && !now.find && now.relationship == nil && now.fold == nil
+            }
+            check("with a page in the pane, Command-D is the note's and Command-F is Find in PDF's", notes)
+
+            let made = try require(workspace.createNote(.mindMap), "a mind map could not be made")
+            check("a new mind map is a note of its own kind, and is opened", made.kind == .mindMap && workspace.activeNote?.id == made.id)
+            var found: MindMapController?
+            let shown = await waitUntil {
+                found = workspace.focusedMap
+                return found?.canvas.window != nil
+            }
+            check("it opens in a pane that holds a canvas, in a window", shown)
+            let map = try require(found, "no pane shows the mind map")
+            let centre = map.document.rootID
+            // The pane is given its size a moment after it is put up.
+            let placed = await waitUntil {
+                guard let frame = map.layout.frames[centre] else { return false }
+                return map.visibleMap.width > 100 && abs(map.visibleMap.midX - frame.midX) < 2 && abs(map.visibleMap.midY - frame.midY) < 2
+            }
+            print("NOTE: a new map's view is \(map.visibleMap) at zoom \(map.zoom), its centre \(map.layout.frames[centre] ?? .null)")
+            check("its centre is in the middle of the pane, at its true size", placed && map.zoom == 1)
+            let ready = await waitUntil { map.typing == centre && map.canvas.window?.firstResponder === map.textView }
+            check("with the caret in it", ready)
+            let maps = keys(of: workspace)
+            check("with the map in the pane, Command-D and Command-F are the map's", maps.duplicate && maps.find)
+            check("Relationship is Command-L", maps.relationship == KeyEquivalent("l"))
+            check("Fold is Command-/", maps.fold == KeyEquivalent("/"))
+
+            // A centre and a topic, typed.
+            func type(_ text: String) {
+                for letter in text {
+                    guard let view = map.canvas.window?.firstResponder as? TopicTextView else { return }
+                    view.insertText(String(letter), replacementRange: view.selectedRange())
+                }
+            }
+            type("Harbour plans")
+            (map.canvas.window?.firstResponder as? TopicTextView)?.doCommand(by: #selector(NSResponder.insertTab(_:)))
+            type("Book the zzmapferry")
+            (map.canvas.window?.firstResponder as? TopicTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            check("a centre and a topic are typed", map.document.children(of: centre).map(map.document.plainTitle) == ["Book the zzmapferry"])
+            let saved = await waitUntil {
+                ((try? model.store.getDocument(noteId: made.id))??.content ?? "").contains("zzmapferry")
+            }
+            check("what is typed is saved without being asked", saved)
+            check("and the map is found by it", (try? model.store.searchNotes(query: "zzmapferry", limit: 20).contains { $0.note.id == made.id }) == true)
+            let named = await waitUntil { model.library.note(made.id)?.title == "Harbour plans" }
+            check("and is named for its centre", named)
+
+            workspace.sendToMap(.outline(true))
+            let outline = await waitUntil { map.isOutline && map.layout.isOutline && workspace.mindMapState?.isOutline == true }
+            check("View ▸ as Outline shows the same map as a list", outline && map.layout.frames.count == 2)
+            workspace.sendToMap(.outline(false))
+            let back = await waitUntil { !map.isOutline && !map.layout.isOutline }
+            check("and back as a map", back && map.layout.frames.count == 2)
+            check("nothing went wrong with the mind map", model.lastError == nil)
+        } catch {
+            check("the mind map could be checked (\(error))", false)
         }
 
         print(failures == 0 ? "\nWINDOW CHECK PASSED" : "\nWINDOW CHECK FAILED (\(failures))")

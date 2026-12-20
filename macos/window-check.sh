@@ -30,7 +30,16 @@
 # and its two exports, that there is a Whiteboard menu and View has the
 # four zooms, that a new whiteboard opens in a pane with its origin in the
 # middle, that a card made with the tool is typed in and saved, and that a
-# note dropped on the canvas becomes a link.
+# note dropped on the canvas becomes a link. Last, the mind map: that File
+# has New Mind Map and its three exports, that the Mind Map menu has its
+# items in order, with Relationship on Command-L and Fold on Command-/,
+# that Command-D and Command-F are the note's and Find in PDF's with a page
+# in the pane and the map's with a map there (read from the rules the menu
+# bar follows: the copy is never the active app, and the menu bar takes its
+# keys from the key window, which it then has none of), that a new map opens with its
+# centre in the middle at its true size and the caret in it, that a centre
+# and a topic are typed, saved, found and name the map, and that the map
+# goes to an outline and back.
 #
 # Needs build/Heracles.app (macos/build-app.sh, or a release build). The
 # copy's windows show on the screen for a few seconds. It does not take the

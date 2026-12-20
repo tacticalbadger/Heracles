@@ -93,13 +93,17 @@ extension MapLayout {
     static let relationWordsPlaces: [CGFloat] = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]
 
     /// Where along `curve` words of `size` go: the first of the places tried
-    /// at which their box, grown by 2, crosses no topic's frame, and the
-    /// middle if none is clear. Every frame is tried: with a few
-    /// relationships on a map of thousands of topics that is still cheap.
+    /// at which their box, grown by 2, crosses no topic's frame and no fold
+    /// dot, and the middle if none is clear. A fold dot is taken as wide as
+    /// a folded topic's count of two figures. Everything is tried: with a
+    /// few relationships on a map of thousands of topics that is still
+    /// cheap.
     func wordsFraction(on curve: MapCurve, size: CGSize) -> CGFloat {
-        Self.relationWordsPlaces.first { t in
+        let radius = MapMetrics.standard.foldDotRadius
+        let dots = toggles.values.map { CGRect(x: $0.x - 12, y: $0.y - radius, width: 24, height: 2 * radius) }
+        return Self.relationWordsPlaces.first { t in
             let box = curve.wordsBox(at: t, size: size).insetBy(dx: -2, dy: -2)
-            return !frames.values.contains { $0.intersects(box) }
+            return !frames.values.contains { $0.intersects(box) } && !dots.contains { $0.intersects(box) }
         } ?? 0.5
     }
 

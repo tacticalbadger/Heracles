@@ -541,7 +541,8 @@ struct MindMapPointerTests {
         ], [#"{"type": "mindRelation", "attrs": {"id": "r", "from": "a1", "to": "d"}}"#])
         let harness = harness(json)
         let map = harness.map
-        let curve = MapCurve.relation(from: harness.frame("a1"), to: harness.frame("d"))
+        // On the way the layout chose, round what is between its ends.
+        let curve = try #require(map.layout.curves["r"])
         let on = curve.point(at: 0.3)
         #expect(map.layout.topic(at: on) == nil)
         harness.click(on)

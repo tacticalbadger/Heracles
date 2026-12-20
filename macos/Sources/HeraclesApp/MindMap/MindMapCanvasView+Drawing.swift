@@ -461,8 +461,8 @@ struct MapDrawing {
 
     private func drawRelations() {
         for relation in document.relations {
-            guard let from = layout.frames[relation.from], let to = layout.frames[relation.to] else { continue }
-            let curve = MapCurve.relation(from: from, to: to)
+            // The way the layout chose, which the hit test and the words use too.
+            guard let curve = layout.curve(of: relation) else { continue }
             let title = MindMapDocument.plainText(relation.title)
             guard Self.bounds(of: [curve.start, curve.control1, curve.control2, curve.end])
                 .insetBy(dx: -Self.reach - (title.isEmpty ? 0 : 200), dy: -Self.reach).intersects(dirty)
@@ -487,7 +487,7 @@ struct MapDrawing {
             guard !title.isEmpty, let size = controller.relationWordsSize(relation) else { continue }
             let words = NSAttributedString(string: title, attributes: [.font: Self.wordsFont, .foregroundColor: NSColor.secondaryLabelColor])
             // Where they cover no topic, if there is such a place.
-            let patch = layout.wordsBox(from: from, to: to, size: size).insetBy(dx: -4, dy: -1)
+            let patch = curve.wordsBox(at: layout.wordsFraction(on: curve, size: size), size: size).insetBy(dx: -4, dy: -1)
             WhiteboardCanvasView.paper.setFill()
             NSBezierPath(roundedRect: patch, xRadius: 4, yRadius: 4).fill()
             words.draw(at: CGPoint(x: patch.minX + 4, y: patch.minY + 1))

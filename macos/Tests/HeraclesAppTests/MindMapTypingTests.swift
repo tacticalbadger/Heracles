@@ -481,9 +481,8 @@ struct MindMapTypingTests {
         let harness = MapHarness(tripMap())
         let map = harness.map
         let relation = try #require(map.document.relations.first { $0.id == "r" })
-        let from = try #require(map.layout.frames[relation.from]), to = try #require(map.layout.frames[relation.to])
         let size = try #require(map.relationWordsSize(relation))
-        let drawn = map.layout.wordsBox(from: from, to: to, size: size)
+        let drawn = try #require(map.layout.wordsBox(of: relation, size: size))
         map.select(["r"])
         harness.key(36, "\r", .command)
         #expect(map.typing == "r")

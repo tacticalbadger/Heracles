@@ -83,10 +83,10 @@ extension MindMapController {
     /// a relationship that does not show.
     func relationWordsPlace(of id: String) -> CGFloat? {
         guard !layout.isOutline, let relation = document.relations.first(where: { $0.id == id }),
-            let from = layout.frames[relation.from], let to = layout.frames[relation.to]
+            let curve = layout.curve(of: relation)
         else { return nil }
         let size = relationWordsSize(relation) ?? CGSize(width: 0, height: ceil(EditorTheme.lineHeight(of: Self.relationTitleFont)))
-        return layout.wordsFraction(on: MapCurve.relation(from: from, to: to), size: size)
+        return layout.wordsFraction(on: curve, size: size)
     }
 
     /// Where a title is typed, in the map's coordinates: over a topic's
@@ -110,11 +110,10 @@ extension MindMapController {
             return CGRect(x: rect.minX + padding, y: rect.minY + (space + padding - height) / 2,
                           width: max(rect.width - 2 * padding, 1), height: height)
         }
-        guard let relation = document.relations.first(where: { $0.id == id }), let from = layout.frames[relation.from],
-            let to = layout.frames[relation.to]
+        guard let relation = document.relations.first(where: { $0.id == id }), let curve = layout.curve(of: relation)
         else { return nil }
         let place = (typing == id ? typingWordsPlace : nil) ?? relationWordsPlace(of: id) ?? 0.5
-        let middle = MapCurve.relation(from: from, to: to).point(at: place)
+        let middle = curve.point(at: place)
         let height = ceil(EditorTheme.lineHeight(of: Self.relationTitleFont))
         return CGRect(x: middle.x - Self.relationTitleWidth / 2, y: middle.y - height / 2, width: Self.relationTitleWidth,
                       height: height)

@@ -49,6 +49,9 @@ struct MapMetrics: Equatable, Sendable {
     // middle lies. A block makes room for the dot where it would otherwise
     // stick out of the block or meet something in it.
     var foldDotRadius: CGFloat = 7
+    /// Half the widest a folded topic's count is drawn: "99+" in 9-point
+    /// semibold with 3 either side, which a relationship's words keep off.
+    var foldCountHalfWidth: CGFloat = 12
     var toggleDistance: CGFloat = 13
     var plusRadius: CGFloat = 8
 
@@ -174,6 +177,18 @@ struct MapLayout: Equatable, Sendable {
     var outlineWidth: CGFloat?
     /// `nil` with nothing showing.
     var bounds: CGRect?
+    /// The way each relationship both of whose ends show is drawn, hit and
+    /// given its words: the one that crosses the fewest other topics. None
+    /// in the outline.
+    var curves: [String: MapCurve] = [:]
+
+    /// A relationship's curve as this layout has it, or the plain curve for
+    /// one it did not work out. `nil` when an end does not show.
+    func curve(of relation: MapRelation) -> MapCurve? {
+        if let kept = curves[relation.id] { return kept }
+        guard let from = frames[relation.from], let to = frames[relation.to] else { return nil }
+        return MapCurve.relation(from: from, to: to)
+    }
 
     /// `root` is the topic shown as the whole map: the centre when `nil`.
     /// Floating topics show only then. `outlineWidth` given, the map is laid
@@ -211,7 +226,22 @@ struct MapLayout: Equatable, Sendable {
             engine.place(root, at: origin, into: &layout)
         }
         layout.bounds = engine.bounds(of: layout)
+        layout.routeRelations(of: document)
         return layout
+    }
+
+    /// Work out the way each relationship takes, and give the canvas room
+    /// for one that goes round the map.
+    private mutating func routeRelations(of document: MindMapDocument) {
+        guard !document.relations.isEmpty else { return }
+        let all = Array(frames)
+        for relation in document.relations {
+            guard let from = frames[relation.from], let to = frames[relation.to] else { continue }
+            let others = all.compactMap { $0.key == relation.from || $0.key == relation.to ? nil : $0.value }
+            let curve = MapCurve.relation(from: from, to: to, avoiding: others)
+            curves[relation.id] = curve
+            if curve != MapCurve.relation(from: from, to: to) { bounds = bounds?.union(curve.hull) }
+        }
     }
 
     // MARK: Shapes

@@ -22,38 +22,165 @@ struct MapDrop: Equatable, Sendable {
     var mark: Mark
 }
 
-/// A relationship's curve: a cubic that leaves the edge of one topic
-/// nearest the other and reaches the edge of the other nearest the first,
-/// bowed to one side so that it never lies along a line between topics.
+/// A relationship's curve: a cubic from the edge of one topic to the edge
+/// of the other. The plain one leaves the edge of one topic nearest the
+/// other and reaches the edge of the other nearest the first, bowed to one
+/// side so that it never lies along a line between topics. With other
+/// topics in the way it may take another way round: see
+/// `relation(from:to:avoiding:)`.
 struct MapCurve: Equatable, Sendable {
     var start: CGPoint, control1: CGPoint, control2: CGPoint, end: CGPoint
 
+    /// The plain curve: facing edges, bowed a quarter of its length to the
+    /// left of the way it runs.
     static func relation(from: CGRect, to: CGRect) -> MapCurve {
-        // The pair of facing edges that lie further apart, across or
-        // down; level with the other topic's middle on each.
+        let (start, end) = facingEnds(from: from, to: to)
+        return bowed(from: start, to: end, by: 0.25)
+    }
+
+    /// The facing edges that lie further apart, across or down; level with
+    /// the other topic's middle on each.
+    private static func facingEnds(from: CGRect, to: CGRect) -> (CGPoint, CGPoint) {
         let across = max(to.minX - from.maxX, from.minX - to.maxX)
         let down = max(to.minY - from.maxY, from.minY - to.maxY)
-        let start: CGPoint, end: CGPoint
         if across >= down {
             let rightward = to.midX >= from.midX
-            start = CGPoint(x: rightward ? from.maxX : from.minX, y: from.midY)
-            end = CGPoint(x: rightward ? to.minX : to.maxX, y: to.midY)
-        } else {
-            let downward = to.midY >= from.midY
-            start = CGPoint(x: from.midX, y: downward ? from.maxY : from.minY)
-            end = CGPoint(x: to.midX, y: downward ? to.minY : to.maxY)
+            return (CGPoint(x: rightward ? from.maxX : from.minX, y: from.midY),
+                    CGPoint(x: rightward ? to.minX : to.maxX, y: to.midY))
         }
+        let downward = to.midY >= from.midY
+        return (CGPoint(x: from.midX, y: downward ? from.maxY : from.minY),
+                CGPoint(x: to.midX, y: downward ? to.minY : to.maxY))
+    }
+
+    /// From `start` to `end`, its controls at a third and two thirds of the
+    /// way, moved `share` of its length to the left of the way it runs (to
+    /// the right when negative), and at least 24 to see.
+    private static func bowed(from start: CGPoint, to end: CGPoint, by share: CGFloat) -> MapCurve {
         let dx = end.x - start.x, dy = end.y - start.y
         let length = hypot(dx, dy)
-        // To the left of the way it runs, a quarter of its length, and at
-        // least enough to see.
         let normal = length > 0 ? CGPoint(x: dy / length, y: -dx / length) : CGPoint(x: 0, y: -1)
-        let bow = max(24, length / 4)
+        let bow = max(24, length * abs(share)) * (share < 0 ? -1 : 1)
         return MapCurve(start: start,
                         control1: CGPoint(x: start.x + dx / 3 + normal.x * bow, y: start.y + dy / 3 + normal.y * bow),
                         control2: CGPoint(x: start.x + 2 * dx / 3 + normal.x * bow,
                                           y: start.y + 2 * dy / 3 + normal.y * bow),
                         end: end)
+    }
+
+    /// Every way a relationship may take, in the order they are tried: the
+    /// plain curve; the same bowed to the right; each of those bowed half
+    /// its length; then four that leave and reach the same edge of both
+    /// topics (left, right, top and bottom), their controls beyond the
+    /// further of the two edges by 40 or a third of the distance between
+    /// the ends, whichever is more.
+    static func relationWays(from: CGRect, to: CGRect) -> [MapCurve] {
+        let (start, end) = facingEnds(from: from, to: to)
+        var ways = [0.25, -0.25, 0.5, -0.5].map { bowed(from: start, to: end, by: $0) }
+        func sameEdge(_ one: CGPoint, _ other: CGPoint, out: (CGFloat) -> (CGPoint, CGPoint)) -> MapCurve {
+            let reach = max(40, hypot(other.x - one.x, other.y - one.y) / 3)
+            let (c1, c2) = out(reach)
+            return MapCurve(start: one, control1: c1, control2: c2, end: other)
+        }
+        let left = (CGPoint(x: from.minX, y: from.midY), CGPoint(x: to.minX, y: to.midY))
+        ways.append(sameEdge(left.0, left.1) { reach in
+            let x = min(from.minX, to.minX) - reach
+            return (CGPoint(x: x, y: left.0.y), CGPoint(x: x, y: left.1.y))
+        })
+        let right = (CGPoint(x: from.maxX, y: from.midY), CGPoint(x: to.maxX, y: to.midY))
+        ways.append(sameEdge(right.0, right.1) { reach in
+            let x = max(from.maxX, to.maxX) + reach
+            return (CGPoint(x: x, y: right.0.y), CGPoint(x: x, y: right.1.y))
+        })
+        let top = (CGPoint(x: from.midX, y: from.minY), CGPoint(x: to.midX, y: to.minY))
+        ways.append(sameEdge(top.0, top.1) { reach in
+            let y = min(from.minY, to.minY) - reach
+            return (CGPoint(x: top.0.x, y: y), CGPoint(x: top.1.x, y: y))
+        })
+        let bottom = (CGPoint(x: from.midX, y: from.maxY), CGPoint(x: to.midX, y: to.maxY))
+        ways.append(sameEdge(bottom.0, bottom.1) { reach in
+            let y = max(from.maxY, to.maxY) + reach
+            return (CGPoint(x: bottom.0.x, y: y), CGPoint(x: bottom.1.x, y: y))
+        })
+        return ways
+    }
+
+    /// The points a curve is tried at: 48 along it, its ends left out.
+    static let samples = 48
+
+    /// The box of its four points, which holds the whole curve.
+    var hull: CGRect {
+        let points = [start, control1, control2, end]
+        let low = CGPoint(x: points.map(\.x).min() ?? 0, y: points.map(\.y).min() ?? 0)
+        let high = CGPoint(x: points.map(\.x).max() ?? 0, y: points.map(\.y).max() ?? 0)
+        return CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y)
+    }
+
+    /// How many of `frames` it crosses, counting no further than `limit`.
+    /// The curve is taken as the straight pieces between its ends and 48
+    /// points along it, and a frame is crossed when a piece passes through
+    /// it: points alone, a long curve's 20 or more apart, can step over a
+    /// topic one line high. Only frames that meet its hull are tried, and
+    /// then only against the runs of pieces whose box they meet.
+    func crossings(of frames: [CGRect], upTo limit: Int = .max) -> Int {
+        // Grown by 1, so that a box with no width or height still meets.
+        let hull = hull.insetBy(dx: -1, dy: -1)
+        var points: [CGPoint] = [start]
+        points.reserveCapacity(Self.samples + 2)
+        for step in 1...Self.samples { points.append(point(at: CGFloat(step) / CGFloat(Self.samples + 1))) }
+        points.append(end)
+        // Runs of six pieces, each with the box round it.
+        let runs: [(box: CGRect, first: Int, last: Int)] = stride(from: 0, to: points.count - 1, by: 6).map { first in
+            let last = min(first + 6, points.count - 1)
+            var box = CGRect(origin: points[first], size: .zero)
+            for point in points[first...last] { box = box.union(CGRect(origin: point, size: .zero)) }
+            return (box.insetBy(dx: -1, dy: -1), first, last)
+        }
+        var count = 0
+        for frame in frames where frame.intersects(hull) {
+            let crossed = runs.contains { run in
+                frame.intersects(run.box)
+                    && (run.first..<run.last).contains { Self.segment(points[$0], points[$0 + 1], passesThrough: frame) }
+            }
+            if crossed {
+                count += 1
+                if count >= limit { return count }
+            }
+        }
+        return count
+    }
+
+    /// Whether the straight piece from `one` to `two` has any part inside
+    /// `frame`, by clipping it to the frame (Liang and Barsky's way).
+    static func segment(_ one: CGPoint, _ two: CGPoint, passesThrough frame: CGRect) -> Bool {
+        let dx = two.x - one.x, dy = two.y - one.y
+        var low: CGFloat = 0, high: CGFloat = 1
+        for (p, q) in [(-dx, one.x - frame.minX), (dx, frame.maxX - one.x), (-dy, one.y - frame.minY), (dy, frame.maxY - one.y)] {
+            if p == 0 {
+                if q < 0 { return false }
+            } else {
+                let r = q / p
+                if p < 0 { low = max(low, r) } else { high = min(high, r) }
+                if low > high { return false }
+            }
+        }
+        // Inside, and not only along an edge or at a corner.
+        let middle = CGPoint(x: one.x + dx * (low + high) / 2, y: one.y + dy * (low + high) / 2)
+        return high > low && frame.insetBy(dx: 0.01, dy: 0.01).contains(middle) || frame.contains(one) && frame.contains(two)
+    }
+
+    /// The way between topics at `from` and `to` that crosses the fewest of
+    /// `others`, the frames of the other topics: the first of
+    /// `relationWays` that crosses none, or else the first that crosses the
+    /// fewest. With nothing in the way it is the plain curve.
+    static func relation(from: CGRect, to: CGRect, avoiding others: [CGRect]) -> MapCurve {
+        var best: (curve: MapCurve, count: Int)?
+        for way in relationWays(from: from, to: to) {
+            let count = way.crossings(of: others, upTo: best?.count ?? .max)
+            if count == 0 { return way }
+            if count < (best?.count ?? .max) { best = (way, count) }
+        }
+        return best?.curve ?? relation(from: from, to: to)
     }
 
     func point(at t: CGFloat) -> CGPoint {
@@ -95,22 +222,27 @@ extension MapLayout {
     /// Where along `curve` words of `size` go: the first of the places tried
     /// at which their box, grown by 2, crosses no topic's frame and no fold
     /// dot, and the middle if none is clear. A fold dot is taken as wide as
-    /// a folded topic's count of two figures. Everything is tried: with a
+    /// a folded topic's count of two figures (`foldCountHalfWidth`). Everything is tried: with a
     /// few relationships on a map of thousands of topics that is still
     /// cheap.
     func wordsFraction(on curve: MapCurve, size: CGSize) -> CGFloat {
+        // Only what lies near the curve can be under its words.
+        let near = curve.hull.insetBy(dx: -size.width / 2 - 2, dy: -size.height / 2 - 2)
         let radius = MapMetrics.standard.foldDotRadius
-        let dots = toggles.values.map { CGRect(x: $0.x - 12, y: $0.y - radius, width: 24, height: 2 * radius) }
+        let half = MapMetrics.standard.foldCountHalfWidth
+        let obstacles = frames.values.filter { $0.intersects(near) }
+            + toggles.values.map { CGRect(x: $0.x - half, y: $0.y - radius, width: 2 * half, height: 2 * radius) }
+                .filter { $0.intersects(near) }
         return Self.relationWordsPlaces.first { t in
             let box = curve.wordsBox(at: t, size: size).insetBy(dx: -2, dy: -2)
-            return !frames.values.contains { $0.intersects(box) } && !dots.contains { $0.intersects(box) }
+            return !obstacles.contains { $0.intersects(box) }
         } ?? 0.5
     }
 
-    /// The box a relationship's words of `size` are drawn, clicked and typed
-    /// in, on the curve between topics at `from` and `to`.
-    func wordsBox(from: CGRect, to: CGRect, size: CGSize) -> CGRect {
-        let curve = MapCurve.relation(from: from, to: to)
+    /// The box a relationship's words of `size` are drawn and clicked in,
+    /// on its curve as this layout has it. `nil` when an end does not show.
+    func wordsBox(of relation: MapRelation, size: CGSize) -> CGRect? {
+        guard let curve = curve(of: relation) else { return nil }
         return curve.wordsBox(at: wordsFraction(on: curve, size: size), size: size)
     }
 
@@ -206,9 +338,9 @@ extension MindMapDocument {
         guard !layout.isOutline else { return nil }
         var found: (id: String, distance: CGFloat)?
         for relation in relations {
-            guard let from = layout.frames[relation.from], let to = layout.frames[relation.to] else { continue }
-            var distance = MapCurve.relation(from: from, to: to).distance(to: point)
-            if distance > 0, let size = words(relation), layout.wordsBox(from: from, to: to, size: size).contains(point) {
+            guard let curve = layout.curve(of: relation) else { continue }
+            var distance = curve.distance(to: point)
+            if distance > 0, let size = words(relation), layout.wordsBox(of: relation, size: size)?.contains(point) == true {
                 distance = 0
             }
             if distance <= reach && distance <= (found?.distance ?? .infinity) { found = (relation.id, distance) }

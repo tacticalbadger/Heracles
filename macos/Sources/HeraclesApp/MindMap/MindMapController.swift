@@ -605,17 +605,11 @@ final class MindMapController: NSObject {
     func displayRect(of id: String) -> CGRect? {
         if let frame = layout.frames[id] { return frame.insetBy(dx: -Self.displayReach, dy: -Self.displayReach) }
         if let rect = layout.boundaries[id] { return rect.insetBy(dx: -4, dy: -4) }
-        guard let relation = document.relations.first(where: { $0.id == id }), let from = layout.frames[relation.from],
-            let to = layout.frames[relation.to]
+        guard let relation = document.relations.first(where: { $0.id == id }), let curve = layout.curve(of: relation)
         else { return nil }
-        let curve = MapCurve.relation(from: from, to: to)
-        let points = [curve.start, curve.control1, curve.control2, curve.end]
-        let low = CGPoint(x: points.map(\.x).min() ?? 0, y: points.map(\.y).min() ?? 0)
-        let high = CGPoint(x: points.map(\.x).max() ?? 0, y: points.map(\.y).max() ?? 0)
         // Its arrowhead and its words, which may be wider than it, as far
         // as the canvas looks for them.
-        return CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y)
-            .insetBy(dx: -Self.displayReach - 200, dy: -Self.displayReach)
+        return curve.hull.insetBy(dx: -Self.displayReach - 200, dy: -Self.displayReach)
     }
 
     func redraw(topics ids: [String]) {

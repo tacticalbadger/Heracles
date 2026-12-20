@@ -428,6 +428,121 @@ struct MapGeometryTests {
         }
     }
 
+    // MARK: A relationship's way
+
+    @Test func aRelationshipGoesRoundATopicBetweenItsEnds() throws {
+        let from = CGRect(x: 0, y: 0, width: 80, height: 30), to = CGRect(x: 400, y: 0, width: 80, height: 30)
+        // Over the plain curve's middle, which is bowed up to (240, -45).
+        let between = CGRect(x: 200, y: -70, width: 80, height: 40)
+        let plain = MapCurve.relation(from: from, to: to)
+        #expect(plain.crossings(of: [between]) == 1)
+        let way = MapCurve.relation(from: from, to: to, avoiding: [between])
+        #expect(way != plain && way.crossings(of: [between]) == 0)
+        // The next way tried: the same, bowed to the right.
+        #expect(way == MapCurve.relationWays(from: from, to: to)[1])
+        #expect(way.start == plain.start && way.end == plain.end)
+    }
+
+    @Test func withNothingInTheWayItIsTheCurveItAlwaysWas() throws {
+        let from = CGRect(x: 0, y: 0, width: 80, height: 30), to = CGRect(x: 200, y: 100, width: 80, height: 30)
+        let plain = MapCurve.relation(from: from, to: to)
+        #expect(MapCurve.relation(from: from, to: to, avoiding: []) == plain)
+        #expect(MapCurve.relation(from: from, to: to, avoiding: [CGRect(x: 600, y: 600, width: 80, height: 30)]) == plain)
+        #expect(MapCurve.relationWays(from: from, to: to).first == plain)
+        // And a layout with nothing in the way keeps that one.
+        let counter = Counter()
+        var map = try read(mapJSON([#""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#]))
+        let added = map.addRelation(from: "c", to: "a", newID: counter.next)
+        let relation = try #require(added)
+        let layout = layOut(map)
+        let c = try #require(layout.frames["c"]), a = try #require(layout.frames["a"])
+        #expect(layout.curves[relation] == MapCurve.relation(from: c, to: a))
+    }
+
+    @Test func inAColumnItLeavesFromTheSameEdgeOfBoth() throws {
+        // Five topics one above another; a relationship from the first to
+        // the last, with the three between in the way of every way that
+        // faces.
+        let column = (0..<5).map { CGRect(x: 0, y: CGFloat($0) * 50, width: 80, height: 30) }
+        let from = column[0], to = column[4], between = Array(column[1...3])
+        let way = MapCurve.relation(from: from, to: to, avoiding: between)
+        #expect(way.crossings(of: between) == 0)
+        let sameEdge = way.start.x == way.end.x && (way.start.x == from.minX || way.start.x == from.maxX)
+        #expect(sameEdge, "\(way)")
+        #expect(way.start.y == from.midY && way.end.y == to.midY)
+        // Its controls are beyond the edge by at least 40.
+        #expect(abs(way.control1.x - way.start.x) >= 40 && abs(way.control2.x - way.end.x) >= 40)
+    }
+
+    @Test func whenEveryWayCrossesSomethingItTakesTheFewest() throws {
+        let from = CGRect(x: 0, y: 0, width: 80, height: 30), to = CGRect(x: 400, y: 0, width: 80, height: 30)
+        let ways = MapCurve.relationWays(from: from, to: to)
+        // One topic over everything round them: every way crosses it.
+        let all = CGRect(x: -1000, y: -1000, width: 3000, height: 3000)
+        #expect(ways.allSatisfy { $0.crossings(of: [all]) == 1 })
+        #expect(MapCurve.relation(from: from, to: to, avoiding: [all]) == ways[0], "a tie goes to the first")
+        // A second only the plain curve crosses: the next way crosses fewer.
+        let onPlain = CGRect(x: 230, y: -55, width: 20, height: 20)
+        #expect(ways[0].crossings(of: [all, onPlain]) == 2 && ways[1].crossings(of: [all, onPlain]) == 1)
+        let way = MapCurve.relation(from: from, to: to, avoiding: [all, onPlain])
+        #expect(way == ways[1])
+    }
+
+    @Test func aTopicOneLineHighIsCrossedThoughNoSampledPointFallsInIt() throws {
+        // Seen in the snapshot: a long curve stepped over a topic between
+        // two of its sampled points.
+        let from = CGRect(x: 0, y: 0, width: 80, height: 30), to = CGRect(x: 2000, y: 0, width: 80, height: 30)
+        let plain = MapCurve.relation(from: from, to: to)
+        let samples = (1...MapCurve.samples).map { plain.point(at: CGFloat($0) / CGFloat(MapCurve.samples + 1)) }
+        // A thin topic across the curve's middle, between two samples.
+        let one = samples[23], two = samples[24]
+        let x = (one.x + two.x) / 2
+        let thin = CGRect(x: x - 2, y: min(one.y, two.y) - 10, width: 4, height: abs(one.y - two.y) + 20)
+        #expect(!samples.contains { thin.contains($0) })
+        #expect(plain.crossings(of: [thin]) == 1)
+        // A topic the curve only touches at its edge is not crossed.
+        #expect(!MapCurve.segment(CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 0), passesThrough: CGRect(x: 0, y: 0, width: 10, height: 10)))
+        #expect(MapCurve.segment(CGPoint(x: -5, y: 5), CGPoint(x: 15, y: 5), passesThrough: CGRect(x: 0, y: 0, width: 10, height: 10)))
+    }
+
+    @MainActor @Test func whatIsDrawnAndWhatIsHitAreTheSameCurve() throws {
+        // `a` to `d` down a column, with `b` between them in the way of the
+        // plain curve.
+        var map = try threeMain()
+        let counter = Counter()
+        let added = map.addRelation(from: "a", to: "d", newID: counter.next)
+        let id = try #require(added)
+        map.setTitle(id, MindMapDocument.inline("then"))
+        let harness = MapHarness(map.json)
+        let controller = harness.map
+        let layout = controller.layout
+        let relation = try #require(controller.document.relations.first { $0.id == id })
+        let kept = try #require(layout.curves[id])
+        let a = try #require(layout.frames["a"]), d = try #require(layout.frames["d"]), b = try #require(layout.frames["b"])
+        let plain = MapCurve.relation(from: a, to: d)
+        #expect(plain.crossings(of: [b]) == 1 && kept.crossings(of: [b]) == 0)
+        #expect(layout.curve(of: relation) == kept)
+        // Hit on the kept curve, and not on the plain one where they part.
+        #expect(controller.document.relation(at: kept.point(at: 0.5), in: layout, within: 2) == id)
+        #expect(kept.distance(to: plain.middle) > 4)
+        #expect(controller.document.relation(at: plain.middle, in: layout, within: 2) == nil)
+        // Its words, drawn and clicked on the kept curve, and its room to be drawn again.
+        let size = try #require(controller.relationWordsSize(relation))
+        let box = try #require(layout.wordsBox(of: relation, size: size))
+        #expect(kept.distance(to: CGPoint(x: box.midX, y: box.midY)) < 0.5)
+        #expect(try #require(controller.displayRect(of: id)).contains(kept.hull))
+        // The words typed where they are drawn.
+        controller.select([id])
+        harness.key(36, "\r", .command)
+        let typed = try #require(controller.titleRect(of: id))
+        #expect(kept.distance(to: CGPoint(x: typed.midX, y: typed.midY)) < 0.5)
+        // The export lays the map out again, the same way.
+        let made = controller.makeLayout(root: nil, outlineWidth: nil)
+        #expect(made.layout.curves[id] == kept)
+        // And the canvas has room for it.
+        #expect(try #require(layout.bounds).contains(kept.hull))
+    }
+
     // MARK: A relationship's words
 
     /// A relationship from `from` at (0, 0) to `to` at (400, 0), each 80 by
@@ -466,15 +581,16 @@ struct MapGeometryTests {
         let box = curve.wordsBox(at: fraction, size: words)
         let point = curve.point(at: fraction)
         #expect(abs(box.midX - point.x) < 0.001 && abs(box.midY - point.y) < 0.001 && box.size == words)
-        #expect(layout.wordsBox(from: layout.frames["from"]!, to: layout.frames["to"]!, size: words) == box)
+        let relation = MapRelation(id: "r", from: "from", to: "to", title: [])
+        #expect(layout.wordsBox(of: relation, size: words) == box)
     }
 
     @Test func withNoClearPlaceTheyStayAtTheMiddle() throws {
         // A topic over the whole of the curve between its ends.
         let (layout, curve) = wordsLayout(["over": CGRect(x: 80, y: -200, width: 320, height: 200)])
         #expect(layout.wordsFraction(on: curve, size: words) == 0.5)
-        #expect(layout.wordsBox(from: layout.frames["from"]!, to: layout.frames["to"]!, size: words)
-            == curve.wordsBox(at: 0.5, size: words))
+        let relation = MapRelation(id: "r", from: "from", to: "to", title: [])
+        #expect(layout.wordsBox(of: relation, size: words) == curve.wordsBox(at: 0.5, size: words))
     }
 
     @Test func withNothingInTheWayTheyAreAtTheMiddle() throws {
@@ -492,7 +608,8 @@ struct MapGeometryTests {
         let fraction = layout.wordsFraction(on: curve, size: words)
         #expect(fraction != 0.5)
         let box = curve.wordsBox(at: fraction, size: words).insetBy(dx: -2, dy: -2)
-        let dot = CGRect(x: curve.middle.x - 12, y: curve.middle.y - 7, width: 24, height: 14)
+        let half = MapMetrics.standard.foldCountHalfWidth, radius = MapMetrics.standard.foldDotRadius
+        let dot = CGRect(x: curve.middle.x - half, y: curve.middle.y - radius, width: 2 * half, height: 2 * radius)
         #expect(!box.intersects(dot))
     }
 
@@ -502,9 +619,9 @@ struct MapGeometryTests {
         let added = map.addRelation(from: "a", to: "d", newID: counter.next)
         let relation = try #require(added)
         let layout = layOut(map)
-        let from = try #require(layout.frames["a"]), to = try #require(layout.frames["d"])
         let wide = CGSize(width: 300, height: 14)
-        let box = layout.wordsBox(from: from, to: to, size: wide)
+        let kept = try #require(map.relations.first { $0.id == relation })
+        let box = try #require(layout.wordsBox(of: kept, size: wide))
         // A corner of wide words lies far from the curve, and is still the
         // relationship's when the words are measured.
         let corner = CGPoint(x: box.maxX - 1, y: box.minY + 1)

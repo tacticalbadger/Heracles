@@ -6,7 +6,7 @@ import Testing
 @testable import HeraclesApp
 
 /// How long a large map takes: 2,000 topics, eight deep, with titles of one
-/// to six words.
+/// to six words, and twenty relationships with words.
 ///
 /// A map is saved whole a third of a second after the last change, on the
 /// thread that draws, as a page and a whiteboard are, so there is a size
@@ -20,6 +20,7 @@ import Testing
 struct MindMapLimitTests {
     private static let topics = 2_000
     private static let depth = 8
+    private static let relations = 20
 
     private func fastest(of times: Int = 5, _ work: () -> Void) -> Duration {
         let clock = ContinuousClock()
@@ -68,7 +69,14 @@ struct MindMapLimitTests {
             if depth[index] == 1 { attrs += #", "color": "\#(colours[(index - 1) % colours.count])""# }
             return #"{"type": "mindTopic", "attrs": {\#(attrs)}, "content": [{"type": "mindTitle", "content": [{"type": "text", "text": "\#(title())"}]}]}"#
         }
-        return (#"{"type": "doc", "content": ["# + nodes.joined(separator: ",") + "]}", depth.max() ?? 0)
+        // Twenty relationships between topics anywhere on the map, each with
+        // words, each finding its way round what lies between.
+        let relations = (0..<Self.relations).map { number -> String in
+            let from = Int(random.next() % UInt64(Self.topics))
+            let to = (from + 1 + Int(random.next() % UInt64(Self.topics - 1))) % Self.topics
+            return #"{"type": "mindRelation", "attrs": {"id": "r\#(number)", "from": "t\#(from)", "to": "t\#(to)"}, "content": [{"type": "mindTitle", "content": [{"type": "text", "text": "\#(title())"}]}]}"#
+        }
+        return (#"{"type": "doc", "content": ["# + (nodes + relations).joined(separator: ",") + "]}", depth.max() ?? 0)
     }
 
     @Test func aMapOfTwoThousandTopicsIsMeasured() throws {
@@ -86,6 +94,7 @@ struct MindMapLimitTests {
         let opening = clock.measure { map.load(json: json) }
         #expect(map.document.topics.count == Self.topics)
         #expect(map.layout.frames.count == Self.topics, "nothing is folded")
+        #expect(map.document.relations.count == Self.relations && map.layout.curves.count == Self.relations)
 
         // To lay out again with every box remembered.
         let laying = fastest { map.relayout() }
@@ -125,7 +134,7 @@ struct MindMapLimitTests {
             "  \(name): \(String(format: "%.1f", self.milliseconds(time))) ms"
         }
         print(([
-            "MIND MAP LIMIT \(Self.topics) topics, \(deepest) deep, \(written.utf8.count / 1_000) KB:",
+            "MIND MAP LIMIT \(Self.topics) topics, \(deepest) deep, \(Self.relations) relationships, \(written.utf8.count / 1_000) KB:",
             line("open (load)", opening),
             line("lay out again, boxes remembered", laying),
             line("type a letter (measure, layout)", typing),

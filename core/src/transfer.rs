@@ -2,7 +2,7 @@
 
 use crate::doc::html::{HtmlOptions, html_to_doc, url_scheme};
 use crate::doc::markdown::{doc_to_markdown, markdown_to_doc};
-use crate::doc::mindmap::{MindMap, Topic, map_from_page, page_from_map, topics_from_text};
+use crate::doc::mindmap::{MindMap, Topic, colour_main_topics, map_from_page, page_from_map, topics_from_text};
 use crate::doc::{Document, Node};
 use crate::error::{CoreError, Result};
 use crate::formats::csv::csv_to_doc;
@@ -302,7 +302,10 @@ impl Store {
     /// for several, a section named `title` holding a map for each, named by
     /// its own name. Returns the map or the section.
     fn create_mind_maps(&self, parent_id: Option<&str>, title: Option<&str>, maps: Vec<(String, MindMap)>) -> Result<Note> {
-        let create = |parent_id: Option<&str>, title: Option<&str>, map: &MindMap| {
+        // Each main topic the file gave no colour is given one, as the app
+        // gives one to each main topic it makes.
+        let create = |parent_id: Option<&str>, title: Option<&str>, mut map: MindMap| {
+            colour_main_topics(&mut map);
             let mut document = map.to_document();
             document.ensure_block_ids();
             self.create_note(NewNote {
@@ -315,7 +318,7 @@ impl Store {
         };
         if maps.len() <= 1 {
             let map = maps.into_iter().next().map(|(_, map)| map).unwrap_or_default();
-            return create(parent_id, title, &map);
+            return create(parent_id, title, map);
         }
         let section = self.create_note(NewNote {
             kind: Some(NoteKind::Section),
@@ -324,8 +327,8 @@ impl Store {
             icon: None,
             content: None,
         })?;
-        for (name, map) in &maps {
-            create(Some(&section.id), Some(name), map)?;
+        for (name, map) in maps {
+            create(Some(&section.id), Some(&name), map)?;
         }
         Ok(section)
     }
@@ -466,7 +469,9 @@ impl Store {
             return Err(CoreError::invalid("this page is in the trash"));
         }
         let stored = self.get_document(note_id)?.ok_or_else(|| CoreError::not_found("note", note_id))?;
-        let map = map_from_page(&note.title, &Document::from_json(&stored.content)?);
+        let mut map = map_from_page(&note.title, &Document::from_json(&stored.content)?);
+        // As a map made of a file is: each main topic is given a colour.
+        colour_main_topics(&mut map);
 
         let after = self.next_sibling(&note)?;
         let made = self.create_note(NewNote {

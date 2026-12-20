@@ -7,7 +7,7 @@
 mod support;
 
 use heracles_core::doc::Document;
-use heracles_core::doc::mindmap::{MindMap, Topic};
+use heracles_core::doc::mindmap::{MindMap, Summary, Topic, colour_main_topics};
 use heracles_core::{CoreError, NewNote, Note, NoteKind, Store, import_extensions};
 use serde_json::{Value, json};
 use support::office::zip;
@@ -406,4 +406,80 @@ fn the_import_panel_offers_opml_freemind_and_xmind() {
     for extension in ["opml", "mm", "xmind"] {
         assert!(offered.contains(&extension.to_string()), "{extension} in {offered:?}");
     }
+}
+
+// Main topics of a map the core makes into a note are given colours, as
+// the app gives one to each main topic it makes.
+
+fn main_colours(map: &MindMap) -> Vec<Option<String>> {
+    map.centre.children.iter().map(|topic| topic.color.clone()).collect()
+}
+
+#[test]
+fn main_topics_of_an_imported_map_are_coloured_in_order() {
+    let (dir, store) = open();
+    let path = dir.path().join("Twelve.opml");
+    let outlines: String = (1..=12).map(|n| format!(r#"<outline text="Topic {n}"><outline text="Under {n}"/></outline>"#)).collect();
+    std::fs::write(&path, format!(r#"<?xml version="1.0"?><opml version="2.0"><head/><body>{outlines}</body></opml>"#)).unwrap();
+    let note = store.import_file(&path.to_string_lossy(), None).unwrap();
+    let map = stored_map(&store, &note);
+    let expected =
+        ["blue", "green", "orange", "purple", "red", "teal", "pink", "yellow", "gray", "blue", "green", "orange"];
+    assert_eq!(main_colours(&map), expected.map(|colour| Some(colour.to_string())));
+    assert!(map.centre.color.is_none(), "the centre is given none");
+    assert!(map.centre.children.iter().all(|topic| topic.children[0].color.is_none()), "nor what is under a main topic");
+
+    // Each map of an XMind file of several sheets, the same way.
+    let sheet = |title: &str| json!({"title": title, "rootTopic": {"title": title, "children": {"attached": [
+        {"title": "A"}, {"title": "B"}]}}});
+    let content = json!([sheet("Spring"), sheet("Autumn")]).to_string();
+    let xmind = dir.path().join("Year.xmind");
+    std::fs::write(&xmind, zip(&[("content.json", content.as_bytes())])).unwrap();
+    let section = store.import_file(&xmind.to_string_lossy(), None).unwrap();
+    let inside: Vec<Note> =
+        store.list_notes().unwrap().into_iter().filter(|note| note.parent_id.as_deref() == Some(section.id.as_str())).collect();
+    assert_eq!(inside.len(), 2);
+    for note in &inside {
+        assert_eq!(main_colours(&stored_map(&store, note)), [Some("blue".to_string()), Some("green".to_string())]);
+    }
+
+    // A page made into a map, the same way.
+    let source = page(&store, "Weekend", Some(weekend()));
+    let made = store.mind_map_from_page(&source.id).unwrap();
+    assert_eq!(main_colours(&stored_map(&store, &made)), [Some("blue".to_string())]);
+}
+
+#[test]
+fn a_colour_the_file_gave_is_kept() {
+    // No reader takes a colour from a file, so the map is built as one
+    // would come in, and given colours as `create_mind_maps` gives them.
+    let mut centre = Topic::titled("Plan");
+    let mut one = Topic::titled("One");
+    one.children = vec![Topic::titled("a"), Topic::titled("b")];
+    one.summaries.push(Summary { first: 0, last: 1, topic: Topic::titled("Sum") });
+    centre.children =
+        vec![one, Topic { color: Some("green".into()), ..Topic::titled("Two") }, Topic::titled("Three"), Topic::titled("Four")];
+    let map = MindMap { centre, ..MindMap::default() };
+
+    let mut given = map.clone();
+    colour_main_topics(&mut given);
+    assert_eq!(main_colours(&given), ["blue", "green", "orange", "purple"].map(|colour| Some(colour.to_string())));
+    assert!(given.centre.children[0].summaries[0].topic.color.is_none(), "a summary's topic is given none");
+
+    let mut green_first = map.clone();
+    green_first.centre.children.swap(0, 1);
+    colour_main_topics(&mut green_first);
+    assert_eq!(main_colours(&green_first), ["green", "blue", "orange", "purple"].map(|colour| Some(colour.to_string())));
+}
+
+#[test]
+fn a_fragment_is_not_coloured() {
+    let made = heracles_core::mind_map_from_text("One\nTwo\n  Three");
+    let map = MindMap::from_document(&Document::from_json(&made).unwrap());
+    assert_eq!(main_colours(&map), [None, None]);
+    let page = json!({"type": "doc", "content": [
+        {"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "Friday"}]}]});
+    let made = heracles_core::mind_map_from_document("Weekend", &page.to_string());
+    let map = MindMap::from_document(&Document::from_json(&made).unwrap());
+    assert_eq!(main_colours(&map), [None]);
 }

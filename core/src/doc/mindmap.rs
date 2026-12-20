@@ -34,6 +34,9 @@ const STRUCTURES: [&str; 7] = ["map", "right", "left", "org", "tree", "timeline"
 /// The whiteboard's colours, which a map shares.
 const COLORS: [&str; 9] = ["gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 
+/// The colours main topics are given, in the order the app gives them.
+const BRANCH_COLORS: [&str; 9] = ["blue", "green", "orange", "purple", "red", "teal", "pink", "yellow", "gray"];
+
 const THEMES: [&str; 5] = ["classic", "boxes", "soft", "bold", "ink"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +104,34 @@ pub struct MindMap {
     pub centre: Topic,
     pub floating: Vec<Topic>,
     pub relations: Vec<Relation>,
+}
+
+/// Give each main topic that has no colour one, as the app gives one to a
+/// main topic it makes: the first of the branch colours that the fewest
+/// main topics already have, taking them in the map's order and counting
+/// each one given before the next is chosen. A summary's topic is not a
+/// main topic, and gets none. For a map made into a note, a file imported
+/// or a page converted; a fragment for a paste is coloured by the app as
+/// it lands.
+pub fn colour_main_topics(map: &mut MindMap) {
+    let mut count = [0usize; BRANCH_COLORS.len()];
+    let index = |colour: &str| BRANCH_COLORS.iter().position(|known| *known == colour);
+    for colour in map.centre.children.iter().filter_map(|topic| topic.color.as_deref()) {
+        if let Some(at) = index(colour) {
+            count[at] += 1;
+        }
+    }
+    for topic in map.centre.children.iter_mut().filter(|topic| topic.color.is_none()) {
+        // The first of the fewest, as the app's `min` keeps the first of equals.
+        let mut fewest = 0;
+        for at in 1..BRANCH_COLORS.len() {
+            if count[at] < count[fewest] {
+                fewest = at;
+            }
+        }
+        count[fewest] += 1;
+        topic.color = Some(BRANCH_COLORS[fewest].to_string());
+    }
 }
 
 impl Topic {

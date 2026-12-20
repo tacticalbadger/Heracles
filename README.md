@@ -14,6 +14,7 @@ The native app is a preview. The latest build is on the [releases page](https://
 - From 0.4.0 on it updates itself. It looks for a new version once a day and from **Heracles ▸ Check for Updates…**, shows what changed, and installs it when you agree. **Check for Updates Automatically** turns the daily look off. Keep the app in Applications for this to work.
 - Version 0.3.3 and earlier cannot update themselves. Install a current version by hand once, and later ones arrive in the app.
 - Nobody has used it day to day yet. It passes its automated tests, which cannot move a mouse.
+- **Mind maps are built and not in a release yet.** They are described below so that the repository says what it holds, and the releases page does not have them.
 - If the original Heracles app (version 0.1) left a library on your Mac, it is copied into the new database the first time the app starts. See [Data storage](#data-storage).
 
 What is built, what is missing and what has not been checked is recorded in [`docs/status.md`](./docs/status.md).
@@ -25,6 +26,7 @@ What is built, what is missing and what has not been checked is recorded in [`do
 - **Block editor.** Headings, lists, task lists, quotes, callouts, toggles, code blocks, images, tables and column layouts. Each block's text is a system text view, so typing, selection, spelling and dictation work as they do across the Mac.
 - **Tables.** Type `/table`, or choose **Format ▸ Table ▸ Insert Table**. Tab goes from cell to cell and adds a row after the last, Return is a new line in a cell, and the arrow keys go up and down a column. Rows and columns are added, moved and removed from **Format ▸ Table** or a right-click, a column's edge is dragged to size it, and a table has a header row, a header column and columns aligned left, centre or right. A cell holds text, with every mark and links.
 - **Whiteboards.** A whiteboard is a note that is an endless canvas, to pan and zoom. Cards go anywhere on it and are any size, and each holds real note content, typed in place with the same editor a page has: headings, checklists, tables, pictures. A sticky note is a card with a colour. A note dragged from the sidebar sits on a board as a link that opens it. There are shapes, arrows that stay joined to what they connect, and a pen. Things are moved, sized, snapped into line, grouped, put in front and behind, copied and undone, a board is exported as a PDF or a picture, and search finds a board by the words on it. **File ▸ New Whiteboard.** See [Whiteboards](#whiteboards).
+- **Mind maps.** Not in a release yet. A mind map is a note typed from the keyboard that arranges itself: type, Tab for a child, Return for the next topic. A topic carries a checkbox, emoji markers, labels, a colour, a link, a picture and a real note, all from one menu opened with `/`. Relationships, boundaries and summaries, seven shapes, five looks, the same map as an outline, a page made into a map and a map into a page, XMind, FreeMind and OPML files brought in, and a map exported as a PDF, a picture, Markdown or OPML. **File ▸ New Mind Map.** See [Mind maps](#mind-maps).
 - **PDFs, kept whole.** A PDF is imported as a note that shows the PDF itself: its pages as laid out, in the Mac's own PDF view, to scroll, zoom, select and copy from, with thumbnails and a field to find a word. Search finds a PDF by the words in it. **Note ▸ Make a Page of Its Text** makes an ordinary page of its text to edit, and **File ▸ Export PDF…** gives the file back exactly as it came in. See [Importing files](#importing-files).
 - **Markdown as you type**, a slash menu of blocks, and a Format menu with the usual shortcuts.
 - **Every emoji.** A note's icon, a callout's icon and the text itself take any emoji in Unicode's list, from one panel: find one by a word, choose a skin tone, and see what you chose lately first. In the text it is **Insert Emoji…** on a right-click, or **Format ▸ Emoji…**. Emoji your Mac has no picture for are left out.
@@ -78,12 +80,16 @@ A file becomes a page that is edited like any other, and the file itself is not 
 | Excel (`.xlsx`, `.xlsm`) | A page with a table for each sheet, under the sheet's name. A cell shows what Excel showed: a number through its format, a formula as its last result |
 | CSV, TSV | A page with one table |
 | PDF | A note that shows the PDF. The file is copied into the library, and its text is kept beside it for the search |
+| XMind (`.xmind`) | A mind map, not in a release yet: topics in their order, titles, notes, labels, links to the web, pictures, folding, floating topics, summaries, boundaries and relationships. A file of several sheets becomes a section holding a map for each |
+| FreeMind, Freeplane (`.mm`) | A mind map, not in a release yet: topics, titles, notes, links, folding, which side, arrows as relationships and clouds as boundaries |
+| OPML (`.opml`) | A mind map, not in a release yet: topics, titles, notes, links and checkboxes |
 
 - **A page takes 10,000 cells of tables**, which is 1,000 rows of ten columns, with 1 MB of text in them, and a table 50 columns. A note is saved whole as it is typed in, and that is what keeps it quick. A longer sheet is cut, and a line under the table says which rows were left out. A workbook whose sheets together are more than that becomes a page for each sheet.
 - **The first row of a sheet or a CSV file is made the header row.** That is a guess. **Format ▸ Table ▸ Header Row** turns it off.
 - **A table that only lays a page out** comes in as its text when it holds pictures or other tables. One of plain text comes in as a table, and **Convert to Text** turns it back.
 - **Left out:** in Word, comments, headers and footers, fonts, colours and alignment; in Excel, formulas themselves, charts, pictures, colours and column widths. The old `.doc` and `.xls`, and files with a password, are not read.
-- A Word or Excel file is read without opening anything outside it or reaching the network.
+- A Word, Excel, XMind, FreeMind or OPML file is read without opening anything outside it or reaching the network.
+- **Left out of mind map files:** styles and themes, links to another topic or to a file, attachments, comments, equations and audio, icons with no emoji like them, and a picture inside a note. A file of more than 20,000 topics is cut there and says so.
 
 About PDFs:
 
@@ -121,6 +127,31 @@ About PDFs:
 - **Undo is in two steps.** While the caret is in a card, ⌘Z undoes the typing there, and then goes on to the board. Once the caret has left, all that was typed is one step of the board's.
 - **A board is saved whole, like a page.** One of 200 cards, 50 arrows and 500 strokes opens in under two seconds and saves in a hundredth of one. Nothing stops a board growing past that.
 - **Left out:** text inside a shape (lay a card over it), arrows that bend, turning things round, sizing several things at once, an eraser (select a stroke and delete it), templates, and working on a board with someone else.
+
+## Mind maps
+
+Not in a release yet. **File ▸ New Mind Map**, or New Mind Map in the sidebar's menus, makes one. It is a note like any other, and opens with its centre in the middle of the pane, ready to type.
+
+| To | Do this |
+|---|---|
+| Type a map | Type the centre. Tab adds a child and Return the next topic, each ready to type. Return in a topic left empty ends the run |
+| Go about it | The arrow keys go to the nearest topic that way. Escape selects nothing |
+| Change a title | Type over it with a letter, or keep it with ⌘Return or a double-click |
+| Give a topic things | `/` in a topic, the right-click menu, the bar or the **Mind Map** menu: Checkbox, Marker…, Label…, Colour, Link…, Picture…, Note |
+| Join topics | **Mind Map ▸ Relationship** (⌘L) with two selected, or drag from one to another. A double-click on it types its words |
+| Group topics | **Mind Map ▸ Boundary** draws a frame round the siblings selected, **Summary** a bracket with a topic beyond it |
+| Move a branch | Drag it. The map shows where it will land before it is let go: under a topic, between two, or floating. Option-drag moves a copy. Option with ↑ or ↓ moves a topic among its siblings |
+| Fold | ⌘/ or a click on the dot beside a topic. **Fold All**, **Unfold All**, and **Show Branch Only** |
+| Change its shape | **Shape**: Mind Map, Tree to the Right or Left, Org Chart, List, Timeline, Fishbone, for the whole map or one branch |
+| Change its look | **Look**: Classic, Boxes, Soft, Bold, Ink |
+| See it as a list | **View ▸ as Outline** (⇧⌘O) |
+| Find a topic | **Edit ▸ Find in Mind Map…** (⌘F while a map has the keyboard) |
+| Move between a page and a map | **Note ▸ Make a Mind Map of This Page**, **Make a Page of This Mind Map**. A list pasted on a map becomes topics |
+| Export | **File ▸ Export Mind Map as PDF…**, **as PNG…** or **as OPML…**, and **Export as Markdown…** |
+
+- **A map is saved whole, like a page.** One of 2,000 topics saves in a hundredth of a second, and a letter typed in it is laid out again in a few milliseconds. Nothing stops a map growing past that.
+- **The PDF is light, with no paper behind it**, whatever the Mac is set to. The picture is the map as it looks on your Mac, light or dark.
+- **Left out:** slides, the matrix and table shapes, equations, audio notes, attachments, writing `.xmind` files, a font or a width of one's own for a topic, a relationship bent by hand, printing, and working on a map with someone else.
 
 ## How it is built
 
@@ -160,11 +191,11 @@ macos/window-check.sh                # the running app's menus and windows
 
 ```
 core/                      heracles-core: the app's data layer (Rust)
-├── src/doc/               Block document model, HTML and Markdown conversion
+├── src/doc/               Block document model, HTML and Markdown conversion, a mind map and its conversion to and from a page
 ├── src/store/             SQLite schema, notes, boards, search, image store, the store of files kept whole
 ├── src/github/            The GitHub board's rules, and GitHub's answers as they are read
 ├── src/emoji/             Unicode's list of emoji, and finding one in it
-├── src/formats/           Readers of Word, Excel and CSV files, and of the zip the first two come in; a PDF's text as a document
+├── src/formats/           Readers of Word, Excel, CSV, XMind, FreeMind and OPML files, and of the zip some come in; OPML written; a PDF's text as a document
 ├── src/transfer.rs        Import and export of files
 ├── src/legacy.rs          One-time import of the original app's library
 ├── src/changes.rs         Change feed that keeps every window current
@@ -187,6 +218,7 @@ macos/                     The Mac app (Swift)
 ├── Sources/HeraclesCore/  Generated bindings to the core
 ├── Sources/HeraclesApp/   Model, sidebar, panes, board, the PDF pane
 │   ├── Whiteboard/        The whiteboard: the board as a value, its canvas, its cards
+│   ├── MindMap/           The mind map: the map as a value, its layout, its canvas, the text view a title is typed in
 │   ├── Editor/            The block editor: document model, text views, page
 │   ├── Emoji/             The panel emoji are chosen from
 │   └── GitHub/            The GitHub board: sign-in, client, model, views
@@ -208,7 +240,7 @@ The app keeps everything in `~/Library/Application Support/Heracles/`:
 
 Two more files sit beside `heracles.db`: `heracles.db-wal`, the log SQLite writes each change to first, and `heracles.db-shm`. They are part of the database. To copy a library or back it up, quit the app and copy the whole folder. Through 0.6.0 the log is folded into `heracles.db` only once it has grown to about 4 MB, so a small library can sit in the log for weeks, and a copy of `heracles.db` alone would be empty. A later version folds the log in and empties it when it quits and when it opens a library.
 
-A version of Heracles with PDFs and whiteboards brings the library's format forward the first time it opens it. Nothing in it is altered, and a version from before will no longer open it: it says the library was written by a newer version.
+A version of Heracles with PDFs and whiteboards brings the library's format forward the first time it opens it. Nothing in it is altered, and a version from before will no longer open it: it says the library was written by a newer version. The version with mind maps, not in a release yet, moves the format forward once more, in the same way: a library it has opened is refused by 0.6.0 and every version before.
 
 The original Heracles app (version 0.1) kept its library in the same folder, in `heracles.sqlite`. The first time the app starts and finds that file, it backs it up, reads the backup, and copies the library into `heracles.db`. The old file is never changed.
 

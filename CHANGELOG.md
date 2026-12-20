@@ -9,7 +9,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Not in a release yet.
 
+### Added
+
+- **Mind maps.** A new kind of note, **File ▸ New Mind Map**, that opens
+  with its centre ready to type. Type a topic, Tab for a child, Return
+  for the next one, and the map arranges itself. The arrow keys go from
+  topic to topic, and a branch is dragged to a new place, with the map
+  showing where it will land before it is let go.
+- **What a topic carries**, from one menu opened with `/`, which is also
+  the right-click menu, the bar and the **Mind Map** menu: a checkbox, emoji
+  markers, labels, one of nine colours, a link, a picture, and a note
+  typed with the editor a page has.
+- **Relationships, boundaries and summaries.** An arrow from one topic to
+  another with words on it (**Mind Map ▸ Relationship**, ⌘L), a frame
+  round a group of siblings, and a bracket over several with a topic of
+  its own.
+- **Seven shapes and five looks.** Mind Map, Tree to the Right and to the
+  Left, Org Chart, List, Timeline and Fishbone, for the whole map or one
+  branch; Classic, Boxes, Soft, Bold and Ink, in light and dark. Each
+  main branch has a colour of its own.
+- **The same map as an outline** (**View ▸ as Outline**, ⇧⌘O), **Find in
+  Mind Map…**, folding, and **Show Branch Only**.
+- **A page made into a map and a map into a page**, from the Note menu.
+  A list pasted on a map becomes topics, and a note dragged from the
+  sidebar becomes a topic that opens it.
+- **XMind, FreeMind and OPML files come in as mind maps**, from **File ▸
+  Import…** or dropped on the sidebar. An XMind file of several sheets
+  becomes a section holding a map for each.
+- **A map goes out** as a PDF, a picture, OPML or Markdown.
+- **Search finds a map** by the words on it.
+- `--snapshot` also draws a map in each shape and look, in the dark, as
+  an outline and being typed in, and the self-test and the window check
+  each make a map and type in it.
+
 ### Changed
+
+- **The library's format moves forward again**, to a fifth schema, which
+  adds a table for mind maps and alters nothing that was there. A
+  library this version has opened is refused by 0.6.0 and every version
+  before it, which say it was written by a newer version. The Windows
+  app cannot open such a library either, until it takes this core and
+  has a canvas for mind maps of its own.
 
 - **The library is whole in `heracles.db` when the app is not running.**
   SQLite writes each change to a log beside the database,

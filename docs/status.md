@@ -1,12 +1,16 @@
 # Status
 
-Updated 2026-12-13. What is built, the choices behind it, what is missing
+Updated 2026-12-19. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-**Not published yet:** the library's log is folded into its database
-file when the app quits and when a library is opened, built on
-2026-12-13 after 0.6.0 went out. See
-[The database file](#the-database-file). Everything else here is as
+**Not published yet:** two things built after 0.6.0 went out. The
+library's log is folded into its database file when the app quits and
+when a library is opened, built on 2026-12-13: see
+[The database file](#the-database-file). And mind maps, built from
+2026-12-18 to 2026-12-19 on the branch `mind-maps`: see
+[Mind maps](#mind-maps). **Mind maps move the library's format forward
+again** (a fifth schema), so a library this build has opened is refused
+by 0.6.0 and everything before it. Everything else here is as
 published.
 
 Version 0.6.0, build 12, is the version this describes. It was published
@@ -68,7 +72,7 @@ across a library that it left behind.
 
 ## Built
 
-**The core** (`core/`, Rust, 570 tests via `cargo test`):
+**The core** (`core/`, Rust, 670 tests via `cargo test`):
 
 - SQLite schema with foreign keys, `ON DELETE CASCADE`, WAL, and one write
   transaction per user action. `CHECK` constraints hold the invariants:
@@ -105,9 +109,13 @@ across a library that it left behind.
 - Which notes are whiteboards. A board's things are its document, so
   the core knows nothing else of one. See
   [The whiteboard](#the-whiteboard) below.
+- Which notes are mind maps, a map as values, a page made into a map and
+  a map into a page, readers of XMind, FreeMind and OPML files, and OPML
+  and Markdown written from a map. Not published yet. See
+  [Mind maps](#mind-maps) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 951 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 1,360 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -144,6 +152,10 @@ and `macos/window-check.sh`):
   editor every page has, sticky notes, links to notes, shapes, arrows
   that stay joined, and a pen. See
   [The whiteboard](#the-whiteboard) below.
+- Mind maps: a map typed from the keyboard that arranges itself, in
+  seven shapes and five looks, with what a topic carries, relationships,
+  boundaries and summaries, an outline, and export as a PDF and a
+  picture. Not published yet. See [Mind maps](#mind-maps) below.
 - Quick Open (⌘K), and a menu bar with a Format menu.
 - A panel of every emoji the Mac can draw, for a note's icon, a callout's
   icon and the text. See [Emoji](#emoji) below.
@@ -210,6 +222,14 @@ design keeps it from happening.
 | An arrow is left pointing at nothing, or at the wrong thing | An end names the thing it is joined to, and where it meets that thing's edge is worked out each time it is drawn. Deleting a thing makes the ends joined to it points where they were. A copy of two joined things and their arrow is joined to the copies, and a copy of the arrow alone has points. Tested. |
 | A whiteboard an older version opens and harms | It cannot open the library: the schema has a fourth version, and 0.5.4 and earlier refuse it. Nothing that was in the library is altered, tested against a library made by each earlier schema. |
 | Something on a board this version does not know | It is kept as it is, drawn as nothing, and written back where it was in the order. Tested. |
+| A stray drag or key moves or loses a branch on a mind map without showing it would | While a branch is dragged the map shows where it will land: the topic outlined, a line at the gap, or a ghost floating. A branch is never dropped inside itself, and the centre is not dragged. Delete with the caret in a title never deletes the topic, a letter with nothing selected does nothing, and Return while an input method is composing only confirms it. Tested, with the events a drag and a key make put to the real canvas. Not tried with a real mouse. |
+| A mind map shown in a web view | The canvas draws every topic itself, and one text view is moved to the title being typed in. There is no web view and no script. |
+| Work lost on a mind map | A title being typed and a topic's note are in the map at every keystroke. The map is saved a third of a second after the last change, when its pane closes and when the app quits. A map saved in another window is read in without the caret leaving its title, and before a view of a map is worked on every other view hands over what it holds. A hundred steps can be undone. Tested, with the caret in a title while the map is saved, read in from elsewhere, its topic deleted elsewhere, the note trashed, the pane closed, the app quitting, Undo chosen, and the look or the shape changed. |
+| A mind map gets slow at a few hundred topics | Titles are measured once and remembered, and only what changed is drawn again. Measured at 2,000 topics: a letter typed lays the map out again in 4.1 ms and a save takes 9 ms, built for release. See [Mind maps](#mind-maps). |
+| A deep mind map cannot be saved | Its topics lie side by side in its document, each naming its parent, so the document is three levels deep however deep the map is. A map is at most 100 topics deep, held where a map is read, and nothing recurses over a file's own nesting. Tested with chains 5,000 deep, in the app and in each reader. |
+| A relationship, a boundary or a summary on a mind map left pointing at nothing, or at the wrong topics | After every change they are made whole again: a relationship with an end gone is removed, a boundary or a summary keeps only the siblings it still holds, and a summary with none left becomes an ordinary topic, so nothing typed is lost to a move. A copy takes what lies wholly inside it. Tested through a move, a copy, a delete and the step undone. |
+| An XMind file crashes the app, or comes in with its topics in another order | It is read by the core's readers of zip and XML, its nesting counted before it is read, without opening anything outside it or reaching the network. A file of more than 20,000 topics is cut there and says so. Tested with a million open brackets, topics 5,000 deep, 30,000 topics, links to nowhere and pictures that are not there; the order of topics is checked in each reader. Three real XMind files were read by hand; later ones were not. |
+| A library with mind maps that an older version opens and harms | It cannot open it: the schema has a fifth version, and 0.6.0 and earlier refuse it. Nothing in the library is altered by the fifth version, tested against a library made by the fourth. |
 | The library sits in a file that looks like one to throw away | SQLite's log, `heracles.db-wal`, is folded into `heracles.db` and emptied as the app quits and when a library is opened, so with the app closed the database file is the whole library. Tested, by opening a copy of that file alone. Not in a release yet, and through 0.6.0 it is not so: see [The database file](#the-database-file). |
 
 ## The native editor
@@ -950,6 +970,14 @@ Left as they are, each small, and each the owner's to ask for:
   page.
 - No test has the caret in a card when the note is trashed, the pane
   closed or the app quit. The reviewer's probes saw each of them save.
+- **The bar's commands do not hand over between two views of one
+  board.** Found on 2026-12-19 while the mind map was built, and not
+  changed. A command from the bar or the Whiteboard menu (a colour for
+  what is selected, say) does not first have the other views of the
+  board save, as taking the keyboard does. So a change made from the bar
+  within a third of a second of a change in another pane showing the same
+  board can lose that pane's unsaved change. A mind map's bar does hand
+  over.
 
 Where it stops short of the design:
 
@@ -960,6 +988,162 @@ Where it stops short of the design:
 - **Command with the scroll wheel** is tested through the call the
   wheel makes, and a pinch not at all: neither event can be made for a
   window that is off the screen.
+
+## Mind maps
+
+Built from `docs/superpowers/specs/2026-12-18-mind-maps-design.md` on
+2026-12-18 and 2026-12-19, on the branch `mind-maps`. Not published
+yet. The owner asked for mind mapping "rich and fully featured similar
+to xmind, but far more intuitive", was shown it as a sketch and ten
+lines, and answered "proceed". They did not say what in XMind gets in
+their way, so "more intuitive" was read by the designer as five rules:
+three keys make a map (type, Tab, Return), nothing is placed by hand and
+a drag shows where it lands, no panels and no modes (one menu at the
+topic, opened with `/`), what Heracles already taught, and things stay
+where they were put. That reading is the first thing for the owner to
+correct.
+
+- **A mind map is a page underneath**, with a row in a table of its own,
+  `mind_maps`. **The library has a fifth schema**, which adds that table
+  and alters nothing. A library this build has opened is refused by
+  0.6.0 and everything before it.
+- **A map's topics lie side by side in its document**, each naming its
+  parent, so the document is three levels deep however deep the map is.
+  Saving, the revision that keeps two windows in step, search, the
+  record of pictures used and duplicating are the ones a page has.
+- **The core knows a map's shape**, because it makes a page into a map
+  and a map into a page, reads XMind, FreeMind and OPML files, and
+  writes OPML and Markdown. The app draws and edits it.
+- **The canvas draws every topic itself** from a layout worked out in
+  plain Swift, and one text view is moved to the title with the caret.
+  Pan and zoom are the whiteboard's, taken out of it into a part both
+  use.
+- **Seven shapes** for the whole map or one branch: a map on both sides,
+  a tree to the right or the left, an org chart, a list, a timeline and a
+  fishbone. **Five looks**: Classic, Boxes, Soft, Bold and Ink, each in
+  the Mac's own colours, light and dark. **An outline** of the same map,
+  with a list's keys.
+- **What a topic carries**, from the `/` menu, the right-click menu, the
+  bar and the Mind Map menu: a checkbox, emoji markers, labels, one of
+  the nine colours, a link, a picture, and a note that is the editor a
+  page has. **Between topics**: relationships, boundaries and summaries.
+- **In and out**: Note ▸ Make a Mind Map of This Page and Make a Page of
+  This Mind Map; File ▸ Import… takes `.xmind`, `.mm` and `.opml`; File ▸
+  Export Mind Map as PDF…, PNG… and OPML…; Export as Markdown… writes
+  the page a map would make. Search finds a map by its titles, labels,
+  notes and the words on relationships and boundaries.
+
+**The calls made in building it that the owner did not make.** Each is
+written as a rule in the design. Any can be overturned.
+
+- The PDF of a map is drawn in the light colours, with no paper behind
+  it, whatever the Mac is set to. Its picture (PNG) follows the Mac,
+  light or dark, on its paper. A whiteboard's PDF, by contrast, is dark
+  on a dark Mac.
+- A main topic gets a colour of its own when it is made: the first of the
+  nine that the fewest of its siblings have. It keeps it when branches
+  are reordered, and a main topic dragged under another branch keeps its
+  own colour until Colour ▸ None is chosen for it.
+- A map made from a file, or from a page, is given branch colours the
+  file did not have, by the same rule. A summary's topic gets none.
+- A relationship takes its own curve straight from one topic to the
+  other and can cross other topics: it is not routed round them. Its
+  words go at the place along it nearest the middle where they cover no
+  topic and no fold dot, and at the middle if there is none.
+- While the find field has the keyboard, what is typed, Return, Delete,
+  Tab, the arrows, Escape and Command-Z are the field's, and the menus
+  and their Command keys still act on the map.
+- A topic's note opens as a sheet under it, and closes at Escape or a
+  click anywhere else: on the map, in the sidebar, in another pane.
+  Another app coming forward closes nothing.
+- An XMind file of several sheets becomes a section named for the file,
+  holding a map for each sheet. One sheet becomes one map.
+- A note read from an XMind file holds no picture: a picture in a note
+  could name an address on the web, which the app would fetch each time
+  the note was shown.
+- XMind's markers become emoji where one says the same, and a marker
+  with no likeness is left out. A task done becomes a ticked checkbox.
+- A map XMind drew clockwise has its left side read from the top here.
+- A new main topic goes to the side of the map with less on it, and
+  stays there until it is dragged across.
+- A topic just made and given nothing is taken away when the caret
+  leaves it. A checkbox or a colour alone is nothing.
+- A boundary or a summary always holds a run of siblings on one side;
+  made of topics with others between, it takes those in. A summary whose
+  topics have all gone becomes an ordinary topic, with everything under
+  it, and is not deleted.
+- A map made and not yet named takes the name of its centre the first
+  time that is typed, and after that the two are separate. A new map
+  opens with its centre in the middle of the pane and the caret in it.
+- Link… takes an address, or a link to a note copied with Copy Link. It
+  does not find notes by name, because a page's link does not.
+- A map is at most 100 topics deep; a key that would go deeper does
+  nothing. An import stops at 20,000 topics, and says so in a floating
+  topic.
+- Command-D is the map's while a map has the keyboard, and Command-F is
+  Find in Mind Map's, by the rule a whiteboard set for Command-D.
+- Where the reader was, the scroll, the zoom and which view, is kept for
+  each map in each window while the app runs, and not between runs.
+  Nothing is stored about which view a map was last seen in.
+- Text under about four points on the screen is drawn as a bar.
+- A boundary's title longer than the boundary is cut short with an
+  ellipsis.
+
+**Measured** at 2,000 topics eight deep with titles of one to six words,
+made in memory the same each run, by `MindMapLimitTests` (the test's
+own comment has the command to run it built for release). On this Mac, built for
+release, then built for testing:
+
+| What | For release | For testing |
+|---|---|---|
+| Open (read, measure every title, lay out) | 72.8 ms | 96.9 ms |
+| Lay out again, every title remembered | 3.6 ms | 16.0 ms |
+| Type a letter (measure it, lay out again) | 4.1 ms | 17.1 ms |
+| Type a letter and write the map | 11.1 ms | 27.1 ms |
+| Save: write the map | 6.8 ms | 10.1 ms |
+| Save: the core keeps it | 2.2 ms | 2.1 ms |
+| Save in all | 9.0 ms | 12.2 ms |
+| Draw what is in view at true size | 1.3 ms | 2.1 ms |
+
+The map is 301 KB as stored. The design's aims were a save under 50 ms
+and a letter under a frame (16 ms), and built for release both are met.
+The test holds each to a second, so that it fails only when something
+has collapsed, not when the machine is busy. Nothing stops a map growing
+past 2,000 topics, and no bigger map was measured.
+
+**Found on the way, in the last task:**
+
+- **A new map did not open with the caret in its centre**, as the design
+  says. The window check found it. The model now marks a map just made,
+  and the first pane to show it puts the caret there, taking the
+  keyboard once its canvas is in a window.
+- **A relationship's words sat over a topic between its ends**, seen in
+  an exported map, and then in the snapshot over a folded topic's count.
+  One rule now places them, used by the drawing, the click on the words
+  and the text view that types them. While the words are typed, the
+  place they had when the caret arrived is kept until it leaves, so the
+  text view does not jump from under the caret.
+- **The menu bar's keys for a map cannot be read by the window check.**
+  The menu bar follows the key window, and the check's copy of the app is
+  never the active app, so it has none. The Mind Map menu's keys come
+  from one rule, which the window check and a test read instead.
+
+**The pictures.** `--snapshot` draws a map of 29 topics with one of
+everything in each of the seven shapes, in each of the five looks, in the
+dark, as an outline, and with the caret in a title and the `/` menu open.
+All fifteen were looked at on 2026-12-19. Left as they are:
+
+- A boundary's title longer than the boundary is cut short ("Wear on the
+  d…").
+- In an org chart, the lines down to the topics inside a boundary cross
+  the boundary's title.
+- A relationship is drawn over the topics and lines it crosses, so its
+  dashes run across a main topic's title in the sample (most plainly in
+  Bold, white on red).
+- A floating topic keeps its place when the shape changes, and in Tree
+  to the Right it lies over a boundary and a topic of the map.
+- In Ink a ticked checkbox keeps the accent colour, and pictures and
+  emoji keep theirs.
 
 ## The database file
 
@@ -1160,6 +1344,12 @@ Left as they are, on purpose:
   one kind and the library's fourth schema. A board is its document,
   which that app's core already keeps whole, so what it needs is a
   canvas of its own. Until then a board is a note it cannot open.
+- **The Windows app has no mind maps.** Not published yet. The core's
+  half is the table, the kind, the map as a document, the two
+  conversions to and from a page, the three readers and the library's
+  fifth schema. To show and edit a map that app needs a canvas of its
+  own. Until then a map is a note it cannot open, in a library it cannot
+  open.
 - **The Windows app has no PDFs.** The core's half, the file store and
   the library's third schema, depends on nothing of this app. To show
   PDFs the Windows app needs a reader of its own for the text and a view
@@ -1259,6 +1449,19 @@ repository's notes.
   block in a card, the place on a board kept between runs, and cards
   out of view going without an editor so that a big board opens
   quickly.
+- On a mind map, each of them something XMind has: showing a map as
+  slides, and a mode that hides everything but the map; the matrix, the
+  table of a tree, the brace map, a timeline that runs down and an org
+  chart that grows upward; equations, audio notes and files attached to
+  a topic; writing `.xmind` or FreeMind files; a place of one's own for
+  an attached topic, a width of one's own for a topic, a size of one's
+  own for a picture, and a relationship bent by hand; a font, a shape or
+  a line style for one topic, and a look of one's own making; numbering,
+  dates and people on a task, progress worked out from the topics under
+  one, and comments; more than one map in a note; showing only the
+  topics with a marker or a label; a link that opens a map at one topic,
+  and opening a map from a search at the topic the words are on;
+  printing, and working on a map with someone else.
 
 Further off, from the app's first goals: sync between Macs, a calendar
 integration, notifications to chat, and a command palette for actions as
@@ -1273,6 +1476,48 @@ they had typed and underlined. So the app has been used by hand, by its
 owner. Which of the items below that covers was not said, and each is left
 as it was written.
 
+- **Mind maps were checked by tests, by pictures and in the running app,
+  and not by hand. Nothing here was done with a real mouse or
+  trackpad.** Not published yet. The core's half has 97 tests: the kind
+  in the store, the map as a document and the two conversions, and the
+  three readers and OPML written. The app's half has 416: the map as a
+  value and every edit, the layout in every shape, the geometry, and the
+  canvas, its keys, its typing, its menus, its note sheet, the clipboard
+  and drops, the outline and Find, the coordinator, the menus and
+  export, and the size measured. Every pointer test puts events to the
+  views, in a window nobody sees: a press, a drag and a letting go put to
+  the controller as places on the map, and one test that puts real mouse
+  events to the canvas. `--self-test` in the built app makes a map,
+  types a centre and two topics with Tab and Return through the real text
+  view, ticks a checkbox with a click, and checks the save, search, the
+  name, Undo and the PDF (54 checks in all, with everything else it checks). `macos/window-check.sh`
+  (144 checks in all) reads the File, Edit and Mind Map menus off the real menu
+  bar, makes a map through the window's own workspace, sees it open with
+  its centre in the middle at true size and the caret in it, types in
+  it, sees it saved, found and named, and goes to the outline and back.
+  The menu bar's keys with a map in front are read from the rule the
+  menus follow, not off the menu bar: see [Mind maps](#mind-maps).
+  `--snapshot` drew fifteen pictures of a map, and all were looked at.
+  What they showed and was left: a boundary's title longer than the
+  boundary cut short; in an org chart, lines crossing a boundary's
+  title; a relationship's dashes drawn over the topics it crosses; a
+  floating topic lying over the map in Tree to the Right; and in Ink, a
+  ticked checkbox, pictures and emoji in colour. Never done: a click,
+  drag, double-click, right-click or Option-drag with a real mouse; a
+  pinch, or Command with a real scroll wheel; Space held to pan; whether
+  a drag feels right and the place a branch will land is easy to read;
+  a note dragged out of the real sidebar, or a picture out of the Finder,
+  onto a map; the bar's buttons and the menus' items pressed, or seen
+  enabled; an input method composing in a title, by hand; right-to-left
+  text, which was not looked at; VoiceOver; an exported PDF, picture or
+  OPML file opened in another app; macOS 14 or 15; an Intel Mac; a map
+  bigger than the one measured. No file written by XMind's own app later
+  than the three tried by hand (from 2018, 2019 and 2026, public samples
+  fetched on 2026-12-18 and not kept) was read, no file written by
+  FreeMind itself was tried, and the OPML and Freeplane readers were
+  tried on three files each. Whether it is more intuitive than XMind is
+  the owner's to say. The tests and the pictures were run on a build for
+  this Mac's processor only.
 - **The whiteboard was checked by tests, by pictures and in the running
   app, and not by hand. Nobody has drawn on one with a mouse.** The
   core's half has 8 tests of its own and the schema's. The app's half

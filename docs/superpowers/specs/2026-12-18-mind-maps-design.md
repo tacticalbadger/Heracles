@@ -458,7 +458,9 @@ things.
   Relationship**, Command-L: with two topics selected it joins the
   first to the second. With one or none the pointer draws a line: drag
   from a topic to another. A double-click on the arrow types its words.
-  It is routed by the map and follows its topics. Deleting either topic
+  It is routed by the map and follows its topics. Its words sit on the
+  curve at the place nearest its middle where they cover no topic, and
+  at its middle if there is no such place. Deleting either topic
   deletes it. While either end is folded out of sight it is not drawn.
 - **A boundary** is a rounded frame with a wash of colour round one or
   more sibling topics and everything under them, with a title if one is

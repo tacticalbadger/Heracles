@@ -386,11 +386,13 @@ struct MapDrawing {
     }
 
     /// `ink` is the text's colour on a solid fill, which the edge follows.
+    /// In a look with no colour (Ink) a ticked box is the text's colour,
+    /// with the tick in the paper's.
     private func drawCheckbox(done: Bool, in rect: CGRect, ink: NSColor?) {
         let square = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: 3.5, yRadius: 3.5)
         square.lineWidth = 1.2
         if done {
-            NSColor.controlAccentColor.setFill()
+            (look.usesColor ? NSColor.controlAccentColor : NSColor.labelColor).setFill()
             square.fill()
             if let ink {
                 ink.setStroke()
@@ -403,7 +405,7 @@ struct MapDrawing {
             tick.lineWidth = 1.8
             tick.lineCapStyle = .round
             tick.lineJoinStyle = .round
-            NSColor.white.setStroke()
+            (look.usesColor ? NSColor.white : NSColor.textBackgroundColor).setStroke()
             tick.stroke()
         } else {
             (ink?.withAlphaComponent(0.85) ?? NSColor.secondaryLabelColor).setStroke()

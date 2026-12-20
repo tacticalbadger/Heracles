@@ -241,6 +241,35 @@ struct MindMapCanvasTests {
         }
     }
 
+    @Test func inInkATickedCheckboxHasNoColour() throws {
+        let harness = MapHarness()
+        let map = harness.map
+        /// How far from grey the ticked box of `a2` is drawn, beside its
+        /// tick: the largest gap between two of its colour's parts.
+        func colourfulness(outline: Bool) throws -> CGFloat {
+            map.setOutline(outline)
+            let box = try #require(map.box(of: "a2")?.checkbox)
+            let frame = harness.frame("a2")
+            let rect = box.offsetBy(dx: frame.minX, dy: frame.minY)
+            let rep = try #require(map.canvas.bitmapImageRepForCachingDisplay(in: rect))
+            map.canvas.cacheDisplay(in: rect, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / rect.width
+            // Below the tick, in the middle: the fill alone.
+            let colour = try #require(rep.colorAt(x: Int(rect.width * 0.5 * scale), y: Int(rect.height * 0.85 * scale))?
+                .usingColorSpace(.sRGB))
+            let parts = [colour.redComponent, colour.greenComponent, colour.blueComponent]
+            return (parts.max() ?? 0) - (parts.min() ?? 0)
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            harness.window.appearance = NSAppearance(named: appearance)
+            #expect(map.load(json: tripMap(look: .classic)))
+            #expect(try colourfulness(outline: false) > 0.3, "\(appearance.rawValue): the accent colour in Classic")
+            #expect(map.load(json: tripMap(look: .ink)))
+            #expect(try colourfulness(outline: false) < 0.05, "\(appearance.rawValue): grey in Ink")
+            #expect(try colourfulness(outline: true) < 0.05, "\(appearance.rawValue): and in its outline")
+        }
+    }
+
     /// Not a check: pictures of every look and of some shapes, in light and
     /// dark, for a person to look at, written only when
     /// `HERACLES_MAP_PICTURES` names a folder.

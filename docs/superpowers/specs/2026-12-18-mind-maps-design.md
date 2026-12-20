@@ -407,11 +407,22 @@ With the caret in a title:
 - **A double-click on empty canvas** makes a floating topic there, ready
   to type.
 
+- **What is selected is what is shown.** A topic folded out of sight,
+  left out of a branch shown alone, or taken away is not selected: its
+  nearest ancestor that shows is, in its place. A boundary that is not
+  drawn and a relationship without both ends showing are not selected.
+  So no key acts on what cannot be seen.
+- **A command aimed at a topic that has gone does nothing.** A topic
+  just made and given nothing goes when the caret leaves it. A command
+  chosen then, from a menu or the bar, that would act on what is
+  selected does not go on to act on the topic before it.
+
 ## What a topic carries
 
 The menu opened with `/` lists these, and typing after the `/` narrows
-the list, as in a page. The right-click menu and the bar hold the same
-things.
+the list, as in a page. The right-click menu holds the same things. The
+bar holds the commonest: a checkbox, a marker, a note, a colour, the
+shape and the look.
 
 | Item | What it does |
 |---|---|
@@ -460,7 +471,9 @@ things.
   from a topic to another. A double-click on the arrow types its words.
   It is routed by the map and follows its topics: of a few curves
   between the two, the map takes the one that crosses the fewest other
-  topics, and the plain bowed curve when nothing is in the way. Its
+  topics, and the plain bowed curve when nothing is in the way. A map
+  with more than two hundred relationships showing gives each the plain
+  curve, so that a file made to be slow is not. Its
   words sit on the curve at the place nearest its middle where they
   cover no topic, and at its middle if there is no such place. Deleting either topic
   deletes it. While either end is folded out of sight it is not drawn.
@@ -665,6 +678,13 @@ What comes across from a file:
   over what it holds. Handing over settles first what that view has
   open: a note, a panel, and a new topic held behind either. So nothing
   a view settles late is saved over what another has done since.
+  Typing is one of the things done: a letter typed in a title or a
+  note, and an undo there, make every other view hand over first.
+- **A title or a note being typed gives way to a later change of it
+  made in another view.** A view reads another's change only when it
+  has nothing unsaved, so a different title there is the other view's
+  later one, and it is shown. Only what is in the text and not yet in
+  this view's map, a keystroke on its way, is kept over it.
 - **Every change is a step that can be undone**, a hundred of them.
   While the caret is in a title or a note, Command-Z undoes the typing
   there first, and then goes on to the map. Steps are dropped when

@@ -223,6 +223,73 @@ struct MindMapViewsTests {
         #expect(abs(text.frame.minX - rect.minX) < 0.5 && abs(text.frame.minY - rect.minY) < 0.5)
     }
 
+    @Test func aBoundaryAndARelationshipAreNotSelectedInTheOutline() throws {
+        let harness = MapHarness(tripMap())
+        defer { harness.window.close() }
+        let map = harness.map
+        map.select(["bb", "r"])
+        #expect(map.selection == ["bb", "r"])
+        map.perform(.outline(true))
+        #expect(map.selection.isEmpty, "the outline draws neither, so neither is selected")
+        let before = map.document
+        let used = harness.key(51, "\u{7F}")
+        #expect(!used && map.document == before, "and Delete does nothing")
+        #expect(!map.canPerform(.delete) && !map.canUndo)
+        // Nor can either be selected there.
+        map.select(["bb", "r", "a"])
+        #expect(map.selection == ["a"])
+        map.perform(.outline(false))
+        #expect(map.selection == ["a"])
+        // On the map, a relationship is selected only while both its ends show.
+        map.select(["r"])
+        map.change { $0.setFolded(["a"], true) }
+        #expect(map.layout.frames["a1"] == nil && map.selection.isEmpty)
+    }
+
+    @Test func theOutlineEndsTheTypingOfARelationshipsWordsAndABoundarysTitle() throws {
+        for id in ["r", "bb"] {
+            let harness = MapHarness(tripMap())
+            defer { harness.window.close() }
+            let map = harness.map
+            map.select([id])
+            harness.key(36, "\r", .command)
+            #expect(map.typing == id && !map.textView.isHidden, "\(id)")
+            harness.type(" soon")
+            // The outline draws no relationship and no boundary: there is
+            // nowhere for the caret to be.
+            map.perform(.outline(true))
+            #expect(map.typing == nil && map.textView.isHidden, "\(id): the typing ends, and no text is left over the outline")
+            #expect(harness.window.firstResponder === map.canvas, "\(id)")
+            #expect(map.selection.isEmpty, "\(id)")
+            let title = id == "r" ? map.document.relations.first?.title : map.document.boundaries.first?.title
+            #expect(title.map(MindMapDocument.plainText) == (id == "r" ? "then soon" : "Later soon"), "\(id): what was typed is kept")
+            map.undo()
+            let undone = id == "r" ? map.document.relations.first?.title : map.document.boundaries.first?.title
+            #expect(undone.map(MindMapDocument.plainText) == (id == "r" ? "then" : "Later") && !map.canUndo, "\(id): as one step")
+        }
+    }
+
+    @Test func aRefreshThatFoldsAwayTheTopicBeingTypedInEndsTheTyping() throws {
+        let harness = MapHarness(nestedMap)
+        defer { harness.window.close() }
+        let map = harness.map
+        map.select(["a11"])
+        harness.key(36, "\r", .command)
+        harness.type("x")
+        // Another view's map: it has what was typed, and has folded `a`.
+        var theirs = map.document
+        theirs.setFolded(["a"], true)
+        map.refresh(json: theirs.json)
+        #expect(map.layout.frames["a11"] == nil)
+        #expect(map.typing == nil && map.textView.isHidden, "the typing ends: its title no longer shows")
+        #expect(harness.window.firstResponder === map.canvas)
+        #expect(map.selection == ["a"], "and its nearest ancestor that shows is selected")
+        #expect(harness.title("a11") == "a11x", "what was typed is kept")
+        // A letter typed then is not typed into what cannot be seen.
+        harness.key(7, "y")
+        #expect(harness.title("a11") == "a11x" && harness.title("a") == "y")
+    }
+
     @Test func theOutlineDoesNotZoom() {
         let harness = MapHarness(tripMap())
         let map = harness.map

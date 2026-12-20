@@ -12,8 +12,12 @@ extension MindMapController {
         // what it holds before the key finds what is selected.
         othersHandOver()
         // A key on the canvas settles a note or a panel still open, whatever it does.
+        let aimed = selection
         closeNote()
         settlePanel()
+        // A key pressed for a topic that settling took away is not pressed
+        // for the topic before it.
+        if hasGone(aimed) { return true }
         // With the caret in a title every key is the text view's.
         guard typing == nil else { return false }
         // The menu opened with `/` takes the keys it knows first.
@@ -226,6 +230,28 @@ extension MindMapController {
         id != document.rootID && !(document.childOrder[id] ?? []).isEmpty
     }
 
+    /// Whether settling what was open took away something that was
+    /// selected: a topic just made and given nothing, which goes when its
+    /// note, its panel or its typing is settled.
+    func hasGone(_ aimed: Set<String>) -> Bool {
+        aimed.contains { !isInDocument($0) }
+    }
+
+    /// Whether a command acts on what is selected. The rest are the view's
+    /// and the whole map's: the zooms, the outline, Find, the look, Fold
+    /// All and Unfold All, Select All, Show Whole Map, Undo and Redo, and
+    /// the exports. A shape is the selected topic's whenever anything is
+    /// selected.
+    func actsOnSelection(_ command: MapCommand) -> Bool {
+        switch command {
+        case .zoomIn, .zoomOut, .actualSize, .zoomToFit, .outline, .find, .look, .foldAll, .unfoldAll, .selectAll,
+             .showWholeMap, .undo, .redo, .exportPDF, .exportPNG, .exportOPML:
+            return false
+        default:
+            return true
+        }
+    }
+
     func perform(_ command: MapCommand) {
         // Whatever the route, a key, the bar, a menu, every other view of
         // the map hands over what it holds before this one is changed: a
@@ -236,10 +262,17 @@ extension MindMapController {
         // listed was for the map as it was. The menu closes before it
         // performs what was chosen.
         closeMenu()
+        // What the command is aimed at: what is selected as it is chosen.
+        let aimed = selection
         // A note or a panel open is settled before the command finds its
         // target: a topic held for either with nothing in it is not one.
         if !keepsNoteOpen(command) { closeNote() }
         settlePanel()
+        // A topic just made and given nothing goes when what held it is
+        // settled, and the topic before it is selected. A command aimed at
+        // the topic that has gone does nothing more: it is not aimed at
+        // the one before it.
+        if actsOnSelection(command), hasGone(aimed) { return }
         guard canPerform(command) else { return }
         // A topic just made and given nothing, kept for its note.
         var held: String?
@@ -264,25 +297,23 @@ extension MindMapController {
             // and goes if the panel gives it nothing.
             closePanel()
             if !holdNewTopicForPanel() { endTyping() }
-            guard canPerform(command) else { return }
         case .note:
             // The sheet takes the keyboard, which ends the typing. A topic
             // just made with nothing in it lives while its note is open, and
             // goes if the note is left empty.
             held = holdNewTopic()
             if held == nil { endTyping() }
-            guard canPerform(command) else {
-                if let held { settleHeldTopic(held) }
-                return
-            }
         default:
             // Everything else is done to the map with no caret in it.
-            let removed = finishTyping(removingEmptyNew: true)
-            // A boundary or a summary of a topic just made with nothing in
-            // it: the topic has gone, and there is nothing to go round.
-            if removed, command == .boundary || command == .summary { return }
-            // Ending it may have taken away an empty topic that was selected.
-            guard canPerform(command) else { return }
+            finishTyping(removingEmptyNew: true)
+        }
+        // Ending the typing takes away a topic just made and left empty,
+        // by the same rule: no panel is opened and nothing is deleted,
+        // folded, copied or put round the topic before it in its place.
+        if actsOnSelection(command), hasGone(aimed) { return }
+        guard canPerform(command) else {
+            if let held { settleHeldTopic(held) }
+            return
         }
         switch command {
         case .addChild:
@@ -373,6 +404,7 @@ extension MindMapController {
     /// into view and put the caret in it. The topic and the first title
     /// typed into it are one step.
     func addTopic(_ make: (inout MindMapDocument) -> String?) {
+        let selected = selection
         beginStep()
         var made: String?
         changeWithinStep { made = make(&$0) }
@@ -383,6 +415,21 @@ extension MindMapController {
         select([id])
         if let frame = layout.frames[id] { viewport.show(frame) }
         beginTyping(id, isNew: true)
+        // A topic that could not be given the caret is one that does not
+        // show. It is not left there, empty and unseen, to be saved: the
+        // map is put back as it was, with what was selected.
+        guard typing != id else { return }
+        if !revertStep() {
+            changeWithinStep { document in
+                // A parent made over a topic leaves that topic where it was.
+                if document.childOrder[id]?.isEmpty == false {
+                    document.removeKeepingChildren([id])
+                } else {
+                    document.remove([id])
+                }
+            }
+        }
+        select(selected)
     }
 
     /// Take away what is selected, and select the topic that was before

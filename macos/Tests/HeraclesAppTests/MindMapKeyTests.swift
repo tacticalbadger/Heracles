@@ -63,6 +63,15 @@ let treeMap = mindMapJSON([
 /// A map just made: a centre `c` with no title, and nothing else.
 var newMap: String { MindMapDocument(newID: { "c" }).json }
 
+/// A centre `c` with three children in a tree to the right: `a`, which
+/// holds `a1`, which holds `a11`, and `a2`; `b`; and `d`. A floating topic
+/// `f` holds `f1`.
+let nestedMap = mindMapJSON([
+    #""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#,
+    #""id": "a11", "parent": "a1""#, #""id": "a2", "parent": "a""#, #""id": "b", "parent": "c""#,
+    #""id": "d", "parent": "c""#, #""id": "f", "x": 300, "y": 300"#, #""id": "f1", "parent": "f""#,
+])
+
 @MainActor
 struct MindMapKeyTests {
     @Test func tabAddsAChildReadyToType() throws {
@@ -307,6 +316,128 @@ struct MindMapKeyTests {
         harness.map.perform(.selectAll)
         #expect(harness.map.selection == Set(harness.map.layout.order))
         #expect(!harness.map.selection.contains("d1"), "folded away")
+    }
+
+    // MARK: What is selected is what is shown
+
+    @Test func foldingAnAncestorOfWhatIsSelectedSelectsTheAncestor() throws {
+        let harness = MapHarness(nestedMap)
+        defer { harness.window.close() }
+        let map = harness.map
+        map.select(["a1"])
+        // The pointer is over `a`, whose fold dot shows, and the dot is clicked.
+        map.hovered = "a"
+        let dot = try #require(map.layout.toggles["a"])
+        harness.click(dot)
+        #expect(map.document.topics["a"]?.folded == true && map.layout.frames["a1"] == nil, "a1 is out of sight")
+        #expect(map.selection == ["a"], "and its nearest ancestor that shows is selected in its place")
+        // Delete acts on what the map shows selected and on nothing it does
+        // not: the folded topic, whose dot counts what it holds, as one step.
+        let used = harness.key(51, "\u{7F}")
+        #expect(used)
+        #expect(map.document.topics["a"] == nil && map.document.topics["b"] != nil)
+        map.undo()
+        #expect(map.document.topics["a"] != nil && map.document.topics["a1"] != nil && map.document.topics["a11"] != nil, "one step")
+        #expect(map.selection == ["c"], "what the undo brought back is not selected by it")
+        map.undo()
+        #expect(map.document.topics["a"]?.folded == false && !map.canUndo)
+    }
+
+    @Test func tabAfterFoldAllMakesATopicThatShows() throws {
+        let harness = MapHarness(nestedMap)
+        defer { harness.window.close() }
+        let map = harness.map
+        map.select(["a1"])
+        map.perform(.foldAll)
+        #expect(map.layout.frames["a1"] == nil && map.selection == ["a"])
+        let before = map.document.topics.count
+        harness.key(48, "\t")
+        let made = try #require(map.typing, "the topic made has the caret")
+        #expect(map.document.topics[made]?.parent == "a", "under the topic that showed selected")
+        #expect(map.layout.frames[made] != nil && map.visibleMap.intersects(harness.frame(made)), "and in sight")
+        // A second Tab is the title's, which keeps the topic to hold a child
+        // of its own: nothing is made where it cannot be seen.
+        let again = harness.key(48, "\t")
+        #expect(!again && map.document.topics.count == before + 1)
+        #expect(MindMapDocument(json: map.jsonToSave)?.topics.count == before, "and no empty topic is saved")
+        harness.press(#selector(NSResponder.cancelOperation(_:)))
+        #expect(map.document.topics.count == before && map.selection == ["a"])
+        map.undo()
+        #expect(map.document.topics["a"]?.folded == false && !map.canUndo, "only Fold All is left to undo")
+    }
+
+    @Test func severalHiddenDescendantsOfOneFoldedTopicLeaveItSelectedOnce() throws {
+        let harness = MapHarness(nestedMap)
+        defer { harness.window.close() }
+        let map = harness.map
+        map.select(["a1", "a11", "a2", "b"])
+        map.change { $0.setFolded(["a"], true) }
+        #expect(map.selection == ["a", "b"])
+        #expect(map.selectionInOrder == ["b", "a"], "what stays selected keeps its place, and what takes a place comes after")
+        // Selecting what does not show selects what shows in its place.
+        map.select(["a11"])
+        #expect(map.selection == ["a"])
+        // A floating topic's own are its to stand for.
+        map.change { $0.setFolded(["f"], true) }
+        map.select(["f1", "d"])
+        #expect(map.selection == ["f", "d"])
+        // With a branch shown alone, what is left out has no ancestor that
+        // shows, and is not selected.
+        map.change { $0.unfoldAll() }
+        map.select(["a11", "b", "f1"])
+        map.showBranch("a")
+        #expect(map.selection == ["a11"])
+        map.showBranch("a1")
+        map.select(["a11"])
+        map.showWholeMap()
+        #expect(map.selection == ["a11"])
+    }
+
+    @Test func undoAndRedoLeaveSelectedOnlyWhatShows() throws {
+        let harness = MapHarness(nestedMap)
+        defer { harness.window.close() }
+        let map = harness.map
+        map.change { $0.setFolded(["a"], true) }
+        map.change { $0.setFolded(["a"], false) }
+        map.select(["a1", "a2"])
+        // An undo that folds what was selected out of sight.
+        map.undo()
+        #expect(map.layout.frames["a1"] == nil && map.selection == ["a"])
+        map.redo()
+        #expect(map.selection == ["a"])
+        // An undo that takes away what was selected: its nearest ancestor
+        // that shows is selected in its place.
+        map.select(["b"])
+        harness.key(48, "\t")
+        let made = try #require(map.typing)
+        harness.type("x")
+        harness.press(#selector(NSResponder.cancelOperation(_:)))
+        #expect(map.selection == [made])
+        map.undo()
+        #expect(map.document.topics[made] == nil && map.selection == ["b"])
+        // And a redo that brings it back leaves the selection where it is.
+        map.redo()
+        #expect(map.document.topics[made] != nil && map.selection == ["b"])
+    }
+
+    @Test func aTopicThatCouldNotBeGivenTheCaretIsNotLeftBehind() throws {
+        let harness = MapHarness(nestedMap)
+        defer { harness.window.close() }
+        let map = harness.map
+        map.change { $0.setFolded(["a"], true) }
+        map.select(["b"])
+        let before = map.document
+        let changes = harness.changes
+        // A topic made where it cannot be seen: under one that is folded away.
+        map.addTopic { $0.addChild(of: "a11", newID: { "unseen" }) }
+        #expect(map.typing == nil)
+        #expect(map.document == before, "the map is put back as it was")
+        #expect(map.selection == ["b"], "with what was selected")
+        #expect(MindMapDocument(json: map.jsonToSave) == before)
+        // Nothing of it is left to undo.
+        map.undo()
+        #expect(map.document.topics["a"]?.folded == false, "the step before it is the one undone")
+        #expect(harness.changes > changes)
     }
 
     @Test func theCommandsSayWhenTheyCanBeDone() throws {

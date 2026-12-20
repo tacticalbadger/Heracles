@@ -102,6 +102,11 @@ extension MindMapController {
         closeMenu()
         // The topic whose note was open: a press on its sign only closes it.
         let openNote = noteSheet?.topicID
+        // The ＋ is the selected topic's: whether the press is on it is
+        // asked before anything is settled, of the topic it is beside.
+        let aimed = selection
+        let onPlus = layout.topic(at: point) == nil
+            && plusPoint.map { hypot(point.x - $0.x, point.y - $0.y) <= reach(ofRadius: MapMetrics.standard.plusRadius) } == true
         closeNote()
         settlePanel()
         // Whatever a mouse-up that never came could have left.
@@ -110,6 +115,10 @@ extension MindMapController {
         selectionBox = nil
         relationshipEnd = nil
         endTyping()
+        // A press on the ＋ beside a topic just made and given nothing takes
+        // that topic away, as settling does, and makes no child of the
+        // topic before it.
+        if onPlus, hasGone(aimed) { return }
         if isSpaceDown {
             press = .pan(last: point)
             return
@@ -230,6 +239,9 @@ extension MindMapController {
         }
         select([id])
         beginTyping(id, isNew: true)
+        // As for any topic just made: one that could not be given the
+        // caret does not show, and is not left there.
+        if typing != id, !revertStep() { changeWithinStep { $0.remove([id]) } }
     }
 
     private func beginRelationship(at point: CGPoint) {

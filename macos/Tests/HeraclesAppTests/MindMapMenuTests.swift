@@ -784,13 +784,187 @@ struct MindMapMenuTests {
         return (harness, panels, id)
     }
 
-    @Test func relationshipInATopicWithNothingTakesItAway() throws {
+    @Test func relationshipInATopicWithNothingTakesItAwayAndDrawsNothing() throws {
         // Note keeps it while its sheet is open: `MindMapNoteSheetTests`.
         let (line, _, drawn) = newTopicChoosing("/rel")
         #expect(line.map.document.topics[drawn] == nil)
-        #expect(line.map.isDrawingRelationship)
-        line.map.cancelPointer()
+        // The command was aimed at the topic that has gone: the pointer is
+        // not left drawing a relationship from another.
+        #expect(!line.map.isDrawingRelationship)
+        #expect(line.map.selection == ["b"])
         #expect(line.children("b").isEmpty && !line.map.canUndo)
+    }
+
+    // MARK: A command aimed at a topic that has gone does nothing
+
+    @Test func deleteTopicOnlyChosenWithTheCaretInATopicJustMadeDeletesNothingElse() throws {
+        let harness = MapHarness(nestedMap)
+        defer { harness.window.close() }
+        let map = harness.map
+        map.select(["a1"])
+        map.perform(.addChild)
+        let made = try #require(map.typing)
+        // Delete does nothing in an empty title, so the menu is the next try.
+        map.perform(.deleteTopicOnly)
+        #expect(map.document.topics[made] == nil, "the empty topic goes, as it does when the caret leaves it")
+        #expect(map.document.topics["a1"] != nil && map.document.topics["a11"] != nil, "and the topic before it is not deleted in its place")
+        #expect(harness.children("a1") == ["a11"] && harness.children("a") == ["a1", "a2"])
+        #expect(!map.canUndo, "nothing is left to undo")
+        // The same for Cut. Delete, with the caret in a title, is the
+        // title's own, and is not the map's to do.
+        map.select(["a2"])
+        map.perform(.addChild)
+        let next = try #require(map.typing)
+        #expect(!map.canPerform(.delete))
+        map.perform(.delete)
+        #expect(map.typing == next && map.document.topics["a2"] != nil)
+        map.perform(.cut)
+        #expect(map.typing == nil && map.document.topics[next] == nil)
+        #expect(map.document.topics["a2"] != nil && harness.children("a2").isEmpty)
+    }
+
+    @Test func aCommandForTheSelectionChosenWithATopicJustMadeSelectedDoesNothingMore() throws {
+        let commands: [MapCommand] = [.duplicate, .addParent, .showBranchOnly, .copy, .cut, .addChild, .addSibling, .moveUp, .boundary, .summary, .paste]
+        for command in commands {
+            let harness = MapHarness(nestedMap)
+            defer { harness.window.close() }
+            let map = harness.map
+            // Something to paste, so that Paste could act.
+            map.select(["b"])
+            map.perform(.copy)
+            let copied = map.pasteboard.changeCount
+            let before = map.document
+            // A sibling made after `a2`, with the caret in it and nothing typed.
+            map.select(["a2"])
+            map.perform(.addSibling)
+            let made = try #require(map.typing)
+            #expect(map.canPerform(command), "\(command.name) can be chosen")
+            map.perform(command)
+            #expect(map.document.topics[made] == nil, "\(command.name): the empty topic goes, as when the caret leaves it")
+            #expect(map.document == before, "\(command.name): and the topic before it is left as it was")
+            #expect(map.typing == nil && map.branch == nil && !map.canUndo, "\(command.name)")
+            #expect(map.selection == ["a2"], "\(command.name): the topic before it is selected, as at Escape")
+            #expect(map.pasteboard.changeCount == copied, "\(command.name): nothing is copied")
+        }
+        // Fold cannot be chosen for a topic with nothing under it: it does
+        // nothing at all, and the caret stays where it is.
+        let harness = MapHarness(nestedMap)
+        defer { harness.window.close() }
+        let map = harness.map
+        map.select(["a1"])
+        map.perform(.addChild)
+        let made = try #require(map.typing)
+        let before = map.document
+        #expect(!map.canPerform(.fold))
+        map.perform(.fold)
+        #expect(map.typing == made && map.document == before)
+    }
+
+    @Test func foldAllAndTheViewsCommandsStillGoOnWhenATopicJustMadeGoes() throws {
+        let harness = MapHarness(nestedMap)
+        defer { harness.window.close() }
+        let map = harness.map
+        map.select(["b"])
+        map.perform(.addChild)
+        let made = try #require(map.typing)
+        map.perform(.foldAll)
+        #expect(map.document.topics[made] == nil)
+        #expect(map.document.topics["a"]?.folded == true, "Fold All acts on the whole map, and still folds")
+        map.perform(.addChild)
+        let next = try #require(map.typing)
+        map.perform(.unfoldAll)
+        #expect(map.document.topics[next] == nil && map.document.topics["a"]?.folded == false)
+        // Select All, Find and the outline are the view's, too.
+        map.select(["b"])
+        map.perform(.addChild)
+        map.perform(.selectAll)
+        #expect(map.typing == nil && map.selection == Set(map.layout.order))
+        // The look is the map's: it is set, and the typing goes on.
+        map.select(["b"])
+        map.perform(.addChild)
+        let typed = try #require(map.typing)
+        map.perform(.look(.bold))
+        #expect(map.document.look == .bold && map.typing == typed)
+    }
+
+    @Test func aCommandFromTheBarWithAHeldTopicBehindItsPanelActsOnNothingElse() throws {
+        // Checkbox, a colour and a shape from the bar, which take no
+        // keyboard: the panel is settled, the topic it held goes, and the
+        // topic before it is not ticked, coloured or shaped in its place.
+        let commands: [MapCommand] = [.checkbox, .color(.red), .shape(.org), .editTitle, .note, .marker, .duplicate, .fold, .delete]
+        let before = MindMapDocument(json: nestedMap)
+        for command in commands {
+            // A sibling made above `a1`, the first under `a`, and Label…
+            // chosen in it: the topic before it is `a`, which holds others.
+            let harness = MapHarness(nestedMap)
+            defer { harness.window.close() }
+            let panels = harness.keepPanels()
+            let map = harness.map
+            map.select(["a1"])
+            harness.key(36, "\r", .shift)
+            let made = try #require(map.typing)
+            harness.type("/lab")
+            harness.press(returnKey)
+            #expect(map.panelTopic == made && map.selection == [made], "\(command.name): held behind its panel")
+            let shown = panels.all.count
+            map.perform(command)
+            #expect(map.document.topics[made] == nil, "\(command.name): the held topic goes")
+            #expect(map.document == before, "\(command.name): and the topic before it is left as it was")
+            #expect(map.selection == ["a"] && map.typing == nil && map.noteSheet == nil, "\(command.name)")
+            #expect(panels.all.count == shown && map.panelTargets == nil, "\(command.name): no panel is opened for another topic")
+            #expect(!map.canUndo, "\(command.name)")
+        }
+        // Undo is not aimed at what is selected: the topic goes, and the
+        // step before it is undone.
+        let (harness, _, made) = newTopicChoosing("/lab")
+        defer { harness.window.close() }
+        harness.map.perform(.undo)
+        #expect(harness.map.document.topics[made] == nil)
+    }
+
+    @Test func aPanelChosenWithTheCaretInAnEmptyTopicThatNoLongerOwnsItsStepOpensNoPanelForAnother() throws {
+        for typed in ["/mark", "/lab", "/lin", "/pic", "/note"] {
+            let harness = MapHarness(treeMap)
+            defer { harness.window.close() }
+            let panels = harness.keepPanels()
+            let map = harness.map
+            var asked = 0
+            map.choosePictureFile = { _ in asked += 1 }
+            map.select(["b"])
+            harness.key(48, "\t")
+            let made = try #require(map.typing)
+            // Typed in, and read in again from another view with what was
+            // typed: the steps are dropped, and the topic's own with them.
+            harness.type("x")
+            var theirs = map.document
+            theirs.update(["d"]) { $0.color = .pink }
+            map.refresh(json: theirs.json)
+            #expect(map.typing == made && !map.typingOwnsStep, "\(typed)")
+            harness.press(deleteKey)
+            #expect(harness.title(made).isEmpty)
+            harness.type(typed)
+            harness.press(returnKey)
+            #expect(map.document.topics[made] == nil, "\(typed): the empty topic goes")
+            #expect(panels.all.isEmpty && asked == 0 && map.panelTargets == nil, "\(typed): and no panel opens for the topic before it")
+            #expect(map.noteSheet == nil && map.selection == ["b"], "\(typed)")
+        }
+    }
+
+    @Test func aPressOnThePlusBesideAHeldEmptyTopicTakesItAwayAndMakesNoChild() throws {
+        let (harness, _, made) = newTopicChoosing("/mark")
+        defer { harness.window.close() }
+        let map = harness.map
+        let plus = try #require(map.plusPoint, "the ＋ shows beside the held topic")
+        harness.click(plus)
+        #expect(map.document.topics[made] == nil)
+        #expect(map.typing == nil && harness.children("b").isEmpty && !map.canUndo, "no child of the topic before it is made")
+        #expect(map.selection == ["b"], "which is selected, as when the panel closes")
+        // And beside one with the caret in it.
+        map.perform(.addChild)
+        let typed = try #require(map.typing)
+        harness.click(try #require(map.plusPoint))
+        #expect(map.document.topics[typed] == nil && map.typing == nil && harness.children("b").isEmpty)
+        #expect(map.selection == ["b"])
     }
 
     @Test func boundaryOrSummaryInATopicWithNothingDoesNothing() throws {
@@ -866,18 +1040,14 @@ struct MindMapMenuTests {
         #expect(harness.children("b").isEmpty && !map.canUndo)
 
         // A panel for a topic just made with nothing: it goes, and Add
-        // Child, as the ＋ and the bar give it, makes a child of the one before.
+        // Child, as the bar gives it, was aimed at the topic that has gone.
+        // It makes no child of the one before.
         let (held, _, made) = newTopicChoosing("/mark")
         held.map.perform(.addChild)
-        let next = try #require(held.map.typing)
         lateClose(held)
         #expect(held.map.document.topics[made] == nil)
-        #expect(held.map.typing == next && held.children("b") == [next])
-        held.type("y")
-        held.press(escapeKey)
-        #expect(held.title(next) == "y")
-        held.map.undo()
-        #expect(held.children("b").isEmpty && !held.map.canUndo, "the steps undo cleanly")
+        #expect(held.map.typing == nil && held.children("b").isEmpty)
+        #expect(held.map.selection == ["b"] && !held.map.canUndo, "nothing is left to undo")
     }
 
     @Test func aCheckboxTickedWhileAPanelIsOpenLeavesNoEmptyTopicBehindOnUndo() throws {

@@ -223,7 +223,7 @@ struct MindMapCanvasTests {
         let refreshed = map.refresh(json: elsewhere.json)
         #expect(refreshed)
         #expect(!map.canUndo && !map.canRedo)
-        #expect(map.selection == ["a"], "b went, and with it its boundary and the relationship to it")
+        #expect(map.selection == ["a", "c"], "b went: its nearest ancestor that shows is selected in its place, and its boundary and the relationship to it are not")
         #expect(map.layout.frames["b"] == nil)
         let readNotAMap = map.refresh(json: "not a map")
         #expect(!readNotAMap)

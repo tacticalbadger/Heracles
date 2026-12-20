@@ -210,10 +210,13 @@ extension MindMapController {
         let ownsStep = typingOwnsStep
         let before = typingBefore
         let start = typingStart
-        // The topic before it, worked out while it is still laid out.
+        // The topic before it, worked out while it is still laid out; for
+        // one that does not show, its nearest ancestor that does.
         var previous: String?
         if let at = layout.order.firstIndex(of: id) {
             previous = at > 0 ? layout.order[at - 1] : document.topics[id]?.parent
+        } else {
+            previous = document.ancestors(of: id).first { layout.frames[$0] != nil }
         }
         // The steps are settled before the keyboard is given back: taking
         // it can make the host read in another window's map.
@@ -363,7 +366,21 @@ extension MindMapController {
             // anyone's.
             typingUndoManager.removeAllActions()
         }
+        // The layout ends the typing of a title that no longer shows.
         if typing == id, !selection.contains(id) { select([id]) }
+    }
+
+    /// The title with the caret no longer shows: another view's map folded
+    /// its topic away, or the outline, which draws no boundary and no
+    /// relationship, was put in the map's place. The typing ends, keeping
+    /// what was typed, as Escape ends it; a topic that does not show gives
+    /// its place in the selection to its nearest ancestor that does. Asked
+    /// at the end of every layout.
+    func endTypingOutOfSight() {
+        guard let id = typing, !isEndingUnseenTyping, titleRect(of: id) == nil else { return }
+        isEndingUnseenTyping = true
+        defer { isEndingUnseenTyping = false }
+        endTyping()
     }
 
     // MARK: Every change in the text

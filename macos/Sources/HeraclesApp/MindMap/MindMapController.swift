@@ -104,7 +104,8 @@ final class MindMapController: NSObject {
 
     private(set) var document: MindMapDocument
     private(set) var layout = MapLayout()
-    /// Topics, boundaries and relationships.
+    /// Topics, boundaries and relationships: only what the map holds and
+    /// shows, by the rule at `select`.
     private(set) var selection: Set<String> = []
     /// The selection in the order it was made: what stays selected keeps
     /// its place, and what is added comes after, in reading order. A
@@ -176,6 +177,9 @@ final class MindMapController: NSObject {
     /// gives way to the next, so that two compositions at rest in two views
     /// cannot write over each other for ever.
     @ObservationIgnored var compositionWasKept = false
+    /// The typing is being ended because its title no longer shows, which
+    /// can lay the map out again: it is not ended twice.
+    @ObservationIgnored var isEndingUnseenTyping = false
     /// The one character just typed, for the marks typed as Markdown.
     @ObservationIgnored var typedCharacter: String?
     /// A keystroke's title is being put in the map: the text view holds it
@@ -247,6 +251,10 @@ final class MindMapController: NSObject {
     /// Shown over the pane while a branch is shown alone.
     @ObservationIgnored let wholeMapButton = WholeMapButton()
 
+    /// The map as it was when it was last laid out: where a topic taken
+    /// away since then hung, so that its nearest ancestor that shows can be
+    /// selected in its place.
+    @ObservationIgnored private var laidOut: MindMapDocument?
     @ObservationIgnored private var history = History<MindMapDocument>()
     /// The last step kept is one `beginStep` kept, and nothing has been
     /// kept or undone since.
@@ -334,7 +342,9 @@ final class MindMapController: NSObject {
         // Another map opens as a map, whole, with nothing found.
         resetViews()
         centreWasTitled = loaded.topics[loaded.rootID].map { !$0.title.isEmpty } ?? false
-        selection = selection.filter(isInDocument)
+        // Another map: nothing of the one before says where its topics hung.
+        laidOut = nil
+        // Laying it out leaves selected only what this map holds and shows.
         relayout()
         viewport.placeFresh()
         return true
@@ -375,11 +385,11 @@ final class MindMapController: NSObject {
             history.record(theirs)
             hasBegunStep = true
         }
-        selection = selection.filter(isInDocument)
         // The steps were forgotten: a topic held for its panel is no
         // longer the last step, and is not settled by one. The panel closes.
         panelTopic = nil
         closePanel()
+        // Laying the map out leaves selected only what it now holds and shows.
         if typing != nil {
             typingWasRefreshed(onItsWay: titleOnItsWay, carried: carried)
         } else {
@@ -457,11 +467,9 @@ final class MindMapController: NSObject {
         return true
     }
 
-    /// The map was changed. Make everything else match, and say so.
+    /// The map was changed. Make everything else match, and say so. Laying
+    /// it out leaves selected only what it still holds and shows.
     private func afterChange() {
-        let kept = selection.filter(isInDocument)
-        if kept != selection { closeMenu() }
-        selection = kept
         closePanelIfItsTopicsAreGone()
         relayout()
         host?.mindMapDidChange(self)
@@ -610,14 +618,71 @@ final class MindMapController: NSObject {
 
     // MARK: Selection
 
-    private func isInDocument(_ id: String) -> Bool {
+    // Selected means selected and shown. A topic folded out of sight, left
+    // out of a branch shown alone or taken away is not selected: its
+    // nearest ancestor that shows is, in its place. A boundary that is not
+    // drawn and a relationship without both ends showing are not selected.
+    // So no key and no command acts on what cannot be seen. The rule is
+    // `shown(_:)`, and it is kept in two places only: `select`, which
+    // everything that selects goes through, and `keepSelectionShown`, which
+    // every layout ends with.
+
+    /// Whether the map holds a topic, a boundary or a relationship by this id.
+    func isInDocument(_ id: String) -> Bool {
         document.topics[id] != nil || document.boundaries.contains { $0.id == id }
             || document.relations.contains { $0.id == id }
     }
 
-    /// Select these, keeping only what the map holds.
+    /// Whether the map holds this and shows it as it is laid out: a topic
+    /// with a frame, a boundary that is drawn, a relationship both of whose
+    /// ends show. The outline shows topics and nothing else.
+    private func shows(_ id: String) -> Bool {
+        if document.topics[id] != nil { return layout.frames[id] != nil }
+        guard !layout.isOutline else { return false }
+        if layout.boundaries[id] != nil { return document.boundaries.contains { $0.id == id } }
+        return document.relations.contains { $0.id == id && layout.frames[$0.from] != nil && layout.frames[$0.to] != nil }
+    }
+
+    /// What selecting `ids` selects: each that shows, and in place of each
+    /// topic that does not, its nearest ancestor that does, once however
+    /// many of its hidden descendants were named. A topic the map no longer
+    /// holds is looked for in `former`, the map as it was, for where it
+    /// hung. What has no ancestor showing is left out, and so is a boundary
+    /// or a relationship that does not show.
+    private func shown(_ ids: Set<String>, formerly former: MindMapDocument? = nil) -> Set<String> {
+        var kept = Set<String>()
+        for id in ids {
+            if shows(id) {
+                kept.insert(id)
+                continue
+            }
+            let above: [String]
+            if document.topics[id] != nil {
+                above = document.ancestors(of: id)
+            } else if let former, former.topics[id] != nil {
+                above = former.ancestors(of: id)
+            } else {
+                continue
+            }
+            if let showing = above.first(where: { document.topics[$0] != nil && layout.frames[$0] != nil }) {
+                kept.insert(showing)
+            }
+        }
+        return kept
+    }
+
+    /// After every layout: what was selected and no longer shows gives its
+    /// place to what does. A change, an undo, another view's map read in, a
+    /// fold, the outline and a branch shown alone all come through here.
+    private func keepSelectionShown() {
+        let kept = shown(selection, formerly: laidOut)
+        laidOut = document
+        if kept != selection { select(kept) }
+    }
+
+    /// Select these, as far as the map holds and shows them.
     func select(_ ids: Set<String>) {
-        let present = ids.filter(isInDocument)
+        let present = shown(ids)
         guard present != selection else { return }
         // The menu was for what was selected.
         closeMenu()
@@ -705,7 +770,11 @@ final class MindMapController: NSObject {
         // So does an open note's sheet.
         placeNoteSheet()
         for source in made.pictures where !askedForPictures.contains(source) { askForPicture(source) }
+        keepSelectionShown()
         viewsDidLayout(lostBranch: lostBranch)
+        // A title that no longer shows is no longer typed in. Last, for
+        // ending it can change the map and lay it out again.
+        endTypingOutOfSight()
     }
 
     /// The map laid out from the document, with the box of every topic

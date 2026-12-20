@@ -87,18 +87,10 @@ extension MindMapController {
         return lost
     }
 
-    /// After the map is laid out: with a branch alone, nothing outside it
-    /// stays selected, where a key could act on what cannot be seen. When
+    /// After the map is laid out, and what is selected has been kept to
+    /// what shows, which with a branch alone is nothing outside it: when
     /// the branch went, the whole map is shown as an old map opens.
     func viewsDidLayout(lostBranch: Bool) {
-        if let id = branch {
-            let inBranch = Set([id] + document.descendants(of: id))
-            let kept = selection.filter { item in
-                if inBranch.contains(item) || layout.boundaries[item] != nil { return true }
-                return document.relations.contains { $0.id == item && layout.frames[$0.from] != nil && layout.frames[$0.to] != nil }
-            }
-            if kept != selection { select(kept) }
-        }
         if lostBranch {
             viewport.placeFresh()
             bringSelectionIntoView()

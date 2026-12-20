@@ -667,6 +667,24 @@ struct MindMapOutsideTests {
         #expect(abs(frame.midX - map.visibleMap.midX) <= 1 && abs(frame.midY - map.visibleMap.midY) <= 1)
     }
 
+    @Test func aPasteAfterFoldingGoesUnderTheAncestorThatShows() throws {
+        let harness = harness(nestedMap)
+        defer { release(harness) }
+        defer { harness.window.close() }
+        let map = harness.map
+        map.select(["b"])
+        map.perform(.copy)
+        // What is selected is folded out of sight, and then Paste is chosen.
+        map.select(["a11"])
+        map.change { $0.setFolded(["a"], true) }
+        #expect(map.selection == ["a"])
+        map.perform(.paste)
+        let pasted = try #require(map.selection.first)
+        #expect(map.document.topics[pasted]?.parent == "a", "under the topic that shows selected, not the one folded away")
+        #expect(harness.title(pasted) == "b" && map.layout.frames[pasted] != nil, "and it shows")
+        #expect(harness.children("a11").isEmpty)
+    }
+
     @Test func nothingIsPastedOnATrashedMap() throws {
         let harness = harness(treeMap)
         defer { release(harness) }

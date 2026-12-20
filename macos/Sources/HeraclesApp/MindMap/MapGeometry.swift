@@ -233,8 +233,11 @@ extension MapLayout {
     /// dot, and the middle if none is clear. A fold dot is taken as wide as
     /// a folded topic's count of two figures (`foldCountHalfWidth`). Everything is tried: with a
     /// few relationships on a map of thousands of topics that is still
-    /// cheap.
+    /// cheap. A layout with more relationships showing than it routes
+    /// (`relationsArePlain`) puts every one's words at the middle.
     func wordsFraction(on curve: MapCurve, size: CGSize) -> CGFloat {
+        // With more relationships than are routed, the middle, untried.
+        guard !relationsArePlain else { return 0.5 }
         // Only what lies near the curve can be under its words.
         let near = curve.hull.insetBy(dx: -size.width / 2 - 2, dy: -size.height / 2 - 2)
         let radius = MapMetrics.standard.foldDotRadius

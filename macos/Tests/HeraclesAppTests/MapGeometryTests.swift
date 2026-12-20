@@ -549,6 +549,64 @@ struct MapGeometryTests {
         #expect(bounds.contains(kept.hull))
     }
 
+    @Test func withMoreThanTwoHundredRelationshipsShowingEachTakesThePlainCurve() throws {
+        // Twenty-one main topics down a column, and a relationship from the
+        // first to the third, with the second in the way of its plain curve.
+        var topics = [#""id": "c", "structure": "right""#]
+        topics += (0..<21).map { #""id": "t\#($0)", "parent": "c""# }
+        topics.append(#""id": "under", "parent": "t20""#)
+        var map = try read(mapJSON(topics))
+        let counter = Counter()
+        var pairs: [(String, String)] = [("t0", "t2")]
+        for from in 0..<21 {
+            for to in 0..<21 where from != to && !(from == 0 && to == 2) { pairs.append(("t\(from)", "t\(to)")) }
+        }
+        for (from, to) in pairs.prefix(200) { map.addRelation(from: from, to: to, newID: counter.next) }
+        #expect(map.relations.count == 200)
+        let words: (MapRelation) -> CGSize? = { _ in CGSize(width: 60, height: 14) }
+        func layOutWithWords() -> MapLayout {
+            MapLayout.make(map, words: words) { _ in topicSize }
+        }
+        func plain(_ relation: MapRelation, in layout: MapLayout) -> MapCurve? {
+            guard let from = layout.frames[relation.from], let to = layout.frames[relation.to] else { return nil }
+            return MapCurve.relation(from: from, to: to)
+        }
+        let first = map.relations[0]
+
+        // Two hundred: each is still given the way that crosses the fewest.
+        let routed = layOutWithWords()
+        #expect(routed.curves.count == 200)
+        let way = try #require(routed.curves[first.id])
+        let direct = try #require(plain(first, in: routed))
+        let between = try #require(routed.frames["t1"])
+        #expect(way != direct && way.crossings(of: [between]) == 0, "round the topic between its ends")
+
+        // One more: every one takes the plain curve, with its words at the middle.
+        map.addRelation(from: pairs[200].0, to: pairs[200].1, newID: counter.next)
+        let many = layOutWithWords()
+        #expect(many.curves.count == 201 && many.words.count == 201)
+        for relation in map.relations {
+            let curve = try #require(plain(relation, in: many))
+            #expect(many.curves[relation.id] == curve, "\(relation.from) to \(relation.to)")
+            #expect(many.words[relation.id] == MapWords(place: 0.5, box: curve.wordsBox(at: 0.5, size: CGSize(width: 60, height: 14))))
+        }
+        // What is asked of the layout afterwards is answered the same way:
+        // the words of one that has none yet would go at the middle.
+        let firstPlain = try #require(plain(first, in: many))
+        #expect(many.wordsFraction(on: firstPlain, size: CGSize(width: 60, height: 14)) == 0.5)
+        // The canvas is given no more room than the plain curves need.
+        let unrouted = MapLayout.make(map) { _ in topicSize }
+        #expect(many.bounds == unrouted.bounds)
+
+        // Only those showing are counted: with an end of one folded out of
+        // sight there are two hundred again, and each is routed.
+        map.relations[200].to = "under"
+        map.setFolded(["t20"], true)
+        let folded = layOutWithWords()
+        #expect(folded.frames["under"] == nil && folded.curves.count == 200)
+        #expect(folded.curves[first.id] == way)
+    }
+
     // MARK: A relationship's words
 
     /// A relationship from `from` at (0, 0) to `to` at (400, 0), each 80 by

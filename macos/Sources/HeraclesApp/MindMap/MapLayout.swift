@@ -192,6 +192,16 @@ struct MapLayout: Equatable, Sendable {
     /// curve and the box they are drawn and clicked in. Worked out with the
     /// curves, for a layout made with the words' sizes.
     var words: [String: MapWords] = [:]
+    /// More relationships show than are each given a way of their own:
+    /// every one takes the plain curve, with its words at its middle.
+    var relationsArePlain = false
+
+    /// The most relationships showing that are each given the way that
+    /// crosses the fewest topics. Finding it tries every relationship
+    /// against every topic for each of eight ways, at every layout: with a
+    /// few on a map that is nothing, and with the twenty thousand a file
+    /// may bring it would be seconds for every letter typed.
+    static let mostRelationsRouted = 200
 
     /// A relationship's curve as this layout has it, or the plain curve for
     /// one it did not work out. `nil` when an end does not show.
@@ -244,13 +254,18 @@ struct MapLayout: Equatable, Sendable {
 
     /// Work out the way each relationship takes and where its words go,
     /// and give the canvas room for a way that goes round the map. One list
-    /// of every topic's frame serves them all.
+    /// of every topic's frame serves them all. With more showing than
+    /// `mostRelationsRouted`, each takes the plain curve and its words go
+    /// at its middle, so that a file made to be slow is not.
     private mutating func routeRelations(of document: MindMapDocument, words: (MapRelation) -> CGSize?) {
         guard !document.relations.isEmpty else { return }
-        let all = Array(frames.values)
-        for relation in document.relations {
+        let showing = document.relations.filter { frames[$0.from] != nil && frames[$0.to] != nil }
+        relationsArePlain = showing.count > Self.mostRelationsRouted
+        let all = relationsArePlain ? [] : Array(frames.values)
+        for relation in showing {
             guard let from = frames[relation.from], let to = frames[relation.to] else { continue }
-            let (curve, isPlain) = MapCurve.route(from: from, to: to, among: all)
+            let (curve, isPlain) = relationsArePlain
+                ? (MapCurve.relation(from: from, to: to), true) : MapCurve.route(from: from, to: to, among: all)
             curves[relation.id] = curve
             if !isPlain { bounds = bounds?.union(curve.hull) }
             if let size = words(relation) {

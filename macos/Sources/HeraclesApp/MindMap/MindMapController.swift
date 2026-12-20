@@ -265,6 +265,9 @@ final class MindMapController: NSObject {
     /// Pictures that have come, by their source, and those asked for.
     @ObservationIgnored private var pictures: [String: NSImage] = [:]
     @ObservationIgnored private var askedForPictures = Set<String>()
+    /// The images of the note and link signs, kept once made
+    /// (`MindMapCanvasView+Drawing.swift`).
+    @ObservationIgnored let signImages = MapSignImages()
     /// An editor that is never shown, for asking the app what editors ask
     /// it: to load a picture.
     @ObservationIgnored lazy var askingEditor = BlockEditorController(setting: .card)

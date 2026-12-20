@@ -256,6 +256,42 @@ struct MindMapCanvasTests {
         door("redo") { map.redo() }
     }
 
+    @Test func aSignsImageIsMadeOnceAndKeptUntilTheAppearanceChanges() throws {
+        let harness = MapHarness(treeMap)
+        defer { harness.window.close() }
+        let map = harness.map
+        // Two main topics with a note, and one with a link.
+        map.change { document in
+            document.update(["b", "d"]) { $0.note = noteBlocks("Ring first") }
+            document.update(["a"]) { $0.href = "https://example.com" }
+        }
+        #expect(map.box(of: "b")?.noteSign != nil && map.box(of: "d")?.noteSign != nil && map.box(of: "a")?.linkSign != nil)
+        func draw() throws {
+            let view = map.scrollView
+            let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+        }
+        try draw()
+        let made = map.signImages.made
+        #expect(made == 2 && map.signImages.count == 2, "one for the note's sign, which two topics show, and one for the link's")
+        try draw()
+        try draw()
+        #expect(map.signImages.made == made, "drawn again, none is made again")
+        // Written out, a sign is a picture made for that, in the light for
+        // a PDF: its own, and kept too.
+        let written = try #require(map.pdfData())
+        #expect(!written.isEmpty && map.signImages.made == made + 2)
+        _ = map.pdfData()
+        #expect(map.signImages.made == made + 2)
+        // The appearance changes: they were made in the colours of the one
+        // that is going, and are made again.
+        let isDark = map.canvas.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        harness.window.appearance = NSAppearance(named: isDark ? .aqua : .darkAqua)
+        #expect(map.signImages.count == 0, "emptied")
+        try draw()
+        #expect(map.signImages.count == 2 && map.signImages.made == made + 4)
+    }
+
     @Test func everyLookAndShapeIsDrawn() throws {
         let harness = MapHarness()
         let map = harness.map

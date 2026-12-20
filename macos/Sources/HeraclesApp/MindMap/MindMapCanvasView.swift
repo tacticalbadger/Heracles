@@ -105,6 +105,13 @@ final class MindMapCanvasView: NSView {
         controller?.windowBecameKey()
     }
 
+    /// The signs' images were made in the colours of the appearance that
+    /// is going.
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        controller?.signImages.removeAll()
+    }
+
     // MARK: The mouse
 
     private func mapPoint(_ event: NSEvent) -> CGPoint {

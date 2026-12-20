@@ -24,6 +24,22 @@ extension MapHarness {
     }
 }
 
+/// Text on a clipboard that is handed over only when it is asked for, and
+/// counts how often it was.
+final class PromisedText: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
+    private let text: String
+    nonisolated(unsafe) private(set) var reads = 0
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        reads += 1
+        item.setString(text, forType: type)
+    }
+}
+
 @MainActor
 struct MindMapOutsideTests {
     /// A map with a clipboard of the test's own, which it gives back with
@@ -644,14 +660,24 @@ struct MindMapOutsideTests {
         #expect(map.document == before, "not the file's name as a topic")
     }
 
-    @Test func emptyTextIsNotOfferedAndAFailedPasteDoesNotMoveTheNextOn() throws {
+    @Test func aPasteOfBlankTextDoesNothingAndAFailedPasteDoesNotMoveTheNextOn() throws {
         let harness = harness(treeMap)
         defer { release(harness) }
+        defer { harness.window.close() }
         let map = harness.map
+        // Whether text is blank is not asked of the clipboard until the
+        // paste: a paste of it does nothing, and is no step.
         for empty in ["", "   \n\t \n"] {
             map.pasteboard.clearContents()
             map.pasteboard.setString(empty, forType: .string)
-            #expect(!map.canPerform(.paste), "\(empty.debugDescription)")
+            let before = map.document
+            let changes = harness.changes
+            for selected in [Set(["b"]), []] {
+                map.select(selected)
+                map.perform(.paste)
+                #expect(map.document == before && harness.changes == changes, "\(empty.debugDescription): nothing is pasted")
+                #expect(!map.canUndo && map.selection == selected, "\(empty.debugDescription): and it is no step")
+            }
         }
 
         // A floating paste that lands nothing leaves the next where the first would be.
@@ -683,6 +709,37 @@ struct MindMapOutsideTests {
         #expect(map.document.topics[pasted]?.parent == "a", "under the topic that shows selected, not the one folded away")
         #expect(harness.title(pasted) == "b" && map.layout.frames[pasted] != nil, "and it shows")
         #expect(harness.children("a11").isEmpty)
+    }
+
+    @Test func whetherAPasteCanBeChosenIsAskedOfTheClipboardsKindsAndNotOfWhatItHolds() throws {
+        let harness = harness(treeMap)
+        defer { release(harness) }
+        defer { harness.window.close() }
+        let map = harness.map
+        // Text that is handed over only when it is read, as another app's is.
+        let promise = PromisedText("Ferry")
+        let item = NSPasteboardItem()
+        item.setDataProvider(promise, forTypes: [.string])
+        map.pasteboard.clearContents()
+        map.pasteboard.writeObjects([item])
+        map.select(["b"])
+        #expect(map.canPerform(.paste), "text of some kind is there")
+        let menuItem = NSMenuItem(title: "Paste", action: #selector(MindMapCanvasView.paste(_:)), keyEquivalent: "")
+        #expect(map.canvas.validateUserInterfaceItem(menuItem))
+        #expect(promise.reads == 0, "and none of it was read to say so")
+        // The paste reads it.
+        map.perform(.paste)
+        #expect(promise.reads > 0)
+        #expect(harness.children("b").map(harness.title) == ["Ferry"])
+        // A file is a kind too: whether it is a picture is the paste's to find out.
+        map.pasteboard.clearContents()
+        map.pasteboard.writeObjects([URL(fileURLWithPath: "/nowhere/at-all.png") as NSURL])
+        #expect(map.canPerform(.paste))
+        // And a clipboard with nothing a map takes offers nothing.
+        map.pasteboard.clearContents()
+        #expect(!map.canPerform(.paste))
+        map.pasteboard.setData(Data([1, 2, 3]), forType: NSPasteboard.PasteboardType("com.example.unknown"))
+        #expect(!map.canPerform(.paste))
     }
 
     @Test func nothingIsPastedOnATrashedMap() throws {

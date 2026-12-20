@@ -420,29 +420,42 @@ struct MapDrawing {
     }
 
     /// A symbol of the system's, in a colour, as large as fits the rect.
+    /// Its image is made once and kept: a map with a note on every topic
+    /// would otherwise make one for each at every draw.
     private func drawSymbol(_ name: String, in rect: CGRect, colour: NSColor) {
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return }
-        let configured = image.withSymbolConfiguration(.init(pointSize: rect.height, weight: .regular)) ?? image
-        let size = configured.size
-        let scale = min(rect.width / max(size.width, 1), rect.height / max(size.height, 1), 1)
-        let fitted = CGSize(width: size.width * scale, height: size.height * scale)
-        let place = CGRect(x: rect.midX - fitted.width / 2, y: rect.midY - fitted.height / 2, width: fitted.width, height: fitted.height)
-        var tinted = NSImage(size: fitted, flipped: false) { bounds in
+        let key = MapSignImages.Key(symbol: name, width: rect.width, height: rect.height, colour: colour, isExporting: isExporting,
+                                    appearance: NSAppearance.currentDrawing().name)
+        let made = controller.signImages.image(for: key) {
+            Self.sign(name, fitting: rect.size, colour: colour, exporting: isExporting)
+        }
+        guard let sign = made else { return }
+        let place = CGRect(x: rect.midX - sign.size.width / 2, y: rect.midY - sign.size.height / 2, width: sign.size.width,
+                           height: sign.size.height)
+        sign.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    /// The image of a symbol of the system's, in a colour, as large as fits
+    /// `size`. Made in the appearance being drawn in.
+    private static func sign(_ name: String, fitting size: CGSize, colour: NSColor, exporting: Bool) -> NSImage? {
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        let configured = image.withSymbolConfiguration(.init(pointSize: size.height, weight: .regular)) ?? image
+        let own = configured.size
+        let scale = min(size.width / max(own.width, 1), size.height / max(own.height, 1), 1)
+        let fitted = CGSize(width: own.width * scale, height: own.height * scale)
+        let tinted = NSImage(size: fitted, flipped: false) { bounds in
             configured.draw(in: bounds)
             colour.set()
             bounds.fill(using: .sourceAtop)
             return true
         }
+        guard exporting else { return tinted }
         // A PDF cannot paint only where something was drawn, and would show
         // a square: written out, the symbol is made a picture first, at four
         // times its size so that it stays sharp when printed.
-        if isExporting {
-            var proposed = CGRect(origin: .zero, size: fitted)
-            let hints: [NSImageRep.HintKey: Any] = [.ctm: NSAffineTransform(transform: AffineTransform(scale: 4))]
-            guard let picture = tinted.cgImage(forProposedRect: &proposed, context: nil, hints: hints) else { return }
-            tinted = NSImage(cgImage: picture, size: fitted)
-        }
-        tinted.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        var proposed = CGRect(origin: .zero, size: fitted)
+        let hints: [NSImageRep.HintKey: Any] = [.ctm: NSAffineTransform(transform: AffineTransform(scale: 4))]
+        guard let picture = tinted.cgImage(forProposedRect: &proposed, context: nil, hints: hints) else { return nil }
+        return NSImage(cgImage: picture, size: fitted)
     }
 
     private func drawLabel(_ label: String, in rect: CGRect, ink: NSColor?) {
@@ -655,5 +668,45 @@ struct MapDrawing {
         let scaleY = dy == 0 ? CGFloat.infinity : (frame.height / 2) / abs(dy)
         let scale = min(scaleX, scaleY, 1)
         return CGPoint(x: frame.midX + dx * scale, y: frame.midY + dy * scale)
+    }
+}
+
+/// The images of the signs a topic shows for its note and its link, kept
+/// once made: by the symbol, the size it is to fit, its colour, whether it
+/// is for writing out, and the appearance it was made in, since one made in
+/// the light for a PDF is not one for a dark pane. Few are ever kept, a
+/// sign's size going by its topic's level; the canvas empties them when its
+/// appearance changes, and they are emptied if they ever grow past `most`.
+@MainActor
+final class MapSignImages {
+    struct Key: Hashable {
+        var symbol: String
+        var width: CGFloat
+        var height: CGFloat
+        var colour: NSColor
+        var isExporting: Bool
+        var appearance: NSAppearance.Name
+    }
+
+    static let most = 64
+
+    private var kept: [Key: NSImage] = [:]
+    /// How many have been made, since the map was: what a test counts.
+    private(set) var made = 0
+
+    var count: Int { kept.count }
+
+    /// The image kept for a key, or the one `make` gives, kept from now on.
+    func image(for key: Key, make: () -> NSImage?) -> NSImage? {
+        if let image = kept[key] { return image }
+        guard let image = make() else { return nil }
+        made += 1
+        if kept.count >= Self.most { kept.removeAll() }
+        kept[key] = image
+        return image
+    }
+
+    func removeAll() {
+        kept.removeAll()
     }
 }

@@ -632,4 +632,17 @@ extension MindMapController: NSTextViewDelegate {
     func undoManager(for view: NSTextView) -> UndoManager? {
         view === textView ? typingUndoManager : nil
     }
+
+    /// A click on a link in the title being typed. It is the map's to
+    /// answer, as a click on one in a page being typed is the editor's: it
+    /// goes through the gate a topic's own link goes through, which opens a
+    /// web or mail address or a link to a note and nothing else. Left to
+    /// itself the text view would hand any address at all to the system,
+    /// and a title written by something else can hold any.
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        guard textView === self.textView else { return false }
+        let href = (link as? URL)?.absoluteString ?? (link as? String) ?? ""
+        if !href.isEmpty { host?.mindMap(self, open: href, beside: false) }
+        return true
+    }
 }

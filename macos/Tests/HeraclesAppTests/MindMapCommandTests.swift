@@ -342,6 +342,26 @@ struct MindMapCommandTests {
         #expect(map.typing == nil && other.map.typing == nil)
     }
 
+    @Test func aDuplicateOfTheMapHasWhatWasJustTyped() throws {
+        defer {
+            window.close()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let note = try openMap()
+        map.select(["b"])
+        map.perform(.editTitle)
+        map.textView.selectAll(nil)
+        map.textView.insertText("Breakfast", replacementRange: map.textView.selectedRange())
+        #expect(model.document(for: note.id)?.content.contains("Breakfast") == false, "not saved yet")
+        // Note ▸ Duplicate, which copies the map as the library has it.
+        workspace.duplicateActive()
+        let copy = try #require(workspace.activeNote)
+        #expect(copy.id != note.id && copy.kind == .mindMap, "the copy is opened in the pane")
+        let content = try #require(model.document(for: copy.id)).content
+        #expect(content.contains("Breakfast"), "the title being typed is in the copy")
+        #expect(map.typing == nil, "the views of the map were settled first, as for an export")
+    }
+
     @Test func theItemsAreOfferedOnlyWhereTheyApply() throws {
         #expect(!workspace.canMakeMindMap(of: nil) && !workspace.canMakePage(ofMindMap: nil))
         let pageMade = workspace.createNote(.page)

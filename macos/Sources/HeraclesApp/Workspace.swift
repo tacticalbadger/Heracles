@@ -324,7 +324,12 @@ public final class Workspace {
     }
 
     public func duplicateActive() {
-        if let note = activeNote, note.kind != .githubBoard, let copy = model.duplicate(note.id) { tree.open(copy.id) }
+        guard let note = activeNote, note.kind != .githubBoard else { return }
+        // A map is copied as the library has it: every view of it hands
+        // over what it holds first, as for an export, so that a title
+        // being typed is in the copy.
+        if note.kind == .mindMap { settleMapViews(of: note.id) }
+        if let copy = model.duplicate(note.id) { tree.open(copy.id) }
     }
 
     public func toggleFavoriteActive() {

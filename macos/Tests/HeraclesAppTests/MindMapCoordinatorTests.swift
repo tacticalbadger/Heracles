@@ -482,6 +482,42 @@ struct MindMapCoordinatorTests {
         #expect(kept.plainTitle(of: "b") == "bxy" && kept.topics["d"]?.color == .pink, "neither is written over")
     }
 
+    @Test func aLinkClickedInATitleBeingTypedGoesThroughTheGate() throws {
+        defer { cleanUp() }
+        // A map written by something else: a title with links in it that
+        // nothing typed here makes.
+        let title = [
+            #"{"type":"text","text":"file","marks":[{"type":"link","attrs":{"href":"file:///etc/hosts"}}]}"#,
+            #"{"type":"text","text":" and "}"#,
+            #"{"type":"text","text":"script","marks":[{"type":"link","attrs":{"href":"javascript:alert(1)"}}]}"#,
+        ].joined(separator: ",")
+        try saveElsewhere(#"{"type":"doc","content":[{"type":"mindTopic","attrs":{"id":"c"}},{"type":"mindTopic","attrs":{"id":"l","parent":"c"},"content":[{"type":"mindTitle","content":[\#(title)]}]}]}"#)
+        show()
+        var opened: [String] = []
+        coordinator.onOpen = { id, _ in opened.append(id) }
+        beginTyping(in: "l")
+        let text = try #require(typingIn)
+        let storage = try #require(text.textStorage)
+        // They are links in the text being typed, which a click finds.
+        #expect(storage.string == "file and script")
+        #expect(storage.attribute(.link, at: 0, effectiveRange: nil) as? String == "file:///etc/hosts")
+        #expect(storage.attribute(.link, at: 9, effectiveRange: nil) as? String == "javascript:alert(1)")
+        for (href, at) in [("file:///etc/hosts", 0), ("javascript:alert(1)", 9)] {
+            // What the text view asks of its delegate at a click on a link.
+            let handled = text.delegate?.textView?(text, clickedOnLink: href, at: at)
+            #expect(handled == true, "\(href): the map answers for it, so the text view opens nothing itself")
+            #expect(NavigationPolicy.decide(URL(string: href)) == .deny, "\(href): and the gate it goes through turns it away")
+        }
+        #expect(opened.isEmpty && model.pendingLink == nil, "neither is opened")
+        #expect(map.typing == "l", "and the caret stays")
+        // A link to a note goes through the same gate, and is opened.
+        let pageMade = model.createNote(.page, in: note.parentId, title: "Trip plan")
+        let page = try #require(pageMade)
+        let link = AppLink(noteID: page.id, blockID: nil).url
+        let handled = text.delegate?.textView?(text, clickedOnLink: link, at: 0)
+        #expect(handled == true && opened == [page.id])
+    }
+
     // MARK: One title, with the caret in it in two views
 
     /// The test's window is closed and its library taken away.

@@ -70,16 +70,17 @@ extension MindMapController {
 
     // MARK: Paste
 
-    /// Whether the clipboard holds anything a map takes: topics copied on a
-    /// map, blocks copied in a page, text, or a picture.
-    /// Text that is empty or only white space pastes nothing, and is not offered.
+    /// Whether the clipboard holds anything of a kind a map takes: topics
+    /// copied on a map, blocks copied in a page, text, a picture, or a
+    /// file, which may be one.
+    ///
+    /// Only the kinds are asked for, never what is in them. The menus ask
+    /// this at every change of the map, each keystroke among them, and
+    /// reading another app's clipboard when nobody has pasted is what the
+    /// Mac warns its owner of. Whether the text is blank, or the file a
+    /// picture, is found out by the paste, which then does nothing.
     func canPaste(from pasteboard: NSPasteboard) -> Bool {
-        if pasteboard.availableType(from: [Self.pasteboardType, BlockEditorController.pasteboardType, .png, .tiff]) != nil
-            || !BlockEditorController.imageFiles(on: pasteboard).isEmpty
-        {
-            return true
-        }
-        return pasteboard.string(forType: .string)?.contains(where: { !$0.isWhitespace }) == true
+        pasteboard.availableType(from: [Self.pasteboardType, BlockEditorController.pasteboardType, .string, .png, .tiff, .fileURL]) != nil
     }
 
     /// The most lines of pasted text read, as an import stops at 20,000
@@ -155,7 +156,8 @@ extension MindMapController {
                 : files.compactMap(Self.pictureFile(at:))
             return pictureTopics(images)
         }
-        guard let text = pasteboard.string(forType: .string) else { return nil }
+        // Text that is empty or only white space makes no topic.
+        guard let text = pasteboard.string(forType: .string), text.contains(where: { !$0.isWhitespace }) else { return nil }
         return topics(host?.mindMap(self, topicsOfText: Self.firstLines(of: text)))
     }
 

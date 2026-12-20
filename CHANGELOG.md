@@ -17,9 +17,10 @@ Not in a release yet.
   topic to topic, and a branch is dragged to a new place, with the map
   showing where it will land before it is let go.
 - **What a topic carries**, from one menu opened with `/`, which is also
-  the right-click menu, the bar and the **Mind Map** menu: a checkbox, emoji
+  the right-click menu and the **Mind Map** menu: a checkbox, emoji
   markers, labels, one of nine colours, a link, a picture, and a note
-  typed with the editor a page has.
+  typed with the editor a page has. The bar holds the commonest of them:
+  a checkbox, a marker, a note, a colour, the shape and the look.
 - **Relationships, boundaries and summaries.** An arrow from one topic to
   another with words on it (**Mind Map ▸ Relationship**, ⌘L), which takes
   the way round that crosses the fewest other topics, a frame

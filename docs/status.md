@@ -115,7 +115,7 @@ across a library that it left behind.
   [Mind maps](#mind-maps) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 1,368 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 1,409 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -222,9 +222,9 @@ design keeps it from happening.
 | An arrow is left pointing at nothing, or at the wrong thing | An end names the thing it is joined to, and where it meets that thing's edge is worked out each time it is drawn. Deleting a thing makes the ends joined to it points where they were. A copy of two joined things and their arrow is joined to the copies, and a copy of the arrow alone has points. Tested. |
 | A whiteboard an older version opens and harms | It cannot open the library: the schema has a fourth version, and 0.5.4 and earlier refuse it. Nothing that was in the library is altered, tested against a library made by each earlier schema. |
 | Something on a board this version does not know | It is kept as it is, drawn as nothing, and written back where it was in the order. Tested. |
-| A stray drag or key moves or loses a branch on a mind map without showing it would | While a branch is dragged the map shows where it will land: the topic outlined, a line at the gap, or a ghost floating. A branch is never dropped inside itself, and the centre is not dragged. Delete with the caret in a title never deletes the topic, a letter with nothing selected does nothing, and Return while an input method is composing only confirms it. Tested, with the events a drag and a key make put to the real canvas. Not tried with a real mouse. |
+| A stray drag or key moves or loses a branch on a mind map without showing it would | While a branch is dragged the map shows where it will land: the topic outlined, a line at the gap, or a ghost floating. A branch is never dropped inside itself, and the centre is not dragged. Delete with the caret in a title never deletes the topic, a letter with nothing selected does nothing, and Return while an input method is composing only confirms it. What is selected is what is shown: a topic folded out of sight, left out of a branch shown alone or taken away gives its place to its nearest ancestor that shows, and a boundary or a relationship that is not drawn is not selected, so Delete, Tab and Paste act only on what can be seen. A command chosen for a topic just made and left empty, which goes as the caret leaves it, does nothing to the topic before it. Tested, with the events a drag and a key make put to the real canvas. Not tried with a real mouse. |
 | A mind map shown in a web view | The canvas draws every topic itself, and one text view is moved to the title being typed in. There is no web view and no script. |
-| Work lost on a mind map | A title being typed and a topic's note are in the map at every keystroke. The map is saved a third of a second after the last change, when its pane closes and when the app quits. A map saved in another window is read in without the caret leaving its title, and before a view of a map is worked on every other view hands over what it holds. A hundred steps can be undone. Tested, with the caret in a title while the map is saved, read in from elsewhere, its topic deleted elsewhere, the note trashed, the pane closed, the app quitting, Undo chosen, and the look or the shape changed. |
+| Work lost on a mind map | A title being typed and a topic's note are in the map at every keystroke. The map is saved a third of a second after the last change, when its pane closes and when the app quits. A map saved in another window is read in without the caret leaving its title, and before a view of a map is changed every other view hands over what it holds: at a command, a press, a key, a letter typed in a title or a note, and an undo there. A title or a note being typed gives way to a later change of it made in another view, and only a keystroke on its way into the map is kept over it, so two carets left in one title come to rest. A view that has not yet been told of another's save reads it before it changes the map. A hundred steps can be undone. Tested, with the caret in a title while the map is saved, read in from elsewhere, its topic deleted or folded away elsewhere, the note trashed, the pane closed, the app quitting, Undo chosen, and the look or the shape changed; and with two and three views of one map, a title typed in each, a letter typed and an undo made after another pane's bar was used, and a topic just made in one while another is changed. |
 | A mind map gets slow at a few hundred topics | Titles are measured once and remembered, and only what changed is drawn again. Measured at 2,000 topics with twenty relationships: a letter typed lays the map out again in 7.0 ms and a save takes 8 ms, built for release. See [Mind maps](#mind-maps). |
 | A deep mind map cannot be saved | Its topics lie side by side in its document, each naming its parent, so the document is three levels deep however deep the map is. A map is at most 100 topics deep, held where a map is read, and nothing recurses over a file's own nesting. Tested with chains 5,000 deep, in the app and in each reader. |
 | A relationship, a boundary or a summary on a mind map left pointing at nothing, or at the wrong topics | After every change they are made whole again: a relationship with an end gone is removed, a boundary or a summary keeps only the siblings it still holds, and a summary with none left becomes an ordinary topic, so nothing typed is lost to a move. A copy takes what lies wholly inside it. Tested through a move, a copy, a delete and the step undone. |
@@ -976,8 +976,9 @@ Left as they are, each small, and each the owner's to ask for:
   what is selected, say) does not first have the other views of the
   board save, as taking the keyboard does. So a change made from the bar
   within a third of a second of a change in another pane showing the same
-  board can lose that pane's unsaved change. A mind map's bar does hand
-  over.
+  board can lose that pane's unsaved change. On a mind map everything
+  that changes the map has the other views hand over first: a command
+  from the bar or a menu, a press, a key, a letter typed and an undo.
 
 Where it stops short of the design:
 
@@ -1023,10 +1024,13 @@ correct.
   fishbone. **Five looks**: Classic, Boxes, Soft, Bold and Ink, each in
   the Mac's own colours, light and dark. **An outline** of the same map,
   with a list's keys.
-- **What a topic carries**, from the `/` menu, the right-click menu, the
-  bar and the Mind Map menu: a checkbox, emoji markers, labels, one of
-  the nine colours, a link, a picture, and a note that is the editor a
-  page has. **Between topics**: relationships, boundaries and summaries.
+- **What a topic carries**, from the `/` menu, the right-click menu and
+  the Mind Map menu: a checkbox, emoji markers, labels, one of the nine
+  colours, a link, a picture, and a note that is the editor a page has.
+  The bar holds the commonest of them: a checkbox, a marker, a note, a
+  colour, the shape and the look. Labels, a link and a picture are not
+  in the bar. **Between topics**: relationships, boundaries and
+  summaries.
 - **In and out**: Note ▸ Make a Mind Map of This Page and Make a Page of
   This Mind Map; File ▸ Import… takes `.xmind`, `.mm` and `.opml`; File ▸
   Export Mind Map as PDF…, PNG… and OPML…; Export as Markdown… writes
@@ -1053,7 +1057,10 @@ written as a rule in the design. Any can be overturned.
   still drawn over what it crosses. The way can change as topics are
   added or moved. Its words go at the place along it nearest the middle
   where they cover no topic and no fold dot, and at the middle if there
-  is none.
+  is none. With more than two hundred relationships showing, each takes
+  the plain curve and its words go at its middle: finding the ways is
+  work for every relationship against every topic at every layout, and
+  a file may bring twenty thousand.
 - While the find field has the keyboard, what is typed, Return, Delete,
   Tab, the arrows, Escape and Command-Z are the field's, and the menus
   and their Command keys still act on the map.
@@ -1071,7 +1078,44 @@ written as a rule in the design. Any can be overturned.
 - A new main topic goes to the side of the map with less on it, and
   stays there until it is dragged across.
 - A topic just made and given nothing is taken away when the caret
-  leaves it. A checkbox or a colour alone is nothing.
+  leaves it. A checkbox or a colour alone is nothing. A command chosen
+  then that would act on what is selected does nothing more: Delete
+  Topic Only, Duplicate, Fold, Checkbox from the bar with the topic held
+  behind its Label… panel, and the rest do not go on to the topic before
+  it, no panel is opened for another topic, and a press on the ＋ beside
+  it makes no child of another. Relationship is one of these, and does
+  not leave the pointer drawing a line. The view's and the whole map's
+  commands go on: the zooms, the outline, Find, the look, Fold All and
+  Unfold All, Select All, Show Whole Map, Undo and Redo.
+- What is selected is what is shown. A topic folded out of sight, left
+  out of a branch shown alone or taken away is not selected: its nearest
+  ancestor that shows is, in its place, once however many of its own
+  were selected. A boundary that is not drawn and a relationship without
+  both ends showing are not selected, and the outline draws neither. A
+  title that no longer shows is no longer typed in: the outline ends
+  the typing of a relationship's words or a boundary's title, keeping
+  what was typed.
+- A title or a note being typed gives way to a later change of it made
+  in another view of the map. Only what is in the text and not yet in
+  this view's map, a keystroke on its way, is kept over it. What an
+  input method is composing counts as one, once: left as it is, it gives
+  way to the next change read in, so that two compositions at rest in
+  two windows cannot write over each other without end. When the other
+  view's title is shown the caret stays where it was, and the title's
+  own undo is emptied.
+- A topic just made, with the caret in it and nothing typed, is in no
+  save, so another view's map has not got it. When that map is read in,
+  the topic is made again in it where it was, and stays, unless its
+  place has gone.
+- Whether Paste can be chosen is asked of the kinds of thing on the
+  clipboard, never of what is in them. So Paste is offered for text that
+  turns out blank, or a file that turns out to be no picture, and then
+  does nothing.
+- A link clicked in a title being typed is opened only if it is a web or
+  mail address or a link to a note, as a topic's own link is.
+- Note ▸ Duplicate of a mind map copies it with what is being typed. A
+  page or a whiteboard duplicated within a third of a second of a change
+  can still miss that change: left as it is.
 - A boundary or a summary always holds a run of siblings on one side;
   made of topics with others between, it takes those in. A summary whose
   topics have all gone becomes an ordinary topic, with everything under
@@ -1146,6 +1190,29 @@ past 2,000 topics, and no bigger map was measured.
   The menu bar follows the key window, and the check's copy of the app is
   never the active app, so it has none. The Mind Map menu's keys come
   from one rule, which the window check and a test read instead.
+
+**Left as they are**, each known, and each the owner's to ask for:
+
+- A page made of a map leaves out the centre's markers, labels and link,
+  and the titles of boundaries.
+- VoiceOver is told nothing of a map's topics: see
+  [Not built yet](#not-built-yet).
+- A fishbone keeps its bones clear of one another by trying each bone
+  against the rows of the others, so the work grows with the bones
+  times the rows. No fishbone of many bones was measured.
+- Each step kept for Undo holds a copy of the map's topics, a hundred
+  steps at most.
+- A FreeMind or an OPML file is read whole before anything is kept of
+  it, up to 256 MB. An XMind file of up to 20,000 sheets is taken, a map
+  for each. A title may be any length.
+- The Label… panel does not scroll. On a map with more labels than fill
+  the screen, those past its foot cannot be reached there.
+- A note open on a topic in one view of a map closes when another view
+  of the same map is worked on, keeping what was typed: handing over
+  settles it.
+- Reading another view's change in drops this view's steps to undo. So
+  after a title typed in one window is changed in another, the first
+  window cannot undo back to its own.
 
 **The pictures.** `--snapshot` draws a map of 29 topics with one of
 everything in each of the seven shapes, in each of the five looks, in the
@@ -1470,6 +1537,10 @@ repository's notes.
   block in a card, the place on a board kept between runs, and cards
   out of view going without an editor so that a big board opens
   quickly.
+- VoiceOver for a mind map. The canvas draws every topic itself and
+  tells VoiceOver nothing of them: no topic can be heard, reached or
+  acted on with it. The outline, which is the same map as rows, is the
+  natural place to start.
 - On a mind map, each of them something XMind has: showing a map as
   slides, and a mode that hides everything but the map; the matrix, the
   table of a tree, the brace map, a timeline that runs down and an org
@@ -1501,11 +1572,12 @@ as it was written.
   and not by hand. Nothing here was done with a real mouse or
   trackpad.** Not published yet. The core's half has 98 tests: the kind
   in the store, the map as a document and the two conversions, and the
-  three readers and OPML written. The app's half has 424: the map as a
+  three readers and OPML written. The app's half has 465: the map as a
   value and every edit, the layout in every shape, the geometry, and the
   canvas, its keys, its typing, its menus, its note sheet, the clipboard
-  and drops, the outline and Find, the coordinator, the menus and
-  export, and the size measured. Every pointer test puts events to the
+  and drops, the outline and Find, the coordinator with two and three
+  views of one map, the menus and export, and the size measured. Every
+  pointer test puts events to the
   views, in a window nobody sees: a press, a drag and a letting go put to
   the controller as places on the map, and one test that puts real mouse
   events to the canvas. `--self-test` in the built app makes a map,
@@ -1531,8 +1603,9 @@ as it was written.
   a drag feels right and the place a branch will land is easy to read;
   a note dragged out of the real sidebar, or a picture out of the Finder,
   onto a map; the bar's buttons and the menus' items pressed, or seen
-  enabled; an input method composing in a title, by hand; right-to-left
-  text, which was not looked at; VoiceOver; an exported PDF, picture or
+  enabled; an input method composing in a title, by hand, or in two
+  windows at once; right-to-left text, which was not looked at; an
+  exported PDF, picture or
   OPML file opened in another app; macOS 14 or 15; an Intel Mac; a map
   bigger than the one measured. No file written by XMind's own app later
   than the three tried by hand (from 2018, 2019 and 2026, public samples

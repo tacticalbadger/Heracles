@@ -137,7 +137,7 @@ Not in a release yet. **File ▸ New Mind Map**, or New Mind Map in the sidebar'
 | Type a map | Type the centre. Tab adds a child and Return the next topic, each ready to type. Return in a topic left empty ends the run |
 | Go about it | The arrow keys go to the nearest topic that way. Escape selects nothing |
 | Change a title | Type over it with a letter, or keep it with ⌘Return or a double-click |
-| Give a topic things | `/` in a topic, the right-click menu, the bar or the **Mind Map** menu: Checkbox, Marker…, Label…, Colour, Link…, Picture…, Note |
+| Give a topic things | `/` in a topic, the right-click menu or the **Mind Map** menu: Checkbox, Marker…, Label…, Colour, Link…, Picture…, Note. The bar has the commonest: a checkbox, a marker, a note, a colour, the shape and the look |
 | Join topics | **Mind Map ▸ Relationship** (⌘L) with two selected, or drag from one to another. A double-click on it types its words |
 | Group topics | **Mind Map ▸ Boundary** draws a frame round the siblings selected, **Summary** a bracket with a topic beyond it |
 | Move a branch | Drag it. The map shows where it will land before it is let go: under a topic, between two, or floating. Option-drag moves a copy. Option with ↑ or ↓ moves a topic among its siblings |
@@ -151,7 +151,9 @@ Not in a release yet. **File ▸ New Mind Map**, or New Mind Map in the sidebar'
 
 - **A map is saved whole, like a page.** One of 2,000 topics saves in a hundredth of a second, and a letter typed in it is laid out again in a few milliseconds. Nothing stops a map growing past that.
 - **The PDF is light, with no paper behind it**, whatever the Mac is set to. The picture is the map as it looks on your Mac, light or dark.
-- **Left out:** slides, the matrix and table shapes, equations, audio notes, attachments, writing `.xmind` files, a font or a width of one's own for a topic, a relationship bent by hand, printing, and working on a map with someone else.
+- **What is selected is what shows.** Fold a branch away and the topic that holds it is selected in place of what went out of sight, so no key acts on what cannot be seen.
+- **One map in two windows keeps in step.** Before anything is done in one, a letter typed too, the others hand over what they hold. A title being typed in one gives way to a later change of it made in another.
+- **Left out:** slides, the matrix and table shapes, equations, audio notes, attachments, writing `.xmind` files, a font or a width of one's own for a topic, a relationship bent by hand, printing, VoiceOver for the topics of a map, and working on a map with someone else.
 
 ## How it is built
 

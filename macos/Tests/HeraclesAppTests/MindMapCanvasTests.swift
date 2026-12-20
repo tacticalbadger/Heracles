@@ -145,7 +145,8 @@ struct MindMapCanvasTests {
         // A small map is shown at its true size.
         let small = MapHarness(tripMap())
         #expect(small.map.zoom == 1)
-        #expect(small.visible.contains(try #require(small.map.layout.bounds)))
+        let smallBounds = try #require(small.map.layout.bounds)
+        #expect(small.visible.contains(smallBounds))
         // A big one is fitted to the pane.
         let topics = [#""id": "c""#] + (1...60).map { #""id": "main\#($0)", "parent": "c""# }
         let big = MapHarness(mindMapJSON(topics))
@@ -209,11 +210,13 @@ struct MindMapCanvasTests {
 
         var elsewhere = try #require(MindMapDocument(json: map.json))
         elsewhere.remove(["b"])
-        #expect(map.refresh(json: elsewhere.json))
+        let refreshed = map.refresh(json: elsewhere.json)
+        #expect(refreshed)
         #expect(!map.canUndo && !map.canRedo)
         #expect(map.selection == ["a"], "b went, and with it its boundary and the relationship to it")
         #expect(map.layout.frames["b"] == nil)
-        #expect(!map.refresh(json: "not a map"))
+        let readNotAMap = map.refresh(json: "not a map")
+        #expect(!readNotAMap)
         #expect(map.document == elsewhere)
     }
 
@@ -224,7 +227,8 @@ struct MindMapCanvasTests {
             harness.window.appearance = NSAppearance(named: appearance)
             for look in MapLookName.allCases {
                 for structure in MapStructure.allCases {
-                    #expect(map.load(json: tripMap(structure: structure, look: look)))
+                    let loaded = map.load(json: tripMap(structure: structure, look: look))
+                    #expect(loaded)
                     let centre = harness.frame("c")
                     let rep = try #require(map.canvas.bitmapImageRepForCachingDisplay(in: centre))
                     map.canvas.cacheDisplay(in: centre, to: rep)
@@ -262,11 +266,16 @@ struct MindMapCanvasTests {
         }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             harness.window.appearance = NSAppearance(named: appearance)
-            #expect(map.load(json: tripMap(look: .classic)))
-            #expect(try colourfulness(outline: false) > 0.3, "\(appearance.rawValue): the accent colour in Classic")
-            #expect(map.load(json: tripMap(look: .ink)))
-            #expect(try colourfulness(outline: false) < 0.05, "\(appearance.rawValue): grey in Ink")
-            #expect(try colourfulness(outline: true) < 0.05, "\(appearance.rawValue): and in its outline")
+            let loaded = map.load(json: tripMap(look: .classic))
+            #expect(loaded)
+            let classic = try colourfulness(outline: false)
+            #expect(classic > 0.3, "\(appearance.rawValue): the accent colour in Classic")
+            let loadedInk = map.load(json: tripMap(look: .ink))
+            #expect(loadedInk)
+            let ink = try colourfulness(outline: false)
+            #expect(ink < 0.05, "\(appearance.rawValue): grey in Ink")
+            let inkOutline = try colourfulness(outline: true)
+            #expect(inkOutline < 0.05, "\(appearance.rawValue): and in its outline")
         }
     }
 
@@ -283,7 +292,8 @@ struct MindMapCanvasTests {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             harness.window.appearance = NSAppearance(named: appearance)
             for (look, structure) in shots {
-                #expect(map.load(json: tripMap(structure: structure, look: look)))
+                let loaded = map.load(json: tripMap(structure: structure, look: look))
+                #expect(loaded)
                 map.change {
                     $0.setTitle("c", MindMapDocument.inline("Trip to the coast"))
                     $0.setTitle("a1", MindMapDocument.inline("Ferry 07:40, and a title long enough to wrap onto a second line here"))
@@ -314,7 +324,8 @@ struct MindMapCanvasTests {
         harness.pictureHost = pictures
         let map = harness.map
         map.host = nil
-        #expect(map.load(json: pictureMap))
+        let loaded = map.load(json: pictureMap)
+        #expect(loaded)
         map.relayout()
         #expect(pictures.asked.isEmpty, "nobody to ask")
         map.host = harness
@@ -328,7 +339,8 @@ struct MindMapCanvasTests {
         let pictures = PictureHost()
         harness.pictureHost = pictures
         let map = harness.map
-        #expect(map.load(json: pictureMap))
+        let loaded = map.load(json: pictureMap)
+        #expect(loaded)
         let before = try #require(map.box(of: "p")?.picture)
         #expect(before.size == CGSize(width: 120, height: 90), "the stand-in")
         let measured = map.measurer.measured
@@ -338,7 +350,8 @@ struct MindMapCanvasTests {
         #expect(after.size == CGSize(width: 240, height: 120))
         #expect(map.measurer.measured == measured + 1, "that topic alone measured again")
         #expect(map.layout.frames["p"]?.size == map.box(of: "p")?.size, "and laid out with it")
-        #expect(map.picture(of: try #require(map.document.topics["p"])) != nil)
+        let topic = try #require(map.document.topics["p"])
+        #expect(map.picture(of: topic) != nil)
     }
 
     @Test func textOnASolidFillIsDarkOnALightColourAndLightOnADarkOne() throws {

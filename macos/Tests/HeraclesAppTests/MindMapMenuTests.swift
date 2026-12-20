@@ -278,11 +278,13 @@ struct MindMapMenuTests {
     @Test func aSlashWithNoCaretOpensTheMenuForWhatIsSelected() throws {
         let harness = MapHarness(treeMap)
         let map = harness.map
-        #expect(!harness.key(44, "/"), "with nothing selected it does nothing")
+        let used = harness.key(44, "/")
+        #expect(!used, "with nothing selected it does nothing")
         #expect(map.menuItems == nil)
 
         map.select(["b"])
-        #expect(harness.key(44, "/"))
+        let used2 = harness.key(44, "/")
+        #expect(used2)
         #expect(map.typing == nil && map.menuItems != nil)
         #expect(!map.menuView.isHidden && map.menuView.superview === map.floatingView)
         let topic = map.canvas.convert(harness.frame("b"), to: map.floatingView)
@@ -483,7 +485,8 @@ struct MindMapMenuTests {
         map.setLink("  docs.example.org/guide  ")
         #expect(map.document.topics["b"]?.href == "https://docs.example.org/guide")
         // A bare word with no dot is no address.
-        #expect(!map.setLink("trip"))
+        let linked = map.setLink("trip")
+        #expect(!linked)
         #expect(map.document.topics["b"]?.href == "https://docs.example.org/guide")
     }
 
@@ -503,7 +506,8 @@ struct MindMapMenuTests {
         let panels = harness.keepPanels()
         map.select(["b"])
         for address in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,hi", "ftp://example.com", "heracles://settings"] {
-            #expect(!map.setLink(address), "\(address)")
+            let linked = map.setLink(address)
+            #expect(!linked, "\(address)")
             #expect(map.document.topics["b"]?.href == "https://example.com")
         }
         #expect(!map.canUndo)
@@ -535,7 +539,8 @@ struct MindMapMenuTests {
         #expect(image["attrs"]?["alt"] == .null && image["attrs"]?["title"] == .null)
         let after = harness.frame("b")
         #expect(after.height >= before.height + 100 && after.width >= 200)
-        #expect(try #require(map.box(of: "b")?.picture).size == CGSize(width: 200, height: 100))
+        let picture = try #require(map.box(of: "b")?.picture)
+        #expect(picture.size == CGSize(width: 200, height: 100))
         map.undo()
         #expect(map.document.topics["b"]?.image == nil, "one step")
         map.select(["a", "b"])
@@ -732,7 +737,8 @@ struct MindMapMenuTests {
             harness.key(6, "z")
             harness.key(6, "z")
             #expect(map.menuItems == [])
-            #expect(harness.key(key.0, key.1))
+            let used = harness.key(key.0, key.1)
+            #expect(used)
             #expect(map.menuItems == nil && map.typing == nil)
             #expect(harness.children("b").isEmpty && harness.children("c") == ["a", "b", "d"])
         }

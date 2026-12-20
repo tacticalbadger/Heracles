@@ -46,11 +46,13 @@ struct WorkspaceTests {
 
     @Test func aNewMindMapIsTheFreshOneForItsPaneToOpenReadyToType() throws {
         #expect(model.freshMindMap == nil)
-        let map = try #require(workspace.createNote(.mindMap))
+        let mapMade = workspace.createNote(.mindMap)
+        let map = try #require(mapMade)
         #expect(map.kind == .mindMap && workspace.tree.activeNoteID == map.id)
         #expect(model.freshMindMap == map.id)
         // Another kind of note is not.
-        _ = try #require(workspace.createNote(.page))
+        let newPage = workspace.createNote(.page)
+        _ = try #require(newPage)
         #expect(model.freshMindMap == map.id)
     }
 

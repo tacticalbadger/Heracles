@@ -287,7 +287,8 @@ struct MindMapOutsideTests {
         defer { release(harness) }
         let map = harness.map
         editor.editor.select(.blocks(["h", "p", "b"]))
-        #expect(editor.editor.copySelection(to: map.pasteboard))
+        let copied = editor.editor.copySelection(to: map.pasteboard)
+        #expect(copied)
         map.select(["d"])
         map.perform(.paste)
         // A paragraph is the note of the topic before it, as Make a Mind
@@ -305,7 +306,8 @@ struct MindMapOutsideTests {
         map.perform(.copy)
         let editor = EditorHarness(p("z"))
         editor.caret("z", 0)
-        #expect(editor.editor.paste(from: map.pasteboard))
+        let pasted = editor.editor.paste(from: map.pasteboard)
+        #expect(pasted)
         let lines = editor.outline.components(separatedBy: "\n")
         #expect(lines.contains { $0.hasPrefix("bullet#") && $0.hasSuffix(" a") })
         #expect(lines.contains { $0.hasPrefix("  bullet#") && $0.hasSuffix(" a1") })
@@ -387,13 +389,16 @@ struct MindMapOutsideTests {
 
         // Hovering over a topic, the topic is outlined; leaving, nothing is.
         let over = drag(clipboard, at: harness.middle("b"), on: map)
-        #expect(canvas.draggingEntered(over) == .copy)
+        let offered = canvas.draggingEntered(over)
+        #expect(offered == .copy)
         #expect(map.drop?.mark == .onto("b"))
         canvas.draggingExited(over)
         #expect(map.drop == nil)
 
-        #expect(canvas.draggingUpdated(over) == .copy)
-        #expect(canvas.performDragOperation(over))
+        let offered2 = canvas.draggingUpdated(over)
+        #expect(offered2 == .copy)
+        let taken = canvas.performDragOperation(over)
+        #expect(taken)
         #expect(map.drop == nil)
         let made = try #require(harness.children("b").first)
         #expect(map.document.topics[made]?.href == "heracles://note/note-1")
@@ -405,14 +410,16 @@ struct MindMapOutsideTests {
         // Far from anything, it floats there.
         let far = CGPoint(x: harness.frame("c").minX - 300, y: harness.frame("c").maxY + 250)
         let away = drag(clipboard, at: far, on: map)
-        #expect(canvas.draggingUpdated(away) == .copy)
+        let offered3 = canvas.draggingUpdated(away)
+        #expect(offered3 == .copy)
         guard case .float = map.drop?.mark else {
             Issue.record("a ghost shows where it floats")
             return
         }
         canvas.draggingEnded(away)
         #expect(map.drop == nil)
-        #expect(canvas.performDragOperation(away))
+        let taken2 = canvas.performDragOperation(away)
+        #expect(taken2)
         let floating = try #require(map.document.floating.first)
         let frame = harness.frame(floating)
         #expect(abs(frame.midX - far.x) <= 1 && abs(frame.midY - far.y) <= 1)
@@ -429,9 +436,11 @@ struct MindMapOutsideTests {
         clipboard.clearContents()
         clipboard.setString("this-map", forType: .sidebarNote)
         let itself = drag(clipboard, at: harness.middle("b"), on: map)
-        #expect(map.canvas.draggingEntered(itself) == [])
+        let offered = map.canvas.draggingEntered(itself)
+        #expect(offered == [])
         #expect(map.drop == nil)
-        #expect(!map.canvas.performDragOperation(itself))
+        let taken = map.canvas.performDragOperation(itself)
+        #expect(!taken)
         #expect(map.document == before)
     }
 
@@ -447,9 +456,11 @@ struct MindMapOutsideTests {
         clipboard.clearContents()
         clipboard.writeObjects([try pictureFile("Bay.png", in: folder) as NSURL])
         let over = drag(clipboard, at: harness.middle("b"), on: map)
-        #expect(canvas.draggingEntered(over) == .copy)
+        let offered = canvas.draggingEntered(over)
+        #expect(offered == .copy)
         #expect(map.drop?.mark == .onto("b"))
-        #expect(canvas.performDragOperation(over))
+        let taken = canvas.performDragOperation(over)
+        #expect(taken)
         #expect(source(of: "b", in: map) == "heracles-image://local/image1")
         #expect(harness.children("b").isEmpty, "no topic is made")
         map.undo()
@@ -460,8 +471,10 @@ struct MindMapOutsideTests {
         try "words".write(to: words, atomically: true, encoding: .utf8)
         clipboard.clearContents()
         clipboard.writeObjects([words as NSURL])
-        #expect(canvas.draggingEntered(drag(clipboard, at: harness.middle("b"), on: map)) == [])
-        #expect(!canvas.performDragOperation(drag(clipboard, at: harness.middle("b"), on: map)))
+        let offered2 = canvas.draggingEntered(drag(clipboard, at: harness.middle("b"), on: map))
+        #expect(offered2 == [])
+        let taken2 = canvas.performDragOperation(drag(clipboard, at: harness.middle("b"), on: map))
+        #expect(!taken2)
         let large = folder.appendingPathComponent("Large.png")
         #expect(FileManager.default.createFile(atPath: large.path, contents: nil))
         let handle = try FileHandle(forWritingTo: large)
@@ -469,7 +482,8 @@ struct MindMapOutsideTests {
         try handle.close()
         clipboard.clearContents()
         clipboard.writeObjects([large as NSURL])
-        #expect(!canvas.performDragOperation(drag(clipboard, at: harness.middle("b"), on: map)))
+        let taken3 = canvas.performDragOperation(drag(clipboard, at: harness.middle("b"), on: map))
+        #expect(!taken3)
         #expect(map.document.topics["b"]?.image == nil && harness.pictures.stored.count == 1)
     }
 
@@ -486,12 +500,14 @@ struct MindMapOutsideTests {
         clipboard.writeObjects([try pictureFile("Bay.png", in: folder) as NSURL, try pictureFile("Cove.png", in: folder) as NSURL])
         let far = CGPoint(x: harness.frame("c").minX - 300, y: harness.frame("c").maxY + 250)
         let away = drag(clipboard, at: far, on: map)
-        #expect(canvas.draggingEntered(away) == .copy)
+        let offered = canvas.draggingEntered(away)
+        #expect(offered == .copy)
         guard case .float = map.drop?.mark else {
             Issue.record("a ghost shows where it floats")
             return
         }
-        #expect(canvas.performDragOperation(away))
+        let taken = canvas.performDragOperation(away)
+        #expect(taken)
         #expect(map.document.floating.count == 2, "a topic for each picture")
         #expect(map.document.floating.compactMap { source(of: $0, in: map) }.count == 2)
         #expect(map.selection == Set(map.document.floating))
@@ -500,8 +516,10 @@ struct MindMapOutsideTests {
 
         // On a map that cannot be changed, nothing is taken.
         map.isEditable = false
-        #expect(canvas.draggingEntered(away) == [])
-        #expect(!canvas.performDragOperation(away))
+        let offered2 = canvas.draggingEntered(away)
+        #expect(offered2 == [])
+        let taken2 = canvas.performDragOperation(away)
+        #expect(!taken2)
         #expect(map.document.floating.isEmpty)
     }
 
@@ -573,7 +591,8 @@ struct MindMapOutsideTests {
         defer { clipboard.releaseGlobally() }
         clipboard.clearContents()
         clipboard.setString("note-1", forType: .sidebarNote)
-        #expect(map.canvas.performDragOperation(drag(clipboard, at: harness.middle("c"), on: map)))
+        let taken = map.canvas.performDragOperation(drag(clipboard, at: harness.middle("c"), on: map))
+        #expect(taken)
         let note = try #require(map.selection.first)
         #expect(map.document.topics[note]?.parent == "c" && map.document.topics[note]?.color != nil)
     }

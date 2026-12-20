@@ -52,7 +52,8 @@ struct MindMapCommandTests {
     /// show it as its pane would.
     @discardableResult
     private func openMap(editable: Bool = true) throws -> Note {
-        let note = try #require(workspace.createNote(.mindMap))
+        let noteMade = workspace.createNote(.mindMap)
+        let note = try #require(noteMade)
         model.saveDocument(note.id, content: treeMap, origin: "test")
         coordinator.show(noteID: note.id, editable: editable, change: model.documentChange(for: note.id))
         workspace.registerMap(coordinator.map, in: workspace.tree.focusedLeafID)
@@ -78,9 +79,11 @@ struct MindMapCommandTests {
 
     @Test func theMenuKnowsWhatCanBeDone() throws {
         #expect(workspace.mindMapState == nil, "with nothing open")
-        _ = try #require(workspace.createNote(.page))
+        let newPage = workspace.createNote(.page)
+        _ = try #require(newPage)
         #expect(workspace.mindMapState == nil, "a page is no map")
-        _ = try #require(workspace.createNote(.whiteboard))
+        let newWhiteboard = workspace.createNote(.whiteboard)
+        _ = try #require(newWhiteboard)
         #expect(workspace.mindMapState == nil, "nor is a whiteboard")
 
         try openMap()
@@ -96,7 +99,7 @@ struct MindMapCommandTests {
             "showBranchOnly", "showWholeMap", "outline.off",
         ]))
         #expect(can.isSuperset(of: ["exportPDF", "exportPNG", "exportOPML"]))
-        #expect(try state().shape == .right)
+        #expect(workspace.mindMapState?.shape == .right)
         let fresh = try state()
         #expect(fresh.look == .classic && fresh.zoom == 1 && !fresh.isOutline)
 
@@ -105,14 +108,14 @@ struct MindMapCommandTests {
         can = try state().can
         #expect(can.isSuperset(of: ["addChild", "addSibling", "editTitle", "color.red", "color.none", "shape.org"]))
         #expect(can.isDisjoint(with: ["addParent", "delete", "deleteTopicOnly", "shape.same", "fold"]))
-        #expect(try state().shape == .right)
+        #expect(workspace.mindMapState?.shape == .right)
 
         // A leaf.
         map.select(["a1"])
         can = try state().can
         #expect(can.isSuperset(of: ["addChild", "addSibling", "addParent", "delete", "deleteTopicOnly", "shape.timeline", "shape.same", "color.pink"]))
         #expect(!can.contains("fold"))
-        #expect(try state().shape == nil, "a branch that takes the map's shape")
+        #expect(workspace.mindMapState.map { $0.shape == nil } == true, "a branch that takes the map's shape")
 
         // Two siblings: a colour for both, no one shape.
         map.select(["a", "b"])
@@ -133,7 +136,7 @@ struct MindMapCommandTests {
     @Test func theMenusFollowTheOutlineAndABranch() throws {
         try openMap()
         map.select(["a"])
-        #expect(try state().can.isSuperset(of: ["showBranchOnly", "outline.on"]))
+        #expect(workspace.mindMapState?.can.isSuperset(of: ["showBranchOnly", "outline.on"]) == true)
         map.perform(.outline(true))
         var shown = try state()
         #expect(shown.isOutline, "View, as Outline is ticked")
@@ -143,7 +146,7 @@ struct MindMapCommandTests {
         shown = try state()
         #expect(shown.can.contains("showWholeMap") && !shown.can.contains("showBranchOnly"), "the root shown is not shown again")
         map.select(["a1"])
-        #expect(try state().can.contains("showBranchOnly"))
+        #expect(workspace.mindMapState?.can.contains("showBranchOnly") == true)
         map.perform(.showWholeMap)
         map.perform(.outline(false))
         shown = try state()
@@ -168,14 +171,15 @@ struct MindMapCommandTests {
         #expect(!HeraclesCommands.duplicatesTheNote(with: workspace.whiteboardState, map: workspace.mindMapState))
         // It duplicates the topic selected, and not the whole map.
         map.select(["a"])
-        #expect(try state().can.contains("duplicate"))
+        #expect(workspace.mindMapState?.can.contains("duplicate") == true)
         let notes = model.library.notebooks[0].children.count
         let topics = map.document.topics.count
         workspace.sendToMap(MapCommand.duplicate)
         #expect(model.library.notebooks[0].children.count == notes, "the whole map is not copied")
         #expect(map.document.topics.count > topics)
         // Back on a page, Command-D is the note's again.
-        _ = try #require(workspace.createNote(.page))
+        let newPage = workspace.createNote(.page)
+        _ = try #require(newPage)
         #expect(HeraclesCommands.duplicatesTheNote(with: workspace.whiteboardState, map: workspace.mindMapState))
     }
 
@@ -183,7 +187,8 @@ struct MindMapCommandTests {
         #expect(!HeraclesCommands.findsInTheMap(with: nil), "Find in PDF keeps it")
         try openMap()
         #expect(HeraclesCommands.findsInTheMap(with: workspace.mindMapState))
-        _ = try #require(workspace.createNote(.page))
+        let newPage = workspace.createNote(.page)
+        _ = try #require(newPage)
         #expect(!HeraclesCommands.findsInTheMap(with: workspace.mindMapState))
     }
 
@@ -192,7 +197,7 @@ struct MindMapCommandTests {
         // The look, as one step.
         workspace.sendToMap(MapCommand.look(.bold))
         #expect(map.document.look == .bold)
-        #expect(try state().look == .bold)
+        #expect(workspace.mindMapState?.look == .bold)
         map.undo()
         #expect(map.document.look == .classic)
         #expect(!map.canUndo, "one step")
@@ -200,7 +205,7 @@ struct MindMapCommandTests {
         // The map's shape, with nothing selected, as one step.
         workspace.sendToMap(MapCommand.shape(.org))
         #expect(map.document.topics["c"]?.structure == .org)
-        #expect(try state().shape == .org)
+        #expect(workspace.mindMapState?.shape == .org)
         map.undo()
         #expect(map.document.topics["c"]?.structure == .right)
         #expect(!map.canUndo)
@@ -210,7 +215,7 @@ struct MindMapCommandTests {
         workspace.sendToMap(MapCommand.shape(.timeline))
         #expect(map.document.topics["a"]?.structure == .timeline)
         #expect(map.document.topics["c"]?.structure == .right)
-        #expect(try state().shape == .timeline)
+        #expect(workspace.mindMapState?.shape == .timeline)
 
         // The colour of every topic selected, as one step.
         map.select(["a", "b"])
@@ -243,13 +248,13 @@ struct MindMapCommandTests {
         map.select(["a"])
         workspace.sendToMap(MapCommand.shape(.org))
         #expect(map.document.topics["a"]?.structure == .org)
-        #expect(try state().shape == .org)
+        #expect(workspace.mindMapState?.shape == .org)
         workspace.sendToMap(MapCommand.shape(nil))
         #expect(map.document.topics["a"]?.structure == nil)
-        #expect(try state().shape == nil)
+        #expect(workspace.mindMapState.map { $0.shape == nil } == true)
         // The map always has a shape: Same as the Map is not offered for the centre.
         map.select(["c"])
-        #expect(try state().can.contains("shape.same") == false)
+        #expect(workspace.mindMapState?.can.contains("shape.same") == false)
         workspace.sendToMap(MapCommand.shape(nil))
         #expect(map.document.topics["c"]?.structure == .right)
         map.select([])
@@ -261,7 +266,7 @@ struct MindMapCommandTests {
         try openMap()
         workspace.zoom(.zoomIn, .zoomIn)
         #expect(map.zoom == 1.25)
-        #expect(try state().zoom == 1.25)
+        #expect(workspace.mindMapState?.zoom == 1.25)
     }
 
     @Test func aMapThatHasGoneIsForgotten() throws {
@@ -273,7 +278,8 @@ struct MindMapCommandTests {
     // A map and a page made of each other, and a file brought in.
 
     @Test func aMapIsMadeOfThePageInThePaneAndOpened() throws {
-        let page = try #require(workspace.createNote(.page))
+        let pageMade = workspace.createNote(.page)
+        let page = try #require(pageMade)
         model.rename(page.id, to: "Weekend")
         model.saveDocument(page.id, content: #"{"type":"doc","content":[{"type":"heading","attrs":{"level":1,"blockId":"h1"},"content":[{"type":"text","text":"Friday"}]},{"type":"paragraph","attrs":{"blockId":"p1"},"content":[{"type":"text","text":"Ferry"}]}]}"#, origin: "test")
         // The page is open in an editor, with words typed and not yet saved.
@@ -338,16 +344,18 @@ struct MindMapCommandTests {
 
     @Test func theItemsAreOfferedOnlyWhereTheyApply() throws {
         #expect(!workspace.canMakeMindMap(of: nil) && !workspace.canMakePage(ofMindMap: nil))
-        let page = try #require(workspace.createNote(.page))
+        let pageMade = workspace.createNote(.page)
+        let page = try #require(pageMade)
         #expect(workspace.canMakeMindMap(of: page) && !workspace.canMakePage(ofMindMap: page))
         #expect(workspace.makePageOfActiveMindMap() == nil, "a page is no map")
-        let board = try #require(workspace.createNote(.whiteboard))
+        let boardMade = workspace.createNote(.whiteboard)
+        let board = try #require(boardMade)
         #expect(!workspace.canMakeMindMap(of: board) && !workspace.canMakePage(ofMindMap: board))
         let note = try openMap()
         let shown = try #require(model.library.note(note.id))
         #expect(workspace.canMakePage(ofMindMap: shown) && !workspace.canMakeMindMap(of: shown))
         #expect(workspace.makeMindMapOfActivePage() == nil, "a map is no page")
-        #expect(try state().can.isSuperset(of: ["exportPDF", "exportPNG", "exportOPML"]))
+        #expect(workspace.mindMapState?.can.isSuperset(of: ["exportPDF", "exportPNG", "exportOPML"]) == true)
         model.trash(note.id)
         let trashed = try #require(model.library.note(note.id))
         #expect(!workspace.canMakePage(ofMindMap: trashed))

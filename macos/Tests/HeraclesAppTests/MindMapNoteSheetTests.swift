@@ -320,7 +320,8 @@ struct MindMapNoteSheetTests {
         let text = try #require(harness.inNote)
         var theirs = map.document
         theirs.update(["d"]) { $0.color = .pink }
-        #expect(map.refresh(json: theirs.json))
+        let refreshed = map.refresh(json: theirs.json)
+        #expect(refreshed)
         #expect(map.document.topics["d"]?.color == .pink, "read in")
         #expect(map.noteSheet === sheet && harness.inNote === text, "the sheet and its caret stay")
         #expect(text.selectedRange() == NSRange(location: 4, length: 0))

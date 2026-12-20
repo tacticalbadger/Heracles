@@ -530,7 +530,8 @@ struct MapGeometryTests {
         let size = try #require(controller.relationWordsSize(relation))
         let box = try #require(layout.wordsBox(of: relation, size: size))
         #expect(kept.distance(to: CGPoint(x: box.midX, y: box.midY)) < 0.5)
-        #expect(try #require(controller.displayRect(of: id)).contains(kept.hull))
+        let room = try #require(controller.displayRect(of: id))
+        #expect(room.contains(kept.hull))
         // The words typed where they are drawn.
         controller.select([id])
         harness.key(36, "\r", .command)
@@ -540,7 +541,8 @@ struct MapGeometryTests {
         let made = controller.makeLayout(root: nil, outlineWidth: nil)
         #expect(made.layout.curves[id] == kept)
         // And the canvas has room for it.
-        #expect(try #require(layout.bounds).contains(kept.hull))
+        let bounds = try #require(layout.bounds)
+        #expect(bounds.contains(kept.hull))
     }
 
     // MARK: A relationship's words

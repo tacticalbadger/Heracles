@@ -199,7 +199,8 @@ struct MindMapExportTests {
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         window.orderBack(nil)
         defer { window.close() }
-        let note = try #require(workspace.createNote(.mindMap))
+        let noteMade = workspace.createNote(.mindMap)
+        let note = try #require(noteMade)
         model.saveDocument(note.id, content: exportMap, origin: "test")
         coordinator.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
         workspace.registerMap(coordinator.map, in: workspace.tree.focusedLeafID)
@@ -235,7 +236,8 @@ struct MindMapExportTests {
             #expect(model.lastError != nil)
 
             // A page in the pane is no map.
-            _ = try #require(workspace.createNote(.page))
+            let newPage = workspace.createNote(.page)
+            _ = try #require(newPage)
             #expect(!workspace.exportActiveMindMap(as: .pdf, to: out))
         }
     }

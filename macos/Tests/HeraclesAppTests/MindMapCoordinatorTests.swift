@@ -24,7 +24,8 @@ struct MindMapCoordinatorTests {
         store = try Store(dataDir: directory.appendingPathComponent("library").path)
         model = try AppModel(store: store)
         let notebook = model.library.notebooks[0].note
-        note = try #require(model.createNote(.mindMap, in: notebook.id))
+        let made = model.createNote(.mindMap, in: notebook.id)
+        note = try #require(made)
         coordinator = MindMapCoordinator(model: model)
         coordinator.map.pasteboard = BoardHarness.clipboard()
         _ = NSApplication.shared
@@ -45,6 +46,18 @@ struct MindMapCoordinatorTests {
     private func stored(_ id: String? = nil) throws -> MindMapDocument {
         let document = try #require(try store.getDocument(noteId: id ?? note.id))
         return try #require(MindMapDocument(json: document.content))
+    }
+
+    /// The map as the library has it, or nil: what an expectation reads,
+    /// where a `#require` may not be.
+    private func saved(_ id: String? = nil) -> MindMapDocument? {
+        guard let document = (try? store.getDocument(noteId: id ?? note.id)) ?? nil else { return nil }
+        return MindMapDocument(json: document.content)
+    }
+
+    /// The library's revision of the map, or nil, for an expectation.
+    private func savedRevision(_ id: String? = nil) -> Int64? {
+        ((try? store.getDocument(noteId: id ?? note.id)) ?? nil)?.revision
     }
 
     private func wait(_ seconds: Double = 60, until done: () -> Bool) async -> Bool {
@@ -96,17 +109,17 @@ struct MindMapCoordinatorTests {
         show()
         let before = try revision()
         map.change { $0.update(["a"]) { $0.color = .red } }
-        #expect(try revision() == before, "not at once")
-        #expect(await wait { (try? revision()) == before + 1 })
-        #expect(try stored().topics["a"]?.color == .red)
+        #expect(savedRevision() == before, "not at once")
+        #expect(await wait { savedRevision() == before + 1 })
+        #expect(saved()?.topics["a"]?.color == .red)
         #expect(model.documentChange(for: note.id) == DocumentChange(revision: before + 1, origin: coordinator.coordinatorID))
         // Several changes close together are one save.
         map.change { $0.update(["b"]) { $0.color = .green } }
         map.change { $0.update(["d"]) { $0.color = .pink } }
-        #expect(await wait { (try? revision()) == before + 2 })
+        #expect(await wait { savedRevision() == before + 2 })
         try? await Task.sleep(for: .milliseconds(500))
-        #expect(try revision() == before + 2)
-        #expect(try stored().topics["d"]?.color == .pink)
+        #expect(savedRevision() == before + 2)
+        #expect(saved()?.topics["d"]?.color == .pink)
     }
 
     @Test func anotherWindowsSaveIsReadIn() async throws {
@@ -172,12 +185,13 @@ struct MindMapCoordinatorTests {
         // Typed in a title here, and not yet saved.
         beginTyping(in: "b")
         type(" at nine")
-        #expect(try stored().plainTitle(of: "b") == "b")
+        #expect(saved()?.plainTitle(of: "b") == "b")
         // At once the other pane is clicked in, which gives it the
         // keyboard. Before anything is done there, this one hands over
         // what it holds and the other reads it.
-        #expect(window.makeFirstResponder(other.map.canvas))
-        #expect(try stored().plainTitle(of: "b") == "b at nine", "saved the moment the other took the keyboard")
+        let tookKeyboard = window.makeFirstResponder(other.map.canvas)
+        #expect(tookKeyboard)
+        #expect(saved()?.plainTitle(of: "b") == "b at nine", "saved the moment the other took the keyboard")
         #expect(other.map.document.plainTitle(of: "b") == "b at nine", "and read there before anything is done")
         // Something is changed there, and saved.
         other.map.change { $0.update(["d"]) { $0.color = .pink } }
@@ -272,7 +286,8 @@ struct MindMapCoordinatorTests {
         typeInNote("Ring first")
         // The other view is clicked in: this one closes its note and hands
         // the map over before anything is done there.
-        #expect(window.makeFirstResponder(other.map.canvas))
+        let tookKeyboard = window.makeFirstResponder(other.map.canvas)
+        #expect(tookKeyboard)
         #expect(map.noteSheet == nil)
         #expect(window.firstResponder === other.map.canvas)
         #expect(BoardDocument.plainText(of: other.map.document.topics["b"]?.note ?? []) == "Ring first")
@@ -363,7 +378,7 @@ struct MindMapCoordinatorTests {
         // window's keyboard all along, and hears only that the window is
         // in front.
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: otherWindow)
-        #expect(try stored().plainTitle(of: "b") == "b at nine")
+        #expect(saved()?.plainTitle(of: "b") == "b at nine")
         #expect(other.map.document.plainTitle(of: "b") == "b at nine")
         #expect(map.typing == "b", "handing over does not take the caret out here")
     }
@@ -380,8 +395,8 @@ struct MindMapCoordinatorTests {
             itsWindow.close()
         }
         // A long wait: every test of a view shares the one main thread.
-        let saved = await wait(120) { (try? self.stored().topics["a"]?.color) == .purple }
-        #expect(saved, "the change made a moment before the window closed is in the library")
+        let purple = await wait(120) { self.saved()?.topics["a"]?.color == .purple }
+        #expect(purple, "the change made a moment before the window closed is in the library")
     }
 
     @Test func flushSavesAndWaits() async throws {
@@ -390,18 +405,20 @@ struct MindMapCoordinatorTests {
         let before = try revision()
         map.change { $0.update(["a"]) { $0.color = .teal } }
         await coordinator.flush()
-        #expect(try revision() == before + 1)
-        #expect(try stored().topics["a"]?.color == .teal)
+        #expect(savedRevision() == before + 1)
+        #expect(saved()?.topics["a"]?.color == .teal)
         // And when another map is shown first, what that left is waited for too.
-        let other = try #require(model.createNote(.mindMap, in: note.parentId, title: "Other"))
+        let otherMade = model.createNote(.mindMap, in: note.parentId, title: "Other")
+        let other = try #require(otherMade)
         map.change { $0.update(["b"]) { $0.color = .teal } }
         show(other)
         await coordinator.flush()
-        #expect(try stored().topics["b"]?.color == .teal)
+        #expect(saved()?.topics["b"]?.color == .teal)
     }
 
     @Test func thePlaceIsKeptWhenAnotherMapIsShown() throws {
-        let other = try #require(model.createNote(.mindMap, in: note.parentId, title: "Other"))
+        let otherMade = model.createNote(.mindMap, in: note.parentId, title: "Other")
+        let other = try #require(otherMade)
         var places: [String: MapPlaceKept] = [:]
         coordinator.placeFor = { places[$0] }
         coordinator.keepPlace = { places[$0] = $1 }
@@ -425,7 +442,7 @@ struct MindMapCoordinatorTests {
         beginTyping(in: "b")
         let text = try #require(typingIn)
         type(" zzmapword")
-        #expect(await wait { (try? stored().plainTitle(of: "b")) == "b zzmapword" })
+        #expect(await wait { saved()?.plainTitle(of: "b") == "b zzmapword" })
         #expect(map.typing == "b", "saving does not take the caret out of the title")
         #expect(window.firstResponder === text)
         // A topic just made and still empty is not stored while the caret
@@ -437,10 +454,10 @@ struct MindMapCoordinatorTests {
         #expect(map.document.topics[made] != nil)
         // Saved without it, which is what was stored already.
         try? await Task.sleep(for: .milliseconds(700))
-        #expect(try stored().topics[made] == nil)
-        #expect(try stored().children(of: "d").isEmpty)
+        #expect(saved().map { $0.topics[made] == nil } == true)
+        #expect(saved()?.children(of: "d").isEmpty == true)
         type("Ferry")
-        #expect(await wait { (try? stored().plainTitle(of: made)) == "Ferry" })
+        #expect(await wait { saved()?.plainTitle(of: made) == "Ferry" })
         #expect(map.typing == made)
     }
 
@@ -492,7 +509,7 @@ struct MindMapCoordinatorTests {
         #expect(map.typing == nil)
         #expect(!map.isEditable)
         #expect(map.document.children(of: "d").count == 1, "the empty one is taken away")
-        #expect(await wait { (try? titles(under: "d", in: stored())) == ["Ferry"] })
+        #expect(await wait { saved().map { titles(under: "d", in: $0) } == ["Ferry"] })
     }
 
     @Test func closingThePaneClosesTheMenuAndThePanel() async throws {
@@ -519,7 +536,7 @@ struct MindMapCoordinatorTests {
         type("x")
         coordinator.leave()
         #expect(map.typing == nil)
-        #expect(await wait { (try? stored().plainTitle(of: "b")) == "bx" })
+        #expect(await wait { saved()?.plainTitle(of: "b") == "bx" })
         // Again, with the caret in an empty topic just made after another.
         show()
         map.select(["d"])
@@ -529,7 +546,7 @@ struct MindMapCoordinatorTests {
         #expect(map.document.children(of: "d").count == 2)
         coordinator.leave()
         #expect(map.typing == nil)
-        #expect(await wait { (try? titles(under: "d", in: stored())) == ["Ferry"] })
+        #expect(await wait { saved().map { titles(under: "d", in: $0) } == ["Ferry"] })
     }
 
     @Test func quittingSavesWhatWasBeingTyped() async throws {
@@ -540,7 +557,7 @@ struct MindMapCoordinatorTests {
         type("Ferry")
         press(#selector(NSResponder.insertNewline(_:)))
         await model.prepareToQuit()
-        #expect(try titles(under: "d", in: stored()) == ["Ferry"], "saved, and not the empty topic after it")
+        #expect(saved().map { titles(under: "d", in: $0) } == ["Ferry"], "saved, and not the empty topic after it")
         #expect(map.typing == nil)
     }
 
@@ -563,7 +580,7 @@ struct MindMapCoordinatorTests {
         let sheet = try #require(map.noteSheet)
         let text = try #require(inNote)
         typeInNote("Ring first")
-        #expect(await wait { (try? stored().topics["b"]?.note).map { BoardDocument.plainText(of: $0) } == "Ring first" })
+        #expect(await wait { saved()?.topics["b"].map { BoardDocument.plainText(of: $0.note) } == "Ring first" })
         #expect(map.noteSheet === sheet && window.firstResponder === text, "saving does not close the note")
         // Another window's save elsewhere on the map leaves it open.
         var theirs = try stored()
@@ -581,7 +598,7 @@ struct MindMapCoordinatorTests {
         typeInNote("x")
         coordinator.leave()
         #expect(map.noteSheet == nil)
-        #expect(await wait { (try? stored().topics["b"]?.note).map { BoardDocument.plainText(of: $0) } == "x" })
+        #expect(await wait { saved()?.topics["b"].map { BoardDocument.plainText(of: $0.note) } == "x" })
         // A topic just made, its note open and empty, is not saved.
         show()
         map.select(["d"])
@@ -590,7 +607,7 @@ struct MindMapCoordinatorTests {
         #expect(map.noteSheet != nil && map.document.children(of: "d").count == 1)
         await model.prepareToQuit()
         #expect(map.noteSheet == nil && map.document.children(of: "d").isEmpty)
-        #expect(try stored().children(of: "d").isEmpty)
+        #expect(saved()?.children(of: "d").isEmpty == true)
     }
 
     @Test func trashingTheNoteClosesTheSheetAndANoteIsThenRead() async throws {
@@ -602,7 +619,7 @@ struct MindMapCoordinatorTests {
         model.trash(note.id)
         show(editable: false)
         #expect(map.noteSheet == nil)
-        #expect(await wait { (try? stored().topics["b"]?.note).map { BoardDocument.plainText(of: $0) } == "Ring" })
+        #expect(await wait { saved()?.topics["b"].map { BoardDocument.plainText(of: $0.note) } == "Ring" })
         map.select(["b"])
         map.perform(.note)
         #expect(map.noteSheet?.editor.isEditable == false)
@@ -635,11 +652,12 @@ struct MindMapCoordinatorTests {
         coordinator.leave()
         #expect(model.library.note(note.id)?.title == MindMapCoordinator.defaultTitle, "not inside the update")
         #expect(await wait { model.library.note(note.id)?.title == "Porto" })
-        #expect(await wait { (try? stored().plainTitle(of: map.document.rootID)) == "Porto" })
+        #expect(await wait { saved()?.plainTitle(of: map.document.rootID) == "Porto" })
     }
 
     @Test func aMapAlreadyNamedKeepsItsName() async throws {
-        let named = try #require(model.createNote(.mindMap, in: note.parentId, title: "Trip map"))
+        let namedMade = model.createNote(.mindMap, in: note.parentId, title: "Trip map")
+        let named = try #require(namedMade)
         show(named)
         beginTyping(in: map.document.rootID)
         type("Lisbon")
@@ -657,7 +675,8 @@ struct MindMapCoordinatorTests {
     }
 
     @Test func aLinkToANoteOpensItAndWithCommandBesideIt() throws {
-        let page = try #require(model.createNote(.page, in: note.parentId, title: "Trip plan"))
+        let pageMade = model.createNote(.page, in: note.parentId, title: "Trip plan")
+        let page = try #require(pageMade)
         show()
         var opened: [(String, Bool)] = []
         coordinator.onOpen = { opened.append(($0, $1)) }

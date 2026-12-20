@@ -122,7 +122,7 @@ struct MapCurve: Equatable, Sendable {
     /// it: points alone, a long curve's 20 or more apart, can step over a
     /// topic one line high. Only frames that meet its hull are tried, and
     /// then only against the runs of pieces whose box they meet.
-    func crossings(of frames: [CGRect], upTo limit: Int = .max) -> Int {
+    func crossings(of frames: [CGRect], upTo limit: Int = .max, passingOver ends: (CGRect, CGRect)? = nil) -> Int {
         // Grown by 1, so that a box with no width or height still meets.
         let hull = hull.insetBy(dx: -1, dy: -1)
         var points: [CGPoint] = [start]
@@ -138,6 +138,7 @@ struct MapCurve: Equatable, Sendable {
         }
         var count = 0
         for frame in frames where frame.intersects(hull) {
+            if let ends, frame == ends.0 || frame == ends.1 { continue }
             let crossed = runs.contains { run in
                 frame.intersects(run.box)
                     && (run.first..<run.last).contains { Self.segment(points[$0], points[$0 + 1], passesThrough: frame) }
@@ -174,13 +175,21 @@ struct MapCurve: Equatable, Sendable {
     /// `relationWays` that crosses none, or else the first that crosses the
     /// fewest. With nothing in the way it is the plain curve.
     static func relation(from: CGRect, to: CGRect, avoiding others: [CGRect]) -> MapCurve {
-        var best: (curve: MapCurve, count: Int)?
-        for way in relationWays(from: from, to: to) {
-            let count = way.crossings(of: others, upTo: best?.count ?? .max)
-            if count == 0 { return way }
-            if count < (best?.count ?? .max) { best = (way, count) }
+        route(from: from, to: to, among: others).curve
+    }
+
+    /// The way `relation(from:to:avoiding:)` takes, and whether it is the
+    /// plain curve. `frames` may hold the two ends' own, which are passed
+    /// over, so that one list of every topic serves every relationship.
+    static func route(from: CGRect, to: CGRect, among frames: [CGRect]) -> (curve: MapCurve, isPlain: Bool) {
+        var best: (curve: MapCurve, count: Int, index: Int)?
+        for (index, way) in relationWays(from: from, to: to).enumerated() {
+            let count = way.crossings(of: frames, upTo: best?.count ?? .max, passingOver: (from, to))
+            if count == 0 { return (way, index == 0) }
+            if count < (best?.count ?? .max) { best = (way, count, index) }
         }
-        return best?.curve ?? relation(from: from, to: to)
+        guard let best else { return (relation(from: from, to: to), true) }
+        return (best.curve, best.index == 0)
     }
 
     func point(at t: CGFloat) -> CGPoint {
@@ -242,6 +251,7 @@ extension MapLayout {
     /// The box a relationship's words of `size` are drawn and clicked in,
     /// on its curve as this layout has it. `nil` when an end does not show.
     func wordsBox(of relation: MapRelation, size: CGSize) -> CGRect? {
+        if let kept = words[relation.id] { return kept.box }
         guard let curve = curve(of: relation) else { return nil }
         return curve.wordsBox(at: wordsFraction(on: curve, size: size), size: size)
     }
@@ -340,7 +350,8 @@ extension MindMapDocument {
         for relation in relations {
             guard let curve = layout.curve(of: relation) else { continue }
             var distance = curve.distance(to: point)
-            if distance > 0, let size = words(relation), layout.wordsBox(of: relation, size: size)?.contains(point) == true {
+            if distance > 0, let box = layout.words[relation.id]?.box ?? words(relation).flatMap({ layout.wordsBox(of: relation, size: $0) }),
+                box.contains(point) {
                 distance = 0
             }
             if distance <= reach && distance <= (found?.distance ?? .infinity) { found = (relation.id, distance) }

@@ -146,6 +146,13 @@ struct MapBrace: Equatable, Sendable {
 /// box. A tree to a side never grows back toward its parent, so that the
 /// line to it never crosses its own children. Every pass is linear in the
 /// topics that show, and none recurses.
+/// Where a relationship's words are: how far along its curve, and the box
+/// round them.
+struct MapWords: Equatable, Sendable {
+    var place: CGFloat
+    var box: CGRect
+}
+
 struct MapLayout: Equatable, Sendable {
     /// Every topic that shows.
     var frames: [String: CGRect] = [:]
@@ -181,6 +188,10 @@ struct MapLayout: Equatable, Sendable {
     /// given its words: the one that crosses the fewest other topics. None
     /// in the outline.
     var curves: [String: MapCurve] = [:]
+    /// Where each relationship with words has them: the place along its
+    /// curve and the box they are drawn and clicked in. Worked out with the
+    /// curves, for a layout made with the words' sizes.
+    var words: [String: MapWords] = [:]
 
     /// A relationship's curve as this layout has it, or the plain curve for
     /// one it did not work out. `nil` when an end does not show.
@@ -196,7 +207,8 @@ struct MapLayout: Equatable, Sendable {
     /// (`MapLayout+Lines.swift`). `size` is asked once for each topic that
     /// shows.
     static func make(_ document: MindMapDocument, root: String? = nil, outlineWidth: CGFloat? = nil,
-                     metrics: MapMetrics = .standard, size: (String) -> CGSize) -> MapLayout {
+                     metrics: MapMetrics = .standard, words: (MapRelation) -> CGSize? = { _ in nil },
+                     size: (String) -> CGSize) -> MapLayout {
         if let outlineWidth {
             return outline(document, root: root, width: outlineWidth, metrics: metrics, size: size)
         }
@@ -226,21 +238,25 @@ struct MapLayout: Equatable, Sendable {
             engine.place(root, at: origin, into: &layout)
         }
         layout.bounds = engine.bounds(of: layout)
-        layout.routeRelations(of: document)
+        layout.routeRelations(of: document, words: words)
         return layout
     }
 
-    /// Work out the way each relationship takes, and give the canvas room
-    /// for one that goes round the map.
-    private mutating func routeRelations(of document: MindMapDocument) {
+    /// Work out the way each relationship takes and where its words go,
+    /// and give the canvas room for a way that goes round the map. One list
+    /// of every topic's frame serves them all.
+    private mutating func routeRelations(of document: MindMapDocument, words: (MapRelation) -> CGSize?) {
         guard !document.relations.isEmpty else { return }
-        let all = Array(frames)
+        let all = Array(frames.values)
         for relation in document.relations {
             guard let from = frames[relation.from], let to = frames[relation.to] else { continue }
-            let others = all.compactMap { $0.key == relation.from || $0.key == relation.to ? nil : $0.value }
-            let curve = MapCurve.relation(from: from, to: to, avoiding: others)
+            let (curve, isPlain) = MapCurve.route(from: from, to: to, among: all)
             curves[relation.id] = curve
-            if curve != MapCurve.relation(from: from, to: to) { bounds = bounds?.union(curve.hull) }
+            if !isPlain { bounds = bounds?.union(curve.hull) }
+            if let size = words(relation) {
+                let place = wordsFraction(on: curve, size: size)
+                self.words[relation.id] = MapWords(place: place, box: curve.wordsBox(at: place, size: size))
+            }
         }
     }
 

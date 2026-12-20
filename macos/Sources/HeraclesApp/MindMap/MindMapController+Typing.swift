@@ -85,6 +85,8 @@ extension MindMapController {
         guard !layout.isOutline, let relation = document.relations.first(where: { $0.id == id }),
             let curve = layout.curve(of: relation)
         else { return nil }
+        if let kept = layout.words[id] { return kept.place }
+        // No words yet: where a line of them would go.
         let size = relationWordsSize(relation) ?? CGSize(width: 0, height: ceil(EditorTheme.lineHeight(of: Self.relationTitleFont)))
         return layout.wordsFraction(on: curve, size: size)
     }

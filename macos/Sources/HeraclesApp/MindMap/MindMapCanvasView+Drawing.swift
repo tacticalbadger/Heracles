@@ -484,10 +484,11 @@ struct MapDrawing {
                 NSBezierPath(roundedRect: rect.insetBy(dx: -4, dy: -1), xRadius: 4, yRadius: 4).fill()
                 continue
             }
-            guard !title.isEmpty, let size = controller.relationWordsSize(relation) else { continue }
+            // Where they cover no topic, if there is such a place: worked out
+            // with the layout.
+            guard !title.isEmpty, let box = layout.words[relation.id]?.box else { continue }
             let words = NSAttributedString(string: title, attributes: [.font: Self.wordsFont, .foregroundColor: NSColor.secondaryLabelColor])
-            // Where they cover no topic, if there is such a place.
-            let patch = curve.wordsBox(at: layout.wordsFraction(on: curve, size: size), size: size).insetBy(dx: -4, dy: -1)
+            let patch = box.insetBy(dx: -4, dy: -1)
             WhiteboardCanvasView.paper.setFill()
             NSBezierPath(roundedRect: patch, xRadius: 4, yRadius: 4).fill()
             words.draw(at: CGPoint(x: patch.minX + 4, y: patch.minY + 1))

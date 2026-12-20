@@ -659,7 +659,8 @@ final class MindMapController: NSObject {
         var boxes: [String: TopicBox] = [:]
         var wanted: [String] = []
         let shown = root ?? document.rootID
-        let layout = MapLayout.make(document, root: root, outlineWidth: outlineWidth) { id in
+        // A relationship's words are measured here, and placed with its way.
+        let layout = MapLayout.make(document, root: root, outlineWidth: outlineWidth, words: relationWordsSize) { id in
             guard let topic = document.topics[id] else { return .zero }
             let level = measurer.level(of: id, in: document, outline: outlineWidth != nil)
             var widest: CGFloat?

@@ -530,6 +530,10 @@ struct MapGeometryTests {
         let size = try #require(controller.relationWordsSize(relation))
         let box = try #require(layout.wordsBox(of: relation, size: size))
         #expect(kept.distance(to: CGPoint(x: box.midX, y: box.midY)) < 0.5)
+        // Placed once with the layout, where the rule puts them.
+        let placed = try #require(layout.words[id])
+        #expect(placed.box == box && placed.place == layout.wordsFraction(on: kept, size: size))
+        #expect(placed.box == kept.wordsBox(at: placed.place, size: size))
         let room = try #require(controller.displayRect(of: id))
         #expect(room.contains(kept.hull))
         // The words typed where they are drawn.

@@ -682,6 +682,16 @@ final class MindMapController: NSObject {
         TopicMeasurer.pictureSource(of: topic).flatMap { pictures[$0] }
     }
 
+    /// Ask for each of these pictures that has not come and was never asked
+    /// for: what a layout the pane has not shown needs, such as the whole
+    /// map written out while a branch is shown alone. True when any of them
+    /// has come by the time this returns, as the library's do at once.
+    func askForPictures(_ sources: [String]) -> Bool {
+        let missing = sources.filter { pictures[$0] == nil }
+        for source in missing { askForPicture(source) }
+        return missing.contains { pictures[$0] != nil }
+    }
+
     private func askForMissingPictures() {
         for id in layout.order {
             guard let topic = document.topics[id], let source = TopicMeasurer.pictureSource(of: topic) else { continue }

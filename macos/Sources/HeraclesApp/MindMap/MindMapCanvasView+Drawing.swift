@@ -35,10 +35,11 @@ struct MapDrawing {
     private static let wordsFont = NSFont.systemFont(ofSize: 11)
     private static let boundaryTitleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
 
-    init(controller: MindMapController, dirty: CGRect, isExporting: Bool) {
+    /// The map as the pane shows it.
+    init(controller: MindMapController, dirty: CGRect) {
         self.controller = controller
         self.dirty = dirty
-        self.isExporting = isExporting
+        isExporting = false
         document = controller.document
         layout = controller.layout
         look = MapLook.named(controller.document.look)

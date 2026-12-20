@@ -8,10 +8,6 @@ import AppKit
 final class MindMapCanvasView: NSView {
     weak var controller: MindMapController?
 
-    /// True while the map is drawn to be written out: the fold dots and
-    /// what shows the selection are the screen's, and are left out.
-    var isExporting = false
-
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
@@ -198,7 +194,7 @@ final class MindMapCanvasView: NSView {
         WhiteboardCanvasView.paper.setFill()
         dirtyRect.fill()
         guard let controller else { return }
-        MapDrawing(controller: controller, dirty: dirtyRect, isExporting: isExporting).draw()
+        MapDrawing(controller: controller, dirty: dirtyRect).draw()
     }
 }
 

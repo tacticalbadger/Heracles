@@ -150,6 +150,38 @@ struct MindMapExportTests {
         #expect(map.zoom == zoom && map.scrollView.contentView.bounds.origin == origin)
     }
 
+    @Test func aPictureThePaneHasNotLoadedIsLoadedForTheExport() throws {
+        // A centre with a branch `a`, and a topic `p` holding a picture
+        // under another branch, shown from the start as `a` alone, as a map
+        // whose kept view is a branch comes back: `p`'s picture was never
+        // asked for.
+        let harness = MapHarness()
+        let map = harness.map
+        map.host = nil
+        let source = "heracles-image://local/view"
+        map.load(json: #"{"type": "doc", "content": [{"type": "mindTopic", "attrs": {"id": "c"}}, {"type": "mindTopic", "attrs": {"id": "a", "parent": "c"}}, {"type": "mindTopic", "attrs": {"id": "q", "parent": "c"}}, {"type": "mindTopic", "attrs": {"id": "p", "parent": "q"}, "content": [{"type": "image", "attrs": {"src": "\#(source)", "alt": null, "title": null}}]}]}"#)
+        map.restoreViews(isOutline: false, branch: "a")
+        let red = ImmediatePictureHost.picture(NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1), size: CGSize(width: 60, height: 40))
+        let host = ImmediatePictureHost(red)
+        harness.pictureHost = host
+        map.host = harness
+        let topic = try #require(map.document.topics["p"])
+        #expect(map.picture(of: topic) == nil && host.asked.isEmpty, "never asked for")
+
+        let png = try #require(map.pngData())
+        #expect(host.asked == [source])
+        #expect(map.picture(of: topic) != nil)
+        #expect(map.branch == "a", "the pane still shows the branch")
+        let whole = map.makeLayout(root: nil, outlineWidth: nil)
+        let bounds = try #require(whole.layout.bounds).insetBy(dx: -40, dy: -40).integral
+        let frame = try #require(whole.layout.frames["p"])
+        let place = try #require(whole.boxes["p"]?.picture).offsetBy(dx: frame.minX, dy: frame.minY)
+        #expect(place.size == CGSize(width: 60, height: 40), "measured by the picture: \(place)")
+        let picture = try #require(NSBitmapImageRep(data: png))
+        let colour = try #require(picture.colorAt(x: Int(2 * (place.midX - bounds.minX)), y: Int(2 * (place.midY - bounds.minY)))?.usingColorSpace(.sRGB))
+        #expect(colour.redComponent > 0.9 && colour.greenComponent < 0.3 && colour.blueComponent < 0.1, "red, as the picture is, give or take the move between colour spaces, and not the grey stand-in: \(colour)")
+    }
+
     // Through the window, with what is typed saved first.
 
     private func withMapInPane(_ work: (Workspace, AppModel, MindMapCoordinator, URL, Note) throws -> Void) throws {
@@ -278,4 +310,38 @@ struct MindMapExportTests {
             try #require(imported.map.pngData()).write(to: out.appendingPathComponent("twelve.png"))
         }
     }
+}
+
+/// Answers for a picture at once, as the library does from its image store.
+@MainActor
+final class ImmediatePictureHost: BlockEditorHost {
+    let image: NSImage
+    var asked: [String] = []
+
+    init(_ image: NSImage) { self.image = image }
+
+    /// A picture of one colour, held as pixels.
+    static func picture(_ colour: NSColor, size: CGSize) -> NSImage {
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let context = NSGraphicsContext(bitmapImageRep: bitmap)!.cgContext
+        context.setFillColor(colour.cgColor)
+        context.fill(CGRect(origin: .zero, size: size))
+        let image = NSImage(size: size)
+        image.addRepresentation(bitmap)
+        return image
+    }
+
+    func editorDidChange(_ editor: BlockEditorController) {}
+    func editorDidFocus(_ editor: BlockEditorController) {}
+    func editor(_ editor: BlockEditorController, openLink href: String) {}
+    func editor(_ editor: BlockEditorController, storeImage data: Data, mime: String) -> String? { nil }
+    func editor(_ editor: BlockEditorController, loadImage source: String, completion: @escaping @MainActor (NSImage?) -> Void) {
+        asked.append(source)
+        completion(image)
+    }
+    func editor(_ editor: BlockEditorController, documentFromHTML html: String) -> String? { nil }
+    func editor(_ editor: BlockEditorController, copyLinkToBlock id: String) {}
+    func editor(_ editor: BlockEditorController, tableContextChanged context: TableContext?) {}
 }

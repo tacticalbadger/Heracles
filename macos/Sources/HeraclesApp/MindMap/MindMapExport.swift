@@ -50,7 +50,11 @@ extension MindMapController {
     /// The whole map laid out as a map, and the page that holds it: its
     /// bounds and the margin. Folded branches stay folded.
     private func exportLayout(margin: CGFloat) -> (layout: MapLayout, boxes: [String: TopicBox], page: CGRect)? {
-        let made = makeLayout(root: nil, outlineWidth: nil)
+        var made = makeLayout(root: nil, outlineWidth: nil)
+        // A topic is measured by its picture: one that came only now is
+        // laid out again at its size. One that has not come is the grey
+        // stand-in, as on the screen.
+        if askForPictures(made.pictures) { made = makeLayout(root: nil, outlineWidth: nil) }
         guard let bounds = made.layout.bounds, !bounds.isEmpty else { return nil }
         return (made.layout, made.boxes, bounds.insetBy(dx: -margin, dy: -margin).integral)
     }
@@ -129,7 +133,10 @@ extension Workspace {
         settleMapViews(of: note.id)
         switch kind {
         case .pdf, .png:
-            guard let data = kind == .pdf ? map.pdfData() : map.pngData() else { return false }
+            guard let data = kind == .pdf ? map.pdfData() : map.pngData() else {
+                model.lastError = "Could not draw the mind map to export it"
+                return false
+            }
             return model.attempt { try data.write(to: destination, options: .atomic) } != nil
         case .opml:
             return model.attempt { try model.store.exportOpml(noteId: note.id, destination: destination.path) } != nil

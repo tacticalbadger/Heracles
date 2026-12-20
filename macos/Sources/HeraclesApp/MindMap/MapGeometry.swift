@@ -63,8 +63,14 @@ struct MapCurve: Equatable, Sendable {
                        y: a * start.y + b * control1.y + c * control2.y + d * end.y)
     }
 
-    /// Where its words go: halfway along it.
+    /// Halfway along it.
     var middle: CGPoint { point(at: 0.5) }
+
+    /// The box of words of `size` centred on the curve at `t`.
+    func wordsBox(at t: CGFloat, size: CGSize) -> CGRect {
+        let centre = point(at: t)
+        return CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height)
+    }
 
     /// The distance from a point to the curve, measured against it in 48
     /// straight pieces.
@@ -82,6 +88,28 @@ struct MapCurve: Equatable, Sendable {
 }
 
 extension MapLayout {
+    /// The places along a relationship's curve its words are tried at,
+    /// nearest the middle first.
+    static let relationWordsPlaces: [CGFloat] = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]
+
+    /// Where along `curve` words of `size` go: the first of the places tried
+    /// at which their box, grown by 2, crosses no topic's frame, and the
+    /// middle if none is clear. Every frame is tried: with a few
+    /// relationships on a map of thousands of topics that is still cheap.
+    func wordsFraction(on curve: MapCurve, size: CGSize) -> CGFloat {
+        Self.relationWordsPlaces.first { t in
+            let box = curve.wordsBox(at: t, size: size).insetBy(dx: -2, dy: -2)
+            return !frames.values.contains { $0.intersects(box) }
+        } ?? 0.5
+    }
+
+    /// The box a relationship's words of `size` are drawn, clicked and typed
+    /// in, on the curve between topics at `from` and `to`.
+    func wordsBox(from: CGRect, to: CGRect, size: CGSize) -> CGRect {
+        let curve = MapCurve.relation(from: from, to: to)
+        return curve.wordsBox(at: wordsFraction(on: curve, size: size), size: size)
+    }
+
     static func distance(from point: CGPoint, toSegment one: CGPoint, _ two: CGPoint) -> CGFloat {
         let dx = two.x - one.x, dy = two.y - one.y
         let length = dx * dx + dy * dy
@@ -167,13 +195,18 @@ extension MapLayout {
 extension MindMapDocument {
     /// The relationship nearest the point within `reach` of its curve, of
     /// those both of whose ends show; the later in the document on a tie.
-    /// None in the outline, which draws no relationships.
-    func relation(at point: CGPoint, in layout: MapLayout, within reach: CGFloat) -> String? {
+    /// A point on a relationship's words, whose size `words` gives, is on
+    /// it. None in the outline, which draws no relationships.
+    func relation(at point: CGPoint, in layout: MapLayout, within reach: CGFloat,
+                  words: (MapRelation) -> CGSize? = { _ in nil }) -> String? {
         guard !layout.isOutline else { return nil }
         var found: (id: String, distance: CGFloat)?
         for relation in relations {
             guard let from = layout.frames[relation.from], let to = layout.frames[relation.to] else { continue }
-            let distance = MapCurve.relation(from: from, to: to).distance(to: point)
+            var distance = MapCurve.relation(from: from, to: to).distance(to: point)
+            if distance > 0, let size = words(relation), layout.wordsBox(from: from, to: to, size: size).contains(point) {
+                distance = 0
+            }
             if distance <= reach && distance <= (found?.distance ?? .infinity) { found = (relation.id, distance) }
         }
         return found?.id

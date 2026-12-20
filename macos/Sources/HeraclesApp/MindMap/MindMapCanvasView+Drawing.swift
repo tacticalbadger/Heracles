@@ -32,7 +32,7 @@ struct MapDrawing {
     /// draws what of them is inside.
     private static let reach = MindMapController.displayReach
     private static let labelTextFont = TopicMeasurer.labelFont
-    private static let wordsFont = NSFont.systemFont(ofSize: 11)
+    private static let wordsFont = MindMapController.relationTitleFont
     private static let boundaryTitleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
 
     /// The map as the pane shows it.
@@ -482,12 +482,10 @@ struct MapDrawing {
                 NSBezierPath(roundedRect: rect.insetBy(dx: -4, dy: -1), xRadius: 4, yRadius: 4).fill()
                 continue
             }
-            guard !title.isEmpty else { continue }
+            guard !title.isEmpty, let size = controller.relationWordsSize(relation) else { continue }
             let words = NSAttributedString(string: title, attributes: [.font: Self.wordsFont, .foregroundColor: NSColor.secondaryLabelColor])
-            let size = words.size()
-            let middle = curve.middle
-            let patch = CGRect(x: middle.x - size.width / 2 - 4, y: middle.y - size.height / 2 - 1, width: size.width + 8,
-                               height: size.height + 2)
+            // Where they cover no topic, if there is such a place.
+            let patch = layout.wordsBox(from: from, to: to, size: size).insetBy(dx: -4, dy: -1)
             WhiteboardCanvasView.paper.setFill()
             NSBezierPath(roundedRect: patch, xRadius: 4, yRadius: 4).fill()
             words.draw(at: CGPoint(x: patch.minX + 4, y: patch.minY + 1))

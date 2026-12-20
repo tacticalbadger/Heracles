@@ -135,7 +135,7 @@ extension MindMapController {
             return
         }
         let line = onMap(Self.lineReach)
-        if let id = document.relation(at: point, in: layout, within: line) ?? layout.boundary(at: point, within: line) {
+        if let id = document.relation(at: point, in: layout, within: line, words: relationWordsSize) ?? layout.boundary(at: point, within: line) {
             // Not dragged: a press selects it, and a double-click types its words.
             if clicks >= 2, isEditable {
                 beginTyping(id, at: point)

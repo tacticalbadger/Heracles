@@ -448,6 +448,25 @@ struct MindMapTypingTests {
         #expect(grown.contains(map.textView.frame.origin))
     }
 
+    @Test func aRelationshipsWordsAreTypedWhereTheyAreDrawnAndStayThereWhileTyped() throws {
+        let harness = MapHarness(tripMap())
+        let map = harness.map
+        let relation = try #require(map.document.relations.first { $0.id == "r" })
+        let from = try #require(map.layout.frames[relation.from]), to = try #require(map.layout.frames[relation.to])
+        let size = try #require(map.relationWordsSize(relation))
+        let drawn = map.layout.wordsBox(from: from, to: to, size: size)
+        map.select(["r"])
+        harness.key(36, "\r", .command)
+        #expect(map.typing == "r")
+        let frame = map.textView.frame
+        // Centred where the words are drawn, give or take the caret's room.
+        #expect(abs(frame.midX - 1 - drawn.midX) < 1 && abs(frame.midY - drawn.midY) < 2)
+        harness.type(" and much later, when everything else is done")
+        #expect(map.textView.frame.origin == frame.origin, "the text view does not move under the caret")
+        harness.press(escapeKey)
+        #expect(map.typing == nil && map.typingWordsPlace == nil)
+    }
+
     // MARK: Review Focus 3: a title with the caret when something else happens
 
     @Test func aRefreshWhileTypingKeepsTheCaret() throws {

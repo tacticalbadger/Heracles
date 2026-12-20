@@ -161,6 +161,11 @@ final class MindMapController: NSObject {
     /// typing was last made a step: what a step of the typing goes back to.
     @ObservationIgnored var typingBefore: MindMapDocument?
     @ObservationIgnored var typingStart: [JSONValue] = []
+    /// Where along its curve the words of the relationship with the caret
+    /// are typed: the place they had when the caret arrived, kept until it
+    /// leaves, so that the text view does not jump from under the caret as
+    /// the words grow.
+    @ObservationIgnored var typingWordsPlace: CGFloat?
     /// Something was typed since the caret arrived, so that this view's
     /// title wins over another window's.
     @ObservationIgnored var typedSinceArrival = false

@@ -407,7 +407,7 @@ extension MindMapController {
         closeNote()
         endTyping()
         let line = onMap(Self.lineReach)
-        let hit = layout.topic(at: point) ?? document.relation(at: point, in: layout, within: line)
+        let hit = layout.topic(at: point) ?? document.relation(at: point, in: layout, within: line, words: relationWordsSize)
             ?? layout.boundary(at: point, within: line)
         guard let hit else { return canvasMenu(at: point) }
         if !selection.contains(hit) { select([hit]) }

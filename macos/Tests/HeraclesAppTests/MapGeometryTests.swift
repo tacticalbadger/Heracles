@@ -427,4 +427,77 @@ struct MapGeometryTests {
             #expect(curve.distance(to: CGPoint(x: curve.middle.x, y: curve.middle.y + 1000)) > 500)
         }
     }
+
+    // MARK: A relationship's words
+
+    /// A relationship from `from` at (0, 0) to `to` at (400, 0), each 80 by
+    /// 30, in a layout of those two and `others`. Its curve runs from
+    /// (80, 15) to (400, 15), bowed up so that its middle is at (240, -45).
+    private func wordsLayout(_ others: [String: CGRect]) -> (MapLayout, MapCurve) {
+        var layout = MapLayout()
+        layout.frames = ["from": CGRect(x: 0, y: 0, width: 80, height: 30), "to": CGRect(x: 400, y: 0, width: 80, height: 30)]
+        layout.frames.merge(others) { one, _ in one }
+        layout.order = layout.frames.keys.sorted()
+        let curve = MapCurve.relation(from: layout.frames["from"]!, to: layout.frames["to"]!)
+        return (layout, curve)
+    }
+
+    private let words = CGSize(width: 60, height: 14)
+
+    @Test func aRelationshipsWordsMoveOffATopicBetweenItsEnds() throws {
+        // A topic over the middle of the curve, and over the places either
+        // side of it out to 0.3 and 0.7.
+        let (layout, curve) = wordsLayout(["between": CGRect(x: 200, y: -60, width: 80, height: 30)])
+        let middle = curve.middle
+        #expect(abs(middle.x - 240) < 0.5 && abs(middle.y + 45) < 0.5)
+        let fraction = layout.wordsFraction(on: curve, size: words)
+        #expect(fraction == 0.2)
+        // Every place tried before it crosses a topic, grown by 2, and it
+        // crosses none.
+        func crosses(_ t: CGFloat) -> Bool {
+            let box = curve.wordsBox(at: t, size: words).insetBy(dx: -2, dy: -2)
+            return layout.frames.values.contains { $0.intersects(box) }
+        }
+        for t in MapLayout.relationWordsPlaces.prefix(while: { $0 != fraction }) {
+            #expect(crosses(t), "\(t)")
+        }
+        #expect(!crosses(fraction))
+        // The box is centred on the curve there.
+        let box = curve.wordsBox(at: fraction, size: words)
+        let point = curve.point(at: fraction)
+        #expect(abs(box.midX - point.x) < 0.001 && abs(box.midY - point.y) < 0.001 && box.size == words)
+        #expect(layout.wordsBox(from: layout.frames["from"]!, to: layout.frames["to"]!, size: words) == box)
+    }
+
+    @Test func withNoClearPlaceTheyStayAtTheMiddle() throws {
+        // A topic over the whole of the curve between its ends.
+        let (layout, curve) = wordsLayout(["over": CGRect(x: 80, y: -200, width: 320, height: 200)])
+        #expect(layout.wordsFraction(on: curve, size: words) == 0.5)
+        #expect(layout.wordsBox(from: layout.frames["from"]!, to: layout.frames["to"]!, size: words)
+            == curve.wordsBox(at: 0.5, size: words))
+    }
+
+    @Test func withNothingInTheWayTheyAreAtTheMiddle() throws {
+        let (layout, curve) = wordsLayout([:])
+        #expect(layout.wordsFraction(on: curve, size: words) == 0.5)
+        // A topic away from the curve is not in the way.
+        let (far, farCurve) = wordsLayout(["far": CGRect(x: 200, y: 300, width: 80, height: 30)])
+        #expect(far.wordsFraction(on: farCurve, size: words) == 0.5)
+    }
+
+    @Test func aClickOnARelationshipsWordsFindsIt() throws {
+        let counter = Counter()
+        var map = try threeMain()
+        let added = map.addRelation(from: "a", to: "d", newID: counter.next)
+        let relation = try #require(added)
+        let layout = layOut(map)
+        let from = try #require(layout.frames["a"]), to = try #require(layout.frames["d"])
+        let wide = CGSize(width: 300, height: 14)
+        let box = layout.wordsBox(from: from, to: to, size: wide)
+        // A corner of wide words lies far from the curve, and is still the
+        // relationship's when the words are measured.
+        let corner = CGPoint(x: box.maxX - 1, y: box.minY + 1)
+        #expect(map.relation(at: corner, in: layout, within: 4) == nil)
+        #expect(map.relation(at: corner, in: layout, within: 4, words: { $0.id == relation ? wide : nil }) == relation)
+    }
 }

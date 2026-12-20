@@ -36,6 +36,7 @@ extension MindMapController {
             // the map: the title must still be there to type in.
             guard titleRect(of: id) != nil else { return }
             select([id])
+            typingWordsPlace = relationWordsPlace(of: id)
             typing = id
             typingIsNew = isNew && document.topics[id] != nil
             typingOwnsStep = typingIsNew
@@ -69,9 +70,29 @@ extension MindMapController {
         return document.relations.first { $0.id == id }?.title
     }
 
+    /// The size of a relationship's words as the canvas draws them; `nil`
+    /// for none.
+    func relationWordsSize(_ relation: MapRelation) -> CGSize? {
+        let words = MindMapDocument.plainText(relation.title)
+        guard !words.isEmpty else { return nil }
+        return NSAttributedString(string: words, attributes: [.font: Self.relationTitleFont]).size()
+    }
+
+    /// Where along its curve a relationship's words go, for the size they
+    /// have now: see `MapLayout.wordsFraction`. `nil` for anything else, or
+    /// a relationship that does not show.
+    func relationWordsPlace(of id: String) -> CGFloat? {
+        guard !layout.isOutline, let relation = document.relations.first(where: { $0.id == id }),
+            let from = layout.frames[relation.from], let to = layout.frames[relation.to]
+        else { return nil }
+        let size = relationWordsSize(relation) ?? CGSize(width: 0, height: ceil(EditorTheme.lineHeight(of: Self.relationTitleFont)))
+        return layout.wordsFraction(on: MapCurve.relation(from: from, to: to), size: size)
+    }
+
     /// Where a title is typed, in the map's coordinates: over a topic's
-    /// text, over a boundary's title strip, or across the middle of a
-    /// relationship's curve. `nil` for one that does not show.
+    /// text, over a boundary's title strip, or across a relationship's
+    /// curve where its words go, the place they had when the caret arrived.
+    /// `nil` for one that does not show.
     func titleRect(of id: String) -> CGRect? {
         if let frame = layout.frames[id], let box = box(of: id) {
             return box.text.offsetBy(dx: frame.minX, dy: frame.minY)
@@ -92,7 +113,8 @@ extension MindMapController {
         guard let relation = document.relations.first(where: { $0.id == id }), let from = layout.frames[relation.from],
             let to = layout.frames[relation.to]
         else { return nil }
-        let middle = MapCurve.relation(from: from, to: to).middle
+        let place = (typing == id ? typingWordsPlace : nil) ?? relationWordsPlace(of: id) ?? 0.5
+        let middle = MapCurve.relation(from: from, to: to).point(at: place)
         let height = ceil(EditorTheme.lineHeight(of: Self.relationTitleFont))
         return CGRect(x: middle.x - Self.relationTitleWidth / 2, y: middle.y - height / 2, width: Self.relationTitleWidth,
                       height: height)
@@ -238,6 +260,7 @@ extension MindMapController {
     func stopTyping() {
         guard typing != nil else { return }
         typing = nil
+        typingWordsPlace = nil
         typingIsNew = false
         typingOwnsStep = false
         typingBefore = nil

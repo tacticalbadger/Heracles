@@ -328,13 +328,20 @@ struct MindMapNoteSheetTests {
         harness.typeInNote("!")
         #expect(harness.noteText("b") == "Ring!")
 
-        // Typed in since it opened: its text wins over an older note.
-        var older = map.document
-        older.update(["b"]) { $0.note = noteBlocks("Older") }
-        map.refresh(json: older.json)
-        #expect(harness.noteText("b") == "Ring!" && map.noteSheet === sheet)
+        // Another view changed the same note. A view reads another's change
+        // only when it has nothing unsaved, so theirs is the later one: it
+        // is shown and nothing is written back, though this sheet was
+        // typed in since it opened.
+        var later = map.document
+        later.update(["b"]) { $0.note = noteBlocks("Later") }
+        let changes = harness.changes
+        map.refresh(json: later.json)
+        #expect(harness.noteText("b") == "Later" && map.noteSheet === sheet)
+        #expect(sheet.editor.document.blocks.map(\.text.string) == ["Later"])
+        #expect(harness.changes == changes, "nothing is written back")
+        #expect(harness.inNote?.isDescendant(of: sheet) == true, "the keyboard stays in the note")
 
-        // Not typed in: it shows the note as it now is.
+        // And so with a sheet not typed in at all.
         map.closeNote()
         map.perform(.note)
         let fresh = try #require(map.noteSheet)
@@ -344,6 +351,35 @@ struct MindMapNoteSheetTests {
         #expect(harness.noteText("b") == "Newer")
         #expect(fresh.editor.document.blocks.map(\.text.string) == ["Newer"])
         #expect(map.noteSheet === fresh && harness.inNote?.isDescendant(of: fresh) == true)
+    }
+
+    @Test func aKeystrokeOnItsWayInANoteSurvivesAnotherViewsMapReadIn() throws {
+        let harness = openOnB()
+        defer { harness.window.close() }
+        let map = harness.map
+        let sheet = try #require(map.noteSheet)
+        harness.typeInNote("Ring")
+        // Another view hands over as the next letter is typed: its map has
+        // another note for this topic, and a colour this one has not.
+        var theirs = map.document
+        theirs.update(["b"]) { $0.note = noteBlocks("Theirs") }
+        theirs.update(["d"]) { $0.color = .pink }
+        var held: [String] = []
+        harness.whenAskedToHandOver = {
+            held.append(harness.noteText("b"))
+            if held.count == 1 { map.refresh(json: theirs.json) }
+        }
+        harness.typeInNote("!")
+        #expect(held.first == "Ring", "a letter typed in a note has the other views hand over before it goes into the map")
+        #expect(map.document.topics["d"]?.color == .pink, "their map was read in")
+        #expect(harness.noteText("b") == "Ring!", "and the letter on its way is kept over their note")
+        #expect(map.noteSheet === sheet && harness.inNote?.isDescendant(of: sheet) == true)
+        harness.typeInNote("?")
+        #expect(harness.noteText("b") == "Ring!?")
+        // What was typed since their map was read in is one step.
+        harness.pressInNote(escapeKey)
+        map.undo()
+        #expect(harness.noteText("b") == "Theirs" && !map.canUndo)
     }
 
     @Test func aRefreshThatRemovesItsTopicClosesIt() throws {

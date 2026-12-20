@@ -59,7 +59,7 @@ extension MindMapController {
         setNoteSheet(sheet)
         noteBefore = document
         noteStart = topic.note
-        noteTypedSinceOpen = false
+        noteCompositionWasKept = false
         // Under the menu opened with `/`, which is shown in front of everything.
         floatingView.addSubview(sheet, positioned: .below, relativeTo: menuView)
         placeNoteSheet()
@@ -110,7 +110,7 @@ extension MindMapController {
         setNoteSheet(nil)
         noteBefore = nil
         noteStart = []
-        noteTypedSinceOpen = false
+        noteCompositionWasKept = false
         noteTopic = nil
         noteKeyboardWatch?.invalidate()
         noteKeyboardWatch = nil
@@ -192,14 +192,21 @@ extension MindMapController {
     /// step, and tell the host, as a title's keystroke does.
     func noteTyped(_ id: String, blocks: [JSONValue]) {
         guard noteSheet?.topicID == id, isEditable, let old = document.topics[id]?.note, old != blocks else { return }
-        noteTypedSinceOpen = true
+        // What an input method is composing has changed, if it was that.
+        noteCompositionWasKept = false
+        // A letter typed in a note is something done to the map: every
+        // other view hands over first. Their map read in here finds this
+        // letter on its way, and keeps it; it may also close the sheet,
+        // when the note's topic has gone from theirs.
+        othersHandOver()
+        guard noteSheet?.topicID == id, document.topics[id] != nil else { return }
         changeWithoutStep { $0.update([id]) { $0.note = blocks } }
     }
 
     /// The note's editor took the keyboard: the map is about to be worked
     /// on, as when the canvas takes it.
     func noteDidFocus() {
-        host?.mindMapWillBeUsed(self)
+        othersHandOver()
         host?.mindMapDidFocus(self)
     }
 
@@ -217,11 +224,27 @@ extension MindMapController {
 
     // MARK: Another window's map
 
-    /// Another window's map was read in while a note is open. A topic that
-    /// has gone closes it, writing nothing. Otherwise it stays, with its
-    /// caret, and this sheet's text wins only if it was typed in since it
-    /// opened; if not, it shows the note as it now is.
-    func noteWasRefreshed() {
+    /// Whether the sheet holds something this view's own map does not yet
+    /// hold: a keystroke on its way into the map. Asked before another
+    /// view's map takes the place of this one's.
+    var isNoteOnItsWay: Bool {
+        guard let sheet = noteSheet, let held = sheet.shown, let own = document.topics[sheet.topicID]?.note else { return false }
+        return held != own
+    }
+
+    /// Whether an input method is composing in the note's text.
+    private func isComposing(in sheet: TopicNoteSheet) -> Bool {
+        guard let text = canvas.window?.firstResponder as? NSTextView, text.isDescendant(of: sheet) else { return false }
+        return text.hasMarkedText()
+    }
+
+    /// Another view's map was read in while a note is open. A topic that
+    /// has gone closes it, writing nothing. Otherwise it stays, and their
+    /// note, which is the later one, is shown, by the rule a title being
+    /// typed has (`typingWasRefreshed`): only a keystroke `onItsWay`, in
+    /// the sheet and not yet in this view's map when theirs was read, is
+    /// kept over it, and so, once, is what an input method is composing.
+    func noteWasRefreshed(onItsWay: Bool) {
         guard let sheet = noteSheet else { return }
         let id = sheet.topicID
         // The steps were forgotten: a topic held for its note is no longer
@@ -235,17 +258,29 @@ extension MindMapController {
         noteStart = theirs
         let held = sheet.shown ?? []
         if held != theirs {
-            if noteTypedSinceOpen, isEditable {
+            let composing = isComposing(in: sheet)
+            if isEditable, onItsWay || (composing && !noteCompositionWasKept) {
+                if !onItsWay { noteCompositionWasKept = true }
                 changeWithoutStep { $0.update([id]) { $0.note = held } }
             } else {
+                noteCompositionWasKept = false
                 let hadKeyboard = (canvas.window?.firstResponder as? NSView)?.isDescendant(of: sheet) == true
+                // A composition that gives way is given up: the input
+                // method is told so before the text goes from under it.
+                if composing { (canvas.window?.firstResponder as? NSTextView)?.inputContext?.discardMarkedText() }
+                // Loading it forgets the editor's own undo, which would
+                // undo to text that is no longer anyone's.
                 sheet.show(blocks: theirs)
                 if hadKeyboard { caretAtEnd(of: sheet.editor) }
             }
         }
-        if !selection.contains(id) { select([id]) }
         // Folded away elsewhere: out of the map, and out of sight.
-        if layout.frames[id] == nil { closeNote() }
+        guard noteSheet === sheet else { return }
+        if layout.frames[id] == nil {
+            closeNote()
+        } else if !selection.contains(id) {
+            select([id])
+        }
     }
 
     // MARK: Where the sheet is

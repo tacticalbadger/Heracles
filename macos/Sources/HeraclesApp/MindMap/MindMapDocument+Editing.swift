@@ -130,6 +130,44 @@ extension MindMapDocument {
         return id
     }
 
+    /// Make here a topic that `other`, another reading of the same map,
+    /// holds and this one does not: where it is there, by the edit that
+    /// made it there, and with what it carries there. For a topic just made
+    /// in one view, which is in no save while it has nothing, when another
+    /// view's map is read in over it. False, with nothing changed, when
+    /// its place is not here: its parent, the topic it was made over, or
+    /// the topics it sums up.
+    mutating func adopt(_ id: String, from other: MindMapDocument) -> Bool {
+        guard !isTaken(id), let theirs = other.topics[id] else { return false }
+        var made = self
+        let new: String?
+        if let names = theirs.summary {
+            new = made.addSummary(of: Set(names.filter { made.topics[$0] != nil })) { id }
+        } else if let under = other.childOrder[id], !under.isEmpty {
+            // A parent made over a topic, which is all it holds.
+            guard under.count == 1 else { return false }
+            new = made.addParent(of: under[0]) { id }
+        } else if let parent = theirs.parent {
+            new = made.addChild(of: parent, at: other.children(of: parent).firstIndex(of: id), side: theirs.side) { id }
+        } else {
+            new = made.addFloating(at: theirs.position ?? .zero) { id }
+        }
+        guard new == id, made.topics[id] != nil else { return false }
+        made.update([id]) { topic in
+            topic.title = theirs.title
+            topic.note = theirs.note
+            topic.labels = theirs.labels
+            topic.markers = theirs.markers
+            topic.check = theirs.check
+            topic.href = theirs.href
+            topic.image = theirs.image
+            topic.color = theirs.color
+            topic.structure = theirs.structure
+        }
+        self = made
+        return true
+    }
+
     // MARK: Removing
 
     /// Take away topics with everything under them, and boundaries and

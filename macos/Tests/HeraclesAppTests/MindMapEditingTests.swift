@@ -1025,6 +1025,75 @@ struct MindMapEditingTests {
         #expect(map.boundaries == [MapBoundary(id: "g", topics: ["b"])])
     }
 
+    // MARK: A topic of another reading of the map
+
+    @Test func aTopicJustMadeInOneReadingIsMadeAgainInAnother() throws {
+        // A map on two sides, so that a main topic has a side and a colour.
+        let json = mapJSON([
+            #""id": "c""#, #""id": "a", "parent": "c""#, #""id": "a1", "parent": "a""#, #""id": "a2", "parent": "a""#,
+            #""id": "b", "parent": "c""#, #""id": "d", "parent": "c""#, #""id": "f", "x": 300, "y": 200"#,
+        ])
+        let base = try read(json)
+        // Each way a topic is made, in one reading of the map.
+        let ways: [(String, (inout MindMapDocument) -> String?)] = [
+            ("a child", { $0.addChild(of: "a", newID: { "new" }) }),
+            ("a sibling above", { $0.addSibling(of: "a1", above: true, newID: { "new" }) }),
+            ("a main topic", { $0.addSibling(of: "b", newID: { "new" }) }),
+            ("a floating topic", { $0.addFloating(at: CGPoint(x: 40, y: 400), newID: { "new" }) }),
+            ("a sibling of a floating topic", { $0.addSibling(of: "f", newID: { "new" }) }),
+            ("a parent over a topic", { $0.addParent(of: "a2", newID: { "new" }) }),
+            ("a summary", { $0.addSummary(of: ["a1", "a2"], newID: { "new" }) }),
+        ]
+        for (name, make) in ways {
+            var mine = base
+            let made = make(&mine)
+            #expect(made == "new", "\(name)")
+            // A checkbox and a colour alone are nothing, and go with it.
+            mine.update(["new"]) { $0.check = .todo; $0.color = .teal }
+
+            // Another reading that is the same map: with the topic made
+            // again in it, it is this one, to the last attribute.
+            var same = base
+            let adopted = same.adopt("new", from: mine)
+            #expect(adopted, "\(name)")
+            #expect(same == mine, "\(name): where it was, with what it carries")
+            #expect(MindMapDocument(json: same.json) == same, "\(name): and the map is whole")
+
+            // Another reading that was changed elsewhere meanwhile: the
+            // topic is made in it where it was, and the change stays.
+            var theirs = base
+            theirs.update(["d"]) { $0.color = .pink }
+            theirs.addChild(of: "b", newID: { "elsewhere" })
+            let carried = theirs.adopt("new", from: mine)
+            #expect(carried, "\(name)")
+            #expect(theirs.topics["new"]?.parent == mine.topics["new"]?.parent, "\(name)")
+            #expect(theirs.topics["new"]?.summary == mine.topics["new"]?.summary, "\(name)")
+            #expect(theirs.childOrder["new"] == mine.childOrder["new"], "\(name)")
+            #expect(theirs.topics["new"]?.check == .todo && theirs.topics["new"]?.color == .teal, "\(name)")
+            #expect(theirs.topics["d"]?.color == .pink && theirs.topics["elsewhere"] != nil, "\(name): what was changed elsewhere stays")
+            if let parent = mine.topics["new"]?.parent {
+                #expect(theirs.children(of: parent).firstIndex(of: "new") == mine.children(of: parent).firstIndex(of: "new"), "\(name)")
+            } else {
+                #expect(theirs.topics["new"]?.position == mine.topics["new"]?.position, "\(name)")
+            }
+            #expect(MindMapDocument(json: theirs.json) == theirs, "\(name): and the map is whole")
+        }
+
+        // Its place gone from the other reading, it is not made there, and
+        // nothing of that reading is changed.
+        var mine = base
+        mine.addChild(of: "a1", newID: { "new" })
+        var gone = base
+        gone.remove(["a"])
+        let before = gone
+        let adopted = gone.adopt("new", from: mine)
+        #expect(!adopted && gone == before)
+        // Nor a second time, where it already is.
+        var twice = mine
+        let again = twice.adopt("new", from: mine)
+        #expect(!again && twice == mine)
+    }
+
     @Test func aWideBranchIsMovedAndCopiedQuickly() throws {
         let counter = Counter()
         var topics = [#""id": "c", "structure": "right""#, #""id": "a", "parent": "c""#, #""id": "b", "parent": "c""#]

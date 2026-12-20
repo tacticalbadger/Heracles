@@ -8,8 +8,10 @@ protocol MindMapHost: AnyObject {
     func mindMapDidChange(_ map: MindMapController)
     func mindMapDidFocus(_ map: MindMapController)
     /// The map is about to be worked on: it took the keyboard, its window
-    /// did, or something is being dropped on it. The time to make sure it
-    /// is the newest there is.
+    /// did, or it is about to be changed. The time for every other view of
+    /// it to hand over what it holds, and for this one to read that. Asked
+    /// at every change, a keystroke among them, so it is to cost nothing
+    /// when no other view holds anything.
     func mindMapWillBeUsed(_ map: MindMapController)
     /// What to show for a topic that stands for a note. `nil` for a note that is gone.
     func mindMap(_ map: MindMapController, titleAndIconOf noteID: String) -> (title: String, icon: String?, symbol: String)?
@@ -169,9 +171,11 @@ final class MindMapController: NSObject {
     /// The caret was put in a fresh map's centre before the canvas was in a
     /// window, and takes the keyboard when it is.
     @ObservationIgnored var caretWaitsForWindow = false
-    /// Something was typed since the caret arrived, so that this view's
-    /// title wins over another window's.
-    @ObservationIgnored var typedSinceArrival = false
+    /// What an input method is composing in the title was kept over another
+    /// view's title once, and has not changed since: left as it is, it
+    /// gives way to the next, so that two compositions at rest in two views
+    /// cannot write over each other for ever.
+    @ObservationIgnored var compositionWasKept = false
     /// The one character just typed, for the marks typed as Markdown.
     @ObservationIgnored var typedCharacter: String?
     /// A keystroke's title is being put in the map: the text view holds it
@@ -221,9 +225,9 @@ final class MindMapController: NSObject {
     /// window's map was last read in: what a step of the note goes back to.
     @ObservationIgnored var noteBefore: MindMapDocument?
     @ObservationIgnored var noteStart: [JSONValue] = []
-    /// Something was typed in the sheet since it opened, so that its note
-    /// wins over another window's.
-    @ObservationIgnored var noteTypedSinceOpen = false
+    /// What an input method is composing in the note was kept over another
+    /// view's note once, and has not changed since: as for a title.
+    @ObservationIgnored var noteCompositionWasKept = false
     /// A topic just made and still empty, kept with its step open while its
     /// note is: given a note, it stays; given nothing, it goes.
     @ObservationIgnored var noteTopic: String?
@@ -340,37 +344,80 @@ final class MindMapController: NSObject {
     /// another window, or another pane of this one. The reader stays where
     /// they are. The steps to undo are forgotten: a step kept from before
     /// would write over the other's work.
+    ///
+    /// A view reads another's map only when it has nothing unsaved, so what
+    /// theirs holds of a title being typed here, or of a note open here, is
+    /// the later of the two and is shown. Only what is in the text and not
+    /// yet in this view's map, a keystroke on its way, is kept over it.
     @discardableResult
     func refresh(json: String) -> Bool {
-        guard let loaded = MindMapDocument(json: json, newID: newID) else { return false }
+        guard var loaded = MindMapDocument(json: json, newID: newID) else { return false }
         guard loaded != document else { return true }
+        // Asked of this view's own map, before theirs takes its place.
+        let titleOnItsWay = isTitleOnItsWay
+        let noteOnItsWay = isNoteOnItsWay
+        // A topic just made here, with the caret in it and nothing given
+        // it yet, is in no save, so their map has not got it. It is made
+        // again in theirs, where it was, with its step begun again: it and
+        // its first title are still one step, and left empty it still goes.
+        let theirs = loaded
+        var carried = false
+        if let id = typing, typingIsNew, isEditable, document.topics[id]?.hasNothing == true, loaded.topics[id] == nil {
+            carried = loaded.adopt(id, from: document)
+            // Theirs with it is this view's own map: nothing was changed.
+            if carried, loaded == document { return true }
+        }
         closeMenu()
         document = loaded
         history.clear()
         hasBegunStep = false
+        if carried {
+            history.record(theirs)
+            hasBegunStep = true
+        }
         selection = selection.filter(isInDocument)
         // The steps were forgotten: a topic held for its panel is no
         // longer the last step, and is not settled by one. The panel closes.
         panelTopic = nil
         closePanel()
         if typing != nil {
-            typingWasRefreshed()
+            typingWasRefreshed(onItsWay: titleOnItsWay, carried: carried)
         } else {
             relayout()
         }
         // An open note stays, with its caret, unless its topic has gone.
-        noteWasRefreshed()
+        noteWasRefreshed(onItsWay: noteOnItsWay)
         return true
     }
 
     /// The document to store.
     var json: String { document.json }
 
+    // MARK: Handing over
+
+    /// Before this view changes the map, every other view of it hands over
+    /// what it holds and this one reads that, so that no view ever changes
+    /// a map that lacks what another has not yet saved.
+    ///
+    /// This is the one call for it. Everything that changes the document
+    /// begins with it: `change`, `changeQuietly`, `beginStep`,
+    /// `changeWithinStep`, `changeWithoutStep`, `revertStep`, `undo` and
+    /// `redo`, and nothing else sets the document but reading a map in. So
+    /// a new way to change the map cannot forget it. What reads the
+    /// selection or the layout before it changes the map, a command, a
+    /// press, a key, a letter typed, calls it first of all too, so that
+    /// another view's map is read in before anything is worked out from
+    /// this one. It costs the host a look when no other view holds anything.
+    func othersHandOver() {
+        host?.mindMapWillBeUsed(self)
+    }
+
     /// Change the map, as one step. Recorded so that it can be undone, laid
     /// out again, and the host told. A change that changes nothing is no
     /// step.
     func change(_ work: (inout MindMapDocument) -> Void) {
         guard isEditable else { return }
+        othersHandOver()
         closeNote()
         settlePanel()
         if typing != nil, typingOwnsStep, changeUnderNewTopic(work) { return }
@@ -426,6 +473,7 @@ final class MindMapController: NSObject {
     /// change's step begins from the map as it is now, so that undoing it
     /// does not fold anything again.
     func changeQuietly(_ work: (inout MindMapDocument) -> Void) {
+        othersHandOver()
         let before = document
         work(&document)
         guard document != before else { return }
@@ -436,6 +484,7 @@ final class MindMapController: NSObject {
     /// parts: a drag. `forgetStep` throws it away if nothing came of it.
     func beginStep() {
         guard isEditable else { return }
+        othersHandOver()
         closeNote()
         settlePanel()
         history.record(document)
@@ -454,6 +503,7 @@ final class MindMapController: NSObject {
     /// step was begun already.
     func changeWithinStep(_ work: (inout MindMapDocument) -> Void) {
         guard isEditable else { return }
+        othersHandOver()
         let before = document
         work(&document)
         if document != before { afterChange() }
@@ -464,6 +514,7 @@ final class MindMapController: NSObject {
     /// longer be redone.
     func changeWithoutStep(_ work: (inout MindMapDocument) -> Void) {
         guard isEditable else { return }
+        othersHandOver()
         let before = document
         work(&document)
         guard document != before else { return }
@@ -487,7 +538,11 @@ final class MindMapController: NSObject {
     /// it was then. False when the last step is not one `beginStep` kept.
     @discardableResult
     func revertStep() -> Bool {
-        guard isEditable, hasBegunStep, let before = history.undo(from: document) else { return false }
+        guard isEditable else { return false }
+        // Reading another view's map in forgets the steps, this one too:
+        // there is then nothing here to go back to.
+        othersHandOver()
+        guard hasBegunStep, let before = history.undo(from: document) else { return false }
         history.forgetRedo()
         hasBegunStep = false
         document = before
@@ -503,6 +558,9 @@ final class MindMapController: NSObject {
 
     func undo() {
         guard isEditable else { return }
+        // An undo is something done to the map, in a title and in a note
+        // too: every other view hands over first.
+        othersHandOver()
         // With a note open, its own history first, whatever the route; with
         // nothing of its own left, the note closes, keeping what is left of
         // it, and the map's step before is undone. A topic just made and
@@ -531,6 +589,7 @@ final class MindMapController: NSObject {
 
     func redo() {
         guard isEditable else { return }
+        othersHandOver()
         if let sheet = noteSheet {
             if sheet.editor.canRedo {
                 sheet.editor.redo()
@@ -746,14 +805,14 @@ final class MindMapController: NSObject {
     }
 
     func canvasDidFocus() {
-        host?.mindMapWillBeUsed(self)
+        othersHandOver()
         host?.mindMapDidFocus(self)
     }
 
     /// The text view a title is typed in took the keyboard: the map is
     /// about to be worked on, as when the canvas takes it.
     func titleDidFocus() {
-        host?.mindMapWillBeUsed(self)
+        othersHandOver()
         host?.mindMapDidFocus(self)
     }
 
@@ -761,7 +820,7 @@ final class MindMapController: NSObject {
     /// have had the keyboard in it all along, so nothing else says that it
     /// is about to be worked on.
     func windowBecameKey() {
-        host?.mindMapWillBeUsed(self)
+        othersHandOver()
     }
 
     /// Command with the scroll wheel: closer or further, about the place

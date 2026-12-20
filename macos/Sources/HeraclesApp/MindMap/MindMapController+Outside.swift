@@ -336,7 +336,7 @@ extension MindMapController {
     /// without one: every other view of the map hands over what it holds,
     /// and the menu, a note, a panel and a title being typed are settled.
     private func prepareForChangeFromOutside() {
-        host?.mindMapWillBeUsed(self)
+        othersHandOver()
         closeMenu()
         closeNote()
         settlePanel()

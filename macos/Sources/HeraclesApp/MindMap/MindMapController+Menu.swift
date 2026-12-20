@@ -402,6 +402,9 @@ extension MindMapController {
     /// not selected is selected alone first. On empty canvas, what can be
     /// put there. Its items act through `perform`, as every command does.
     func context(at point: CGPoint) -> NSMenu? {
+        // A right-click ends the typing, which can change the map: every
+        // other view hands over what it holds first, as for a command.
+        othersHandOver()
         closeMenu()
         // A right-click is a click elsewhere, which closes an open note.
         closeNote()
@@ -457,7 +460,7 @@ extension MindMapController {
         menu.addItem(actionItem("Add Floating Topic Here", enabled: isEditable && letsTopicsFloat) { [weak self] in
             guard let self else { return }
             // As a command does: any other view of the map hands over first.
-            host?.mindMapWillBeUsed(self)
+            othersHandOver()
             addFloatingTopic(at: point)
         })
         // What is pasted floats at the click, not in the middle of the view.

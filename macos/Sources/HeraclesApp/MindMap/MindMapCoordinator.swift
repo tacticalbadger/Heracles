@@ -22,12 +22,19 @@ struct MapPlaceKept: Equatable, Sendable {
 /// one has changes of its own not yet saved, and before anything is done
 /// in one view of a map every other view of it hands over what it holds.
 /// The two are kept apart and alike on purpose: a rule changed in one is
-/// changed in the other.
+/// changed in the other. A map goes further than a whiteboard does today
+/// in two places, both below: the hand-over is asked for at every change
+/// of the map and not only when the keyboard is taken, and a view that has
+/// not yet been told of another's save reads it then too.
 ///
 /// What a map adds is the title being typed. It is in the map at every
 /// keystroke, so the delayed save saves it without taking the caret out;
 /// but whenever this view is done with the map, the typing is ended before
 /// the last save, so that a topic just made and left empty is never stored.
+/// A letter typed is a change like any other: the map asks for the other
+/// views' hand-over at every one, and at an undo in a title or a note, by
+/// the one call everything that changes it begins with
+/// (`MindMapController.othersHandOver`).
 @MainActor
 final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
     let map = MindMapController()
@@ -87,9 +94,12 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
             guard !isDirty else { return }
             guard let document = model.document(for: noteID) else { return }
             // The same map, changed elsewhere: the reader stays where they
-            // are, and a title being typed in keeps its caret.
-            map.refresh(json: document.content)
+            // are, and a title being typed in keeps its caret. The revision
+            // is kept first: reading the map in can put a keystroke on its
+            // way into it, which asks the other views to hand over again,
+            // and that must find this revision read already.
             self.shown?.revision = document.revision
+            map.refresh(json: document.content)
             return
         }
         // Another map. What was typed and changed on the one before is
@@ -186,8 +196,10 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
     /// it, unless this one holds changes of its own, which win.
     func catchUp() {
         guard let shown, !isDirty, let document = model.document(for: shown.noteID), document.revision > shown.revision else { return }
-        map.refresh(json: document.content)
+        // The revision first, as in `show`: a hand-over asked for from
+        // inside the reading finds it read already.
         self.shown?.revision = document.revision
+        map.refresh(json: document.content)
     }
 
     // MARK: What the map asks of the app
@@ -215,6 +227,10 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
     /// Each other view first settles what it has open: a note, a panel, and
     /// a new topic held behind either. Settled late, after this view had
     /// changed the map, they would be saved over what was done here.
+    ///
+    /// Asked at every change of the map, each letter typed among them. With
+    /// no other view of the map it is a look through the open editors, and
+    /// with none of them holding anything nothing is saved or read.
     func mindMapWillBeUsed(_ map: MindMapController) {
         guard let shown else { return }
         let others = model.editors(MindMapCoordinator.self).filter { $0 !== self && $0.shown?.noteID == shown.noteID }
@@ -227,7 +243,12 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
             other.save()
             handedOver = true
         }
-        if handedOver { catchUp() }
+        // Another view may also have saved by itself a moment ago, with
+        // this one not yet told: the window tells its views of a save
+        // after it is made, and a key can come in between. The library's
+        // latest revision says so, and is a look in memory.
+        let latest = model.documentChange(for: shown.noteID)?.revision ?? 0
+        if handedOver || latest > (self.shown?.revision ?? 0) { catchUp() }
     }
 
     func mindMapDidFocus(_ map: MindMapController) {

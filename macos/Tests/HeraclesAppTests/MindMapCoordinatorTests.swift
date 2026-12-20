@@ -480,19 +480,452 @@ struct MindMapCoordinatorTests {
         coordinator.save()
         let kept = try stored()
         #expect(kept.plainTitle(of: "b") == "bxy" && kept.topics["d"]?.color == .pink, "neither is written over")
+    }
 
-        // The other window had not read what was typed here: this view's
-        // title wins, and what the other changed elsewhere is kept.
-        var older = try stored()
-        older.setTitle("b", MindMapDocument.inline("b"))
-        older.update(["a"]) { $0.color = .teal }
-        try saveElsewhere(older.json)
+    // MARK: One title, with the caret in it in two views
+
+    /// The test's window is closed and its library taken away.
+    private func cleanUp() {
+        window.close()
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// A second view of the map, in a window of its own.
+    private func secondWindow() -> (view: MindMapCoordinator, window: NSWindow) {
+        let other = MindMapCoordinator(model: model)
+        other.map.pasteboard = BoardHarness.clipboard()
+        let otherWindow = pane(other)
+        other.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+        return (other, otherWindow)
+    }
+
+    /// What each view does when the library says the map changed.
+    private func showBoth(_ other: MindMapCoordinator) {
         show()
-        #expect(map.document.topics["a"]?.color == .teal)
-        #expect(map.document.plainTitle(of: "b") == "bxy")
-        await coordinator.flush()
+        other.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+    }
+
+    /// Type into the title with the caret in another window.
+    private func type(_ string: String, in other: NSWindow) {
+        for character in string {
+            guard let view = other.firstResponder as? TopicTextView else { return }
+            view.insertText(String(character), replacementRange: view.selectedRange())
+        }
+    }
+
+    /// Here, `x` typed at the end of the title of `b`, saved, and the caret
+    /// left resting there; then the other window brought to the front and
+    /// `yz` typed at the end of the same title there.
+    private func theSameTitleTyped(in two: MindMapCoordinator, _ second: NSWindow) {
+        beginTyping(in: "b")
+        type("x")
+        coordinator.save()
+        showBoth(two)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: second)
+        two.map.select(["b"])
+        two.map.perform(.editTitle)
+        type("yz", in: second)
+    }
+
+    @Test func aTitleLeftWithTheCaretInItGivesWayToALaterOneTypedInAnotherWindow() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let (two, second) = secondWindow()
+        defer { second.close() }
+        theSameTitleTyped(in: two, second)
+        #expect(saved()?.plainTitle(of: "b") == "bx")
+        #expect(map.typing == "b", "the caret rests in this window")
+        (second.firstResponder as? TopicTextView)?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(two.map.typing == nil && two.map.document.plainTitle(of: "b") == "bxyz")
+        two.save()
+        showBoth(two)
+        // Whatever this view holds now is saved, as its delayed save would
+        // save it, and each view reads the other.
+        coordinator.save()
+        showBoth(two)
+        #expect(saved()?.plainTitle(of: "b") == "bxyz", "what was typed last, in the other window, stands")
+        #expect(map.document.plainTitle(of: "b") == "bxyz" && map.textView.string == "bxyz", "and is shown where the caret rests")
+        #expect(map.typing == "b" && window.firstResponder === map.textView, "the caret stays")
+        #expect(two.map.document.plainTitle(of: "b") == "bxyz")
+        #expect(two.map.canUndo, "and the window that typed it can still undo it")
+    }
+
+    @Test func twoCaretsRestingInOneTitleSaveNothingMore() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let (two, second) = secondWindow()
+        defer { second.close() }
+        theSameTitleTyped(in: two, second)
+        two.save()
+        showBoth(two)
+        // Nobody types from here on. Each round is what the two views do by
+        // themselves: a delayed save, and a look at what the library says.
+        let start = try revision()
+        var seen: [String] = []
+        for _ in 0..<6 {
+            coordinator.save()
+            two.save()
+            showBoth(two)
+            seen.append(saved()?.plainTitle(of: "b") ?? "?")
+        }
+        #expect(savedRevision() == start, "with nobody typing the map comes to rest: \(seen)")
+        #expect(seen.allSatisfy { $0 == "bxyz" })
+        #expect(map.textView.string == "bxyz" && two.map.textView.string == "bxyz")
+        #expect(map.typing == "b" && two.map.typing == "b", "both carets stay")
+    }
+
+    @Test func threeViewsWithACaretInOneTitleComeToRest() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let (two, second) = secondWindow()
+        defer { second.close() }
+        let (three, third) = secondWindow()
+        defer { third.close() }
+        func showAll() {
+            showBoth(two)
+            three.show(noteID: note.id, editable: true, change: model.documentChange(for: note.id))
+        }
+        theSameTitleTyped(in: two, second)
+        two.save()
+        showAll()
+        // The third window comes forward, and the title is typed in there too.
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: third)
+        three.map.select(["b"])
+        three.map.perform(.editTitle)
+        type("!", in: third)
+        three.save()
+        showAll()
+        let start = try revision()
+        for _ in 0..<6 {
+            coordinator.save()
+            two.save()
+            three.save()
+            showAll()
+        }
+        #expect(savedRevision() == start, "nothing more is saved")
+        #expect(saved()?.plainTitle(of: "b") == "bxyz!")
+        for view in [map, two.map, three.map] {
+            #expect(view.textView.string == "bxyz!" && view.typing == "b")
+        }
+    }
+
+    @Test func aLetterTypedAfterAnUndoInAnotherWindowGoesIntoWhatTheUndoLeft() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let (two, second) = secondWindow()
+        defer { second.close() }
+        theSameTitleTyped(in: two, second)
+        (second.firstResponder as? TopicTextView)?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        two.save()
+        showBoth(two)
+        #expect(map.textView.string == "bxyz" && map.typing == "b", "the caret rests here, in their title")
+        // The other window undoes what it typed, and at once this window
+        // comes forward and a letter is typed where the caret rests.
+        two.map.perform(.undo)
+        #expect(two.map.document.plainTitle(of: "b") == "bx")
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        #expect(map.textView.string == "bx", "the undo was handed over and is shown")
+        type("!")
+        two.save()
+        showBoth(two)
+        coordinator.save()
+        showBoth(two)
+        #expect(saved()?.plainTitle(of: "b") == "bx!")
+        #expect(map.document.plainTitle(of: "b") == "bx!" && two.map.document.plainTitle(of: "b") == "bx!")
+        // What the other window held to redo was for a map that has moved
+        // on: it is dropped with its steps, and nothing more is saved.
+        #expect(!two.map.canUndo && !two.map.canRedo)
+        let start = try revision()
+        coordinator.save()
+        two.save()
+        showBoth(two)
+        #expect(savedRevision() == start)
+        // Here the letter is one step, on the map as the undo left it.
+        press(#selector(NSResponder.cancelOperation(_:)))
+        map.undo()
+        #expect(map.document.plainTitle(of: "b") == "bx" && !map.canUndo)
+    }
+
+    // MARK: A letter typed, and an undo, after another pane's bar was used
+
+    @Test func aLetterTypedAfterAnotherPanesBarWasUsedKeepsWhatTheBarDid() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let other = splitPanes()
+        other.map.select(["d"])
+        beginTyping(in: "b")
+        let text = try #require(typingIn)
+        type(" at nine")
+        // A button of the other pane's bar, which takes no keyboard, and at
+        // once one more letter here.
+        other.map.perform(.color(.pink))
+        #expect(other.map.document.topics["d"]?.color == .pink)
+        #expect(window.firstResponder === text, "the keyboard stays in this pane's title")
+        type("!")
+        #expect(map.document.topics["d"]?.color == .pink, "the other pane handed over before the letter went into the map")
+        // The two delayed saves, in the order they were asked for, each
+        // followed by what the views then do.
+        other.save()
+        showBoth(other)
+        coordinator.save()
+        showBoth(other)
+        let kept = try stored()
+        #expect(kept.plainTitle(of: "b") == "b at nine!")
+        #expect(kept.topics["d"]?.color == .pink, "the colour given from the other pane's bar is not lost")
+        for view in [map, other.map] {
+            #expect(view.document.plainTitle(of: "b") == "b at nine!" && view.document.topics["d"]?.color == .pink)
+        }
+        #expect(map.typing == "b" && window.firstResponder === text, "and the caret here stays")
+    }
+
+    @Test func aLetterTypedInATopicJustMadeAfterAnotherPanesBarWasUsedKeepsBoth() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let other = splitPanes()
+        other.map.select(["d"])
+        // A topic just made here, with the caret in it and nothing typed yet:
+        // it is in no save, so the other pane's map has not got it.
+        map.select(["b"])
+        map.perform(.addChild)
+        let made = try #require(map.typing)
+        let text = try #require(typingIn)
+        other.map.perform(.color(.pink))
+        #expect(other.map.document.topics[made] == nil)
+        type("Ferry")
+        #expect(map.typing == made && window.firstResponder === text, "the topic and its caret are still here")
+        #expect(map.document.topics["d"]?.color == .pink)
+        other.save()
+        showBoth(other)
+        coordinator.save()
+        showBoth(other)
+        let kept = try stored()
+        #expect(kept.children(of: "b") == [made] && kept.plainTitle(of: made) == "Ferry")
+        #expect(kept.topics["d"]?.color == .pink)
+        #expect(other.map.document.plainTitle(of: made) == "Ferry")
+        // The topic and its first title are still one step here.
+        press(#selector(NSResponder.cancelOperation(_:)))
+        map.undo()
+        #expect(map.document.topics[made] == nil && map.document.topics["d"]?.color == .pink)
+        #expect(!map.canUndo)
+    }
+
+    @Test func aViewNotYetToldOfAnothersSaveReadsItBeforeItChangesTheMap() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let other = splitPanes()
+        beginTyping(in: "b")
+        let text = try #require(typingIn)
+        // The other pane's bar is used, and its delayed save is made. This
+        // view has not been told of it yet when the next letter is typed
+        // here: the window tells its views a moment after a save.
+        other.map.select(["d"])
+        other.map.perform(.color(.pink))
+        other.save()
+        type("x")
+        #expect(map.document.topics["d"]?.color == .pink, "read before the letter went into the map")
+        coordinator.save()
+        showBoth(other)
+        let kept = try stored()
+        #expect(kept.plainTitle(of: "b") == "bx" && kept.topics["d"]?.color == .pink)
+        #expect(other.map.document.plainTitle(of: "b") == "bx" && other.map.document.topics["d"]?.color == .pink)
+        #expect(map.typing == "b" && window.firstResponder === text)
+        // And so for a command, with nothing typed: the same call.
+        other.map.perform(.color(.teal))
+        other.save()
+        press(#selector(NSResponder.cancelOperation(_:)))
+        map.select(["a"])
+        map.perform(.checkbox)
+        coordinator.save()
+        showBoth(other)
         let last = try stored()
-        #expect(last.plainTitle(of: "b") == "bxy" && last.topics["a"]?.color == .teal)
+        #expect(last.topics["d"]?.color == .teal && last.topics["a"]?.check == .todo)
+    }
+
+    @Test func aTopicJustMadeHereGoesWhenAnotherPaneTakesTheKeyboardAndNothingElseIsLost() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let other = splitPanes()
+        other.map.select(["d"])
+        // A topic just made here, with the caret in it and nothing typed.
+        map.select(["b"])
+        map.perform(.addChild)
+        let made = try #require(map.typing)
+        // Add Child in the other pane's bar: its new topic takes the
+        // keyboard, which ends the typing here in the middle of that, and
+        // the empty topic here goes as the caret leaves it.
+        other.map.perform(.addChild)
+        let theirs = try #require(other.map.typing)
+        #expect(map.typing == nil && map.document.topics[made] == nil)
+        #expect(window.firstResponder === other.map.textView)
+        type("Ferry")
+        #expect(other.map.document.plainTitle(of: theirs) == "Ferry")
+        // The delayed saves, in the order they were asked for.
+        coordinator.save()
+        showBoth(other)
+        other.save()
+        showBoth(other)
+        let kept = try stored()
+        #expect(kept.children(of: "d") == [theirs] && kept.plainTitle(of: theirs) == "Ferry")
+        #expect(kept.children(of: "b").isEmpty && kept.topics[made] == nil, "the empty topic is nowhere")
+        for view in [map, other.map] {
+            #expect(view.document.plainTitle(of: theirs) == "Ferry" && view.document.children(of: "b").isEmpty)
+        }
+        #expect(other.map.typing == theirs && window.firstResponder === other.map.textView, "and the caret there stays")
+        // There the topic and its title are still one step.
+        (window.firstResponder as? TopicTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        other.map.undo()
+        #expect(other.map.document.topics[theirs] == nil && !other.map.canUndo)
+    }
+
+    @Test func anUndoInATitleAfterAnotherPanesBarWasUsedKeepsWhatTheBarDid() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let other = splitPanes()
+        other.map.select(["d"])
+        beginTyping(in: "b")
+        let text = try #require(typingIn)
+        type("x")
+        other.map.perform(.color(.pink))
+        // Command-Z, as the keyboard sends it to the title being typed in.
+        let commandZ = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6)!
+        let used = text.performKeyEquivalent(with: commandZ)
+        #expect(used)
+        #expect(map.document.plainTitle(of: "b") == "b", "the typing is undone")
+        #expect(map.document.topics["d"]?.color == .pink, "on a map that has what the other pane did")
+        other.save()
+        showBoth(other)
+        coordinator.save()
+        showBoth(other)
+        let kept = try stored()
+        #expect(kept.plainTitle(of: "b") == "b" && kept.topics["d"]?.color == .pink)
+        #expect(other.map.document.plainTitle(of: "b") == "b" && other.map.document.topics["d"]?.color == .pink)
+    }
+
+    @Test func typingInANoteAfterAnotherPanesBarWasUsedKeepsWhatTheBarDid() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let other = splitPanes()
+        other.map.select(["d"])
+        map.select(["b"])
+        map.perform(.note)
+        typeInNote("Ring")
+        // The other pane's bar is used: this view hands over, which closes
+        // its note. It is opened again at once and typed in.
+        other.map.perform(.color(.pink))
+        #expect(map.noteSheet == nil)
+        map.perform(.note)
+        typeInNote("!")
+        #expect(map.document.topics["d"]?.color == .pink)
+        other.save()
+        showBoth(other)
+        coordinator.save()
+        showBoth(other)
+        let kept = try stored()
+        #expect(BoardDocument.plainText(of: kept.topics["b"]?.note ?? []) == "Ring!" && kept.topics["d"]?.color == .pink)
+        for view in [map, other.map] {
+            #expect(BoardDocument.plainText(of: view.document.topics["b"]?.note ?? []) == "Ring!")
+            #expect(view.document.topics["d"]?.color == .pink)
+        }
+    }
+
+    // MARK: One note, in two windows
+
+    /// Type into the note with the keyboard in another window.
+    private func typeInNote(_ string: String, in other: NSWindow) {
+        for character in string {
+            guard let view = other.firstResponder as? BlockTextView else { return }
+            view.insertText(String(character), replacementRange: view.selectedRange())
+        }
+    }
+
+    @Test func aNoteLeftOpenGivesWayToALaterOneTypedInAnotherWindow() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let (two, second) = secondWindow()
+        defer { second.close() }
+        map.select(["b"])
+        map.perform(.note)
+        typeInNote("x")
+        coordinator.save()
+        showBoth(two)
+        // The other window comes forward, and the same note is typed in
+        // there and closed.
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: second)
+        two.map.select(["b"])
+        two.map.perform(.note)
+        typeInNote("yz", in: second)
+        two.map.closeNote()
+        two.save()
+        showBoth(two)
+        coordinator.save()
+        showBoth(two)
+        #expect(saved().map { BoardDocument.plainText(of: $0.topics["b"]?.note ?? []) } == "xyz", "what was typed last stands")
+        #expect(BoardDocument.plainText(of: map.document.topics["b"]?.note ?? []) == "xyz")
+        #expect(two.map.canUndo, "and the window that typed it can still undo it")
+    }
+
+    @Test func aNoteTypedInTwoWindowsComesToRest() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let (two, second) = secondWindow()
+        defer { second.close() }
+        map.select(["b"])
+        map.perform(.note)
+        typeInNote("x")
+        coordinator.save()
+        showBoth(two)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: second)
+        two.map.select(["b"])
+        two.map.perform(.note)
+        typeInNote("yz", in: second)
+        two.save()
+        showBoth(two)
+        let start = try revision()
+        for _ in 0..<6 {
+            coordinator.save()
+            two.save()
+            showBoth(two)
+        }
+        #expect(savedRevision() == start, "with nobody typing the map comes to rest")
+        #expect(saved().map { BoardDocument.plainText(of: $0.topics["b"]?.note ?? []) } == "xyz")
+        #expect(two.map.noteSheet != nil, "the note being typed in stays open")
+    }
+
+    @Test func aNoteLeftOpenGivesWayToALaterOneSavedElsewhere() async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        map.select(["b"])
+        map.perform(.note)
+        let sheet = try #require(map.noteSheet)
+        typeInNote("x")
+        coordinator.save()
+        // The same note, changed later by something that has what was typed here.
+        var theirs = try stored()
+        theirs.update(["b"]) { $0.note = noteBlocks("x and more") }
+        try saveElsewhere(theirs.json)
+        show()
+        let after = try revision()
+        coordinator.save()
+        show()
+        #expect(savedRevision() == after, "nothing is written back over it")
+        #expect(saved().map { BoardDocument.plainText(of: $0.topics["b"]?.note ?? []) } == "x and more")
+        #expect(map.noteSheet === sheet, "the sheet stays open")
+        #expect(sheet.editor.document.blocks.map(\.text.string) == ["x and more"], "and shows the later note")
     }
 
     @Test func trashingTheNoteEndsTheTypingAndKeepsWhatWasTyped() async throws {

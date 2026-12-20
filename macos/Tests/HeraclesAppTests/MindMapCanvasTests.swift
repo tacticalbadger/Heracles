@@ -41,6 +41,16 @@ final class MapHarness: MindMapHost {
     func mindMapDidChange(_ map: MindMapController) { changes += 1 }
     func mindMapDidFocus(_ map: MindMapController) { focuses += 1 }
 
+    /// How many times the map asked every other view of it to hand over.
+    var handOvers = 0
+    /// What the app does when it is asked: a test puts here what another
+    /// view's hand-over would bring, such as its map read in.
+    var whenAskedToHandOver: (() -> Void)?
+    func mindMapWillBeUsed(_ map: MindMapController) {
+        handOvers += 1
+        whenAskedToHandOver?()
+    }
+
     /// Each first title of the centre the host was told of.
     var centreTitles: [String] = []
     func mindMap(_ map: MindMapController, centreWasFirstTitled title: String) { centreTitles.append(title) }
@@ -218,6 +228,32 @@ struct MindMapCanvasTests {
         let readNotAMap = map.refresh(json: "not a map")
         #expect(!readNotAMap)
         #expect(map.document == elsewhere)
+    }
+
+    @Test func everyDoorThatChangesTheMapHasTheOtherViewsHandOverFirst() throws {
+        let harness = MapHarness(tripMap())
+        defer { harness.window.close() }
+        let map = harness.map
+        // The map as it was each time it asked the other views to hand over.
+        var asked: [MindMapDocument] = []
+        harness.whenAskedToHandOver = { asked.append(map.document) }
+        func door(_ name: String, _ go: () -> Void) {
+            asked = []
+            let before = map.document
+            go()
+            #expect(map.document != before, "\(name) changes the map")
+            #expect(asked.first == before, "\(name) asks before it changes the map")
+        }
+        door("change") { map.change { $0.update(["a"]) { $0.color = .red } } }
+        door("changeQuietly") { map.changeQuietly { $0.update(["a"]) { $0.color = .teal } } }
+        door("changeWithoutStep") { map.changeWithoutStep { $0.update(["a"]) { $0.color = .pink } } }
+        asked = []
+        map.beginStep()
+        #expect(asked.count == 1, "beginStep asks")
+        door("changeWithinStep") { map.changeWithinStep { $0.update(["b"]) { $0.color = .red } } }
+        door("revertStep") { map.revertStep() }
+        door("undo") { map.undo() }
+        door("redo") { map.redo() }
     }
 
     @Test func everyLookAndShapeIsDrawn() throws {

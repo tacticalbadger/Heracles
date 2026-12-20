@@ -684,6 +684,19 @@ struct MindMapMenuTests {
         #expect(map.selection == ["d"])
     }
 
+    @Test func aRightClickHasTheOtherViewsHandOverBeforeItEndsTheTyping() throws {
+        let harness = typing(in: "b")
+        defer { harness.window.close() }
+        let map = harness.map
+        harness.type("x")
+        // Whether a title still had the caret each time the map asked.
+        var typingThen: [Bool] = []
+        harness.whenAskedToHandOver = { typingThen.append(map.typing != nil) }
+        _ = map.context(at: harness.middle("d"))
+        #expect(typingThen.first == true, "asked first, with the typing as it was")
+        #expect(map.typing == nil)
+    }
+
     // MARK: What closes the menu
 
     @Test func aTitleBegunAnotherWayIsNotTheMenus() throws {

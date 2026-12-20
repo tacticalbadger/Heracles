@@ -510,21 +510,179 @@ struct MindMapTypingTests {
         #expect(map.typing == "b" && harness.window.firstResponder === map.textView)
         #expect(map.textView.selectedRange() == NSRange(location: 1, length: 0))
         #expect(harness.title("b") == "bx")
-        // Another window typed into the same topic: this one typed since
-        // the caret arrived, so its title wins.
+        // Another view changed the same title. A view reads another's
+        // change only when it has nothing unsaved, so theirs is the later
+        // one: it is shown, the caret stays where it was, and nothing is
+        // written back, though this view typed since its caret arrived.
         var same = map.document
         same.setTitle("b", MindMapDocument.inline("theirs"))
+        let changes = harness.changes
         map.refresh(json: same.json)
-        #expect(harness.title("b") == "bx" && map.textView.string == "bx")
+        #expect(harness.title("b") == "theirs" && map.textView.string == "theirs")
+        #expect(map.typing == "b" && harness.window.firstResponder === map.textView)
+        #expect(map.textView.selectedRange() == NSRange(location: 1, length: 0), "the caret stays")
+        #expect(harness.changes == changes, "nothing is written back")
+        #expect(!map.typingUndoManager.canUndo, "the title's own undo would undo to text that is no longer anyone's")
+        // A caret past the end of their title goes to its end.
+        map.textView.setSelectedRange(NSRange(location: 6, length: 0))
+        var shorter = map.document
+        shorter.setTitle("b", MindMapDocument.inline("hi"))
+        map.refresh(json: shorter.json)
+        #expect(map.textView.string == "hi" && map.textView.selectedRange() == NSRange(location: 2, length: 0))
         harness.press(escapeKey)
-        #expect(harness.title("b") == "bx")
-        // With nothing typed here since, theirs is taken.
+        #expect(harness.title("b") == "hi" && !map.canUndo, "nothing was typed since, so ending it is no step")
+        // And so with nothing typed here at all.
         map.select(["d"])
         harness.key(36, "\r", .command)
         var third = map.document
         third.setTitle("d", MindMapDocument.inline("Dover"))
         map.refresh(json: third.json)
         #expect(harness.title("d") == "Dover" && map.textView.string == "Dover" && map.typing == "d")
+    }
+
+    @Test func aKeystrokeOnItsWaySurvivesAnotherViewsMapReadIn() throws {
+        let harness = typing(in: "b")
+        defer { harness.window.close() }
+        let map = harness.map
+        harness.type("x")
+        // Another view hands over as the next letter is typed: its map has
+        // another title for this topic, and a colour this one has not.
+        var theirs = map.document
+        theirs.setTitle("b", MindMapDocument.inline("theirs"))
+        theirs.update(["d"]) { $0.color = .pink }
+        var held: [String] = []
+        harness.whenAskedToHandOver = {
+            held.append(harness.title("b"))
+            if held.count == 1 { map.refresh(json: theirs.json) }
+        }
+        harness.type("y")
+        #expect(held.first == "bx", "a letter typed has the other views hand over before it goes into the map")
+        #expect(map.document.topics["d"]?.color == .pink, "their map was read in")
+        #expect(harness.title("b") == "bxy" && map.textView.string == "bxy", "and the letter on its way is kept over their title")
+        #expect(map.typing == "b" && harness.window.firstResponder === map.textView)
+        #expect(map.textView.selectedRange() == NSRange(location: 3, length: 0))
+        harness.type("z")
+        #expect(harness.title("b") == "bxyz")
+        // What was typed since their map was read in is one step.
+        harness.press(escapeKey)
+        map.undo()
+        #expect(harness.title("b") == "theirs" && map.document.topics["d"]?.color == .pink)
+        #expect(!map.canUndo)
+    }
+
+    @Test func aRelationshipsWordsAndABoundarysTitleBeingTypedGiveWayTheSameWay() throws {
+        for (id, old) in [("r", "then"), ("bb", "Later")] {
+            let harness = MapHarness(tripMap())
+            defer { harness.window.close() }
+            let map = harness.map
+            map.select([id])
+            harness.key(36, "\r", .command)
+            harness.type("!")
+            #expect(map.typing == id && map.textView.string == old + "!", "\(id)")
+            // The caret rests, and another view's later words are read in.
+            var theirs = map.document
+            theirs.setTitle(id, MindMapDocument.inline("theirs"))
+            let changes = harness.changes
+            map.refresh(json: theirs.json)
+            #expect(map.textView.string == "theirs" && map.typing == id, "\(id): theirs is shown, and the caret stays")
+            #expect(harness.changes == changes && !map.typingUndoManager.canUndo, "\(id): nothing is written back")
+            // A letter on its way when their map is read in is kept over theirs.
+            var again = map.document
+            again.setTitle(id, MindMapDocument.inline("again"))
+            again.update(["d"]) { $0.color = .pink }
+            var asked = false
+            harness.whenAskedToHandOver = {
+                guard !asked else { return }
+                asked = true
+                map.refresh(json: again.json)
+            }
+            map.textView.setSelectedRange(NSRange(location: 6, length: 0))
+            harness.type("?")
+            #expect(asked && map.document.topics["d"]?.color == .pink, "\(id): their map was read in")
+            #expect(map.textView.string == "theirs?" && map.typing == id, "\(id): and the letter was kept")
+            let title = id == "r" ? map.document.relations.first?.title : map.document.boundaries.first?.title
+            #expect(title.map(MindMapDocument.plainText) == "theirs?", "\(id)")
+        }
+    }
+
+    @Test func whatAnInputMethodIsComposingIsKeptOverAnotherViewsTitleOnce() throws {
+        let harness = typing(in: "b")
+        defer { harness.window.close() }
+        let map = harness.map
+        let view = try #require(harness.typingIn)
+        view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(view.hasMarkedText() && view.string == "bか")
+        // Their title is read in. What is being composed is not in this
+        // view's map yet, here: it is on its way, and is kept.
+        var theirs = map.document
+        theirs.setTitle("b", MindMapDocument.inline("theirs"))
+        map.refresh(json: theirs.json)
+        #expect(view.hasMarkedText(), "the composition is not broken into")
+        #expect(harness.title("b") == "bか" && view.string == "bか")
+        // Now it is in the map, and nothing more is typed. It is kept over
+        // the next title read in once, as a keystroke on its way is.
+        var again = map.document
+        again.setTitle("b", MindMapDocument.inline("theirs again"))
+        map.refresh(json: again.json)
+        #expect(view.hasMarkedText() && harness.title("b") == "bか" && view.string == "bか")
+        // Left as it is, it gives way to the one after: two compositions
+        // at rest in two views cannot write over each other for ever.
+        var last = map.document
+        last.setTitle("b", MindMapDocument.inline("the last"))
+        let changes = harness.changes
+        map.refresh(json: last.json)
+        #expect(!view.hasMarkedText() && view.string == "the last" && harness.title("b") == "the last")
+        #expect(harness.changes == changes && map.typing == "b", "and nothing is written back")
+        #expect(view.selectedRange() == NSRange(location: 2, length: 0), "the caret stays where it was")
+        // A letter typed makes it this view's to keep again.
+        view.setSelectedRange(NSRange(location: 8, length: 0))
+        view.setMarkedText("き", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        var more = map.document
+        more.setTitle("b", MindMapDocument.inline("more"))
+        map.refresh(json: more.json)
+        #expect(view.hasMarkedText() && view.string == "the lastき" && harness.title("b") == "the lastき")
+    }
+
+    @Test func aTopicJustMadeWithTheCaretInItStaysWhenAnotherViewsMapIsReadIn() throws {
+        let harness = MapHarness(treeMap)
+        defer { harness.window.close() }
+        let map = harness.map
+        map.select(["b"])
+        harness.key(48, "\t")
+        let made = try #require(map.typing)
+        // Another view's map: it has not got the topic, which is in no
+        // save while it has nothing, and it has a colour this one has not.
+        var theirs = try #require(MindMapDocument(json: treeMap))
+        theirs.update(["d"]) { $0.color = .pink }
+        map.refresh(json: theirs.json)
+        #expect(map.document.topics["d"]?.color == .pink)
+        #expect(map.typing == made && harness.window.firstResponder === map.textView, "the topic and its caret stay")
+        #expect(harness.children("b") == [made])
+        #expect(MindMapDocument(json: map.jsonToSave)?.topics[made] == nil, "still in no save while it has nothing")
+        // Left empty, it goes as it always does, and leaves no step.
+        harness.press(escapeKey)
+        #expect(map.document.topics[made] == nil && !map.canUndo && map.selection == ["b"])
+        #expect(map.document.topics["d"]?.color == .pink)
+
+        // Typed in after their map is read, it and its title are one step.
+        harness.key(48, "\t")
+        let next = try #require(map.typing)
+        theirs.update(["a"]) { $0.color = .teal }
+        map.refresh(json: theirs.json)
+        harness.type("Ferry")
+        harness.press(escapeKey)
+        #expect(harness.title(next) == "Ferry" && map.document.topics["a"]?.color == .teal)
+        map.undo()
+        #expect(map.document.topics[next] == nil && !map.canUndo)
+
+        // With its place gone from their map, there is nowhere to keep it.
+        map.select(["d"])
+        harness.key(48, "\t")
+        let last = try #require(map.typing)
+        theirs.remove(["d"])
+        map.refresh(json: theirs.json)
+        #expect(map.typing == nil && map.document.topics[last] == nil && map.document.topics["d"] == nil)
+        #expect(harness.window.firstResponder === map.canvas)
     }
 
     @Test func aRefreshThatDeletesTheTopicBeingTypedInEndsTheTyping() throws {

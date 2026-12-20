@@ -42,7 +42,7 @@ extension MindMapController {
             typingOwnsStep = typingIsNew
             typingStart = title(of: id) ?? []
             typingBefore = typingOwnsStep ? nil : document
-            typedSinceArrival = false
+            compositionWasKept = false
             typingUndoManager.removeAllActions()
             showTitle(of: id)
             textView.isHidden = false
@@ -266,6 +266,7 @@ extension MindMapController {
         typingOwnsStep = false
         typingBefore = nil
         typedCharacter = nil
+        compositionWasKept = false
         typingUndoManager.removeAllActions()
         // The menu in the title goes with the caret.
         closeMenu()
@@ -295,45 +296,91 @@ extension MindMapController {
         typingStart = now
     }
 
-    /// Another window's map was read in while a title has the caret. The
-    /// caret stays when the title is still there; this view's title wins
-    /// only if something was typed here since the caret arrived. A title
-    /// that has gone ends the typing, and nothing is written.
-    func typingWasRefreshed() {
+    /// Whether the text view holds something this view's own map does not
+    /// yet hold: a keystroke on its way into the map. Asked before another
+    /// view's map takes the place of this one's. Both are taken as the map
+    /// would store them, so that a difference of type or colour is none.
+    var isTitleOnItsWay: Bool {
+        guard let id = typing, title(of: id) != nil else { return false }
+        return EditorTheme.richText(from: textView.attributedString()) != EditorTheme.richText(from: attributedTitle(of: id))
+    }
+
+    /// Another view's map was read in while a title has the caret. A title
+    /// that has gone ends the typing, and nothing is written. Otherwise the
+    /// caret stays, and their title, which is the later one, is shown: a
+    /// view reads another's map only when it has nothing unsaved, so
+    /// whatever was typed here before is in theirs already or was changed
+    /// there since. Only a keystroke `onItsWay`, in the text and not yet in
+    /// this view's map when theirs was read, is kept over it; and so, once,
+    /// is what an input method is composing, which is not to be broken into.
+    /// `carried` is for a topic just made here that was made again in
+    /// their map: its step was begun again, and is the typing's own.
+    func typingWasRefreshed(onItsWay: Bool, carried: Bool) {
         guard let id = typing, let theirs = title(of: id) else {
             stopTyping()
             relayout()
             return
         }
-        typingOwnsStep = false
-        typingBefore = document
+        typingOwnsStep = carried
+        typingBefore = carried ? nil : document
         typingStart = theirs
         let held = EditorTheme.richText(from: textView.attributedString())
+        let composing = textView.hasMarkedText()
         if held == RichText(inline: theirs) {
             relayout()
-        } else if typedSinceArrival {
+        } else if onItsWay || (composing && !compositionWasKept) {
+            // Kept once: a composition left as it is gives way to the next
+            // title read in, so that two at rest in two views do not write
+            // over each other for ever. A keystroke is its own reason.
+            if !onItsWay { compositionWasKept = true }
             isSyncingTitle = true
             changeWithoutStep { $0.setTitle(id, held.inlineJSON) }
             isSyncingTitle = false
             if title(of: id) == theirs { relayout() }
         } else {
+            let selected = textView.selectedRange()
+            // A composition that gives way is given up: the input method
+            // is told so.
+            if composing { textView.inputContext?.discardMarkedText() }
+            compositionWasKept = false
+            typedCharacter = nil
             relayout()
-            showTitle(of: id)
-            textView.setSelectedRange(NSRange(location: textView.textStorage?.length ?? 0, length: 0))
-            updateTypingAttributes()
+            // Their title is put in the text view, with the caret where it
+            // was, or at the end if that is past it. It is there before the
+            // marks of a composition are taken off, which says the text
+            // changed: what is then put in the map is their title.
+            if typing == id, let storage = textView.textStorage {
+                let wanted = attributedTitle(of: id)
+                if !storage.isEqual(to: wanted) { storage.setAttributedString(wanted) }
+                if composing { textView.unmarkText() }
+                let length = storage.length
+                textView.setSelectedRange(NSRange(location: min(selected.location, length),
+                                                  length: min(selected.length, max(length - selected.location, 0))))
+                updateTypingAttributes()
+                placeTextView(restyling: false)
+            }
+            // The title's own undo would undo to text that is no longer
+            // anyone's.
+            typingUndoManager.removeAllActions()
         }
-        if !selection.contains(id) { select([id]) }
+        if typing == id, !selection.contains(id) { select([id]) }
     }
 
     // MARK: Every change in the text
 
     /// The text view changed by the keyboard: put what it holds in the map.
     func titleDidChange() {
+        guard typing != nil else { return }
+        // What an input method is composing has changed, if it was that.
+        compositionWasKept = false
+        // A letter typed is something done to the map: every other view
+        // hands over first. Their map read in here finds this letter on its
+        // way, and keeps it.
+        othersHandOver()
         guard let id = typing, let storage = textView.textStorage else { return }
         var text = EditorTheme.richText(from: storage)
         let typed = typedCharacter
         typedCharacter = nil
-        typedSinceArrival = true
         var caret: Int?
         var closed: TextMark?
         var checkbox = false
@@ -452,6 +499,9 @@ extension MindMapController {
     /// left empty is taken away by that ending, which is the undoing, and
     /// nothing more is.
     func undoInTitle() {
+        // An undo in a title is something done to the map, by whatever
+        // route it comes: every other view hands over first.
+        othersHandOver()
         guard canUndoNow else { return }
         if typingUndoManager.canUndo {
             typingUndoManager.undo()
@@ -468,6 +518,7 @@ extension MindMapController {
     /// forgets the map's redo, so that is only there while nothing has been
     /// typed since the caret arrived.
     func redoInTitle() {
+        othersHandOver()
         guard canRedoNow else { return }
         if typingUndoManager.canRedo {
             typingUndoManager.redo()

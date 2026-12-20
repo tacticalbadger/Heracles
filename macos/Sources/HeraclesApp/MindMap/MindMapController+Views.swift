@@ -330,7 +330,7 @@ extension MindMapController {
     /// Go to the next topic found, or the one before, round from the last
     /// to the first. What is open is settled first, as for a command.
     func findNext(backward: Bool = false) {
-        host?.mindMapWillBeUsed(self)
+        othersHandOver()
         closeMenu()
         closeNote()
         settlePanel()
@@ -425,7 +425,7 @@ extension MindMapController {
     /// The field took the keyboard: the map is about to be worked on, as
     /// when the canvas takes it.
     func findFieldDidFocus() {
-        host?.mindMapWillBeUsed(self)
+        othersHandOver()
         host?.mindMapDidFocus(self)
     }
 

@@ -8,6 +8,9 @@ extension MindMapController {
     /// A key pressed with the canvas holding the keyboard. False when the
     /// key is not the map's, and goes on to whoever is next.
     func keyDown(_ event: NSEvent) -> Bool {
+        // A key is something done on the map: every other view hands over
+        // what it holds before the key finds what is selected.
+        othersHandOver()
         // A key on the canvas settles a note or a panel still open, whatever it does.
         closeNote()
         settlePanel()
@@ -228,7 +231,7 @@ extension MindMapController {
         // the map hands over what it holds before this one is changed: a
         // button in a bar does not take the keyboard, so nothing else says
         // so. It costs nothing when no other view holds anything.
-        host?.mindMapWillBeUsed(self)
+        othersHandOver()
         // A command from anywhere but the menu itself closes it: what it
         // listed was for the map as it was. The menu closes before it
         // performs what was chosen.

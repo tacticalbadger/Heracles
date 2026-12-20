@@ -616,9 +616,16 @@ are drawn, and how lines are.
 - **Export as Markdown…** writes what Make a Page would make.
 - **File ▸ Export Mind Map** as a PDF, a PNG or OPML. The PDF and the
   picture show the map as it looks, folded branches folded, with a
-  margin and without the selection. The picture is at twice the size
-  and no more than 8,000 pixels a side. OPML holds every topic, with
-  its note as text.
+  margin and without the selection. They are of the whole map as a
+  map, whatever the pane shows: the outline, or one branch alone. The
+  PDF is a document to print or send: it is drawn in the light colours
+  whatever the Mac is set to, and has no paper behind it. The picture
+  is the map as it looks on this Mac, light or dark, on its paper, as a
+  whiteboard's picture is. The picture is at twice the size and no more
+  than 8,000 pixels a side. A topic's picture that the pane has not
+  loaded yet is loaded for the export. OPML holds every topic, with its
+  note as text. A map in the trash can be exported, as a whiteboard
+  there can.
 
 What comes across from a file:
 

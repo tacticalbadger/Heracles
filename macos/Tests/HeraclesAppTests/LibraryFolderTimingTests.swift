@@ -112,6 +112,10 @@ struct LibraryFolderTimingTests {
         b.sync.watchesFolder = false
         b.sync.start()
         defer { b.sync.stopWatching() }
+        // B's first round is over before A writes: A is not started, and
+        // would not write again over a file B put there meanwhile.
+        let started = await wait { b.sync.roundsRun >= 1 && isUpToDate(b) }
+        #expect(started)
 
         let page = try a.page("Garden plan")
         await a.sync.round()

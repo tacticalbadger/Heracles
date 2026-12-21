@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HeraclesCore
+import SQLite3
 import Testing
 
 @testable import HeraclesApp
@@ -207,6 +208,8 @@ struct LibraryFolderRoundTests {
         await a.sync.round()
         #expect(try setAside().isEmpty)
         #expect(try Data(contentsOf: file) == garbage)
+        // While it waits, the state stays what it was.
+        #expect(a.sync.state == .off)
 
         a.clock.value = TestPlace.start.addingTimeInterval(9 * 60)
         await a.sync.round()
@@ -284,6 +287,8 @@ struct LibraryFolderRoundTests {
         #expect(a.trashed.value.map(\.lastPathComponent) == ["library-Kitchen MacBook.heracles"])
         #expect(FileManager.default.fileExists(atPath: otherCopy.path))
         #expect(try !a.titles().contains("Loft plans"))
+        let inTheFolder = try a.place.titles(in: libraryFile(in: folder))
+        #expect(inTheFolder.contains("Shopping list"))
     }
 
     @Test func aHiddenVersionIsJoinedAndResolved() async throws {
@@ -298,6 +303,43 @@ struct LibraryFolderRoundTests {
 
         #expect(a.model.library.note(page.id) != nil)
         #expect(a.resolved.value == 1)
+        // Its private copy is named as the core names its own.
+        let privateFolder = try #require(a.model.privateFolder)
+        let copies = try FileManager.default.contentsOfDirectory(atPath: privateFolder.path)
+            .filter { $0.hasPrefix("incoming-") }
+        #expect(!copies.isEmpty)
+        #expect(copies.allSatisfy { $0 == $0.lowercased() })
+    }
+
+    @Test func aHiddenVersionOfAnotherLibraryIsLeftAndNoneIsResolved() async throws {
+        let (a, b, _) = try twoMacs()
+        await a.sync.round()
+        let page = try b.page("Shopping list")
+        let version = a.place.file("version")
+        _ = try b.store.folderWriteFile(path: version.path, device: b.device)
+        let other = try a.place.anotherLibrary(withPage: "Loft plans")
+        a.hidden.value = [version, other.file]
+
+        await a.sync.round()
+
+        #expect(a.model.library.note(page.id) != nil)
+        #expect(a.resolved.value == 0)
+        #expect(try !a.titles().contains("Loft plans"))
+    }
+
+    @Test func aHiddenVersionThatCannotBeCopiedIsSkipped() async throws {
+        let (a, b, _) = try twoMacs()
+        await a.sync.round()
+        let page = try b.page("Shopping list")
+        let version = a.place.file("version")
+        _ = try b.store.folderWriteFile(path: version.path, device: b.device)
+        a.hidden.value = [a.place.file("gone"), version]
+
+        await a.sync.round()
+
+        #expect(a.model.library.note(page.id) != nil)
+        #expect(a.resolved.value == 0)
+        #expect(isUpToDate(a.sync.state))
     }
 
     // MARK: The write step
@@ -337,11 +379,25 @@ struct LibraryFolderRoundTests {
         let (a0, _, _) = try twoMacs()
         try a0.page("Garden plan")
         let writes = Box(0)
+        // Looks begun, looks under way, and the most ever under way at once.
+        let looks = Box((begun: 0, now: 0, most: 0))
         var core = FolderCore.real(a0.store)
         let writeFile = core.writeFile
         core.writeFile = { path, device in
             writes.change { $0 += 1 }
             return try writeFile(path, device)
+        }
+        let look = core.look
+        core.look = { folder, privateDir, seen, readAnyway in
+            looks.change {
+                $0.begun += 1
+                $0.now += 1
+                $0.most = max($0.most, $0.now)
+            }
+            defer { looks.change { $0.now -= 1 } }
+            // Long enough for a second look, if one could start, to overlap.
+            Thread.sleep(forTimeInterval: 0.05)
+            return try look(folder, privateDir, seen, readAnyway)
         }
         let a = a0.with(core: core)
         let sync = a.sync
@@ -354,6 +410,90 @@ struct LibraryFolderRoundTests {
 
         #expect(writes.value >= 1)
         #expect(writes.value <= 2)
+        #expect(looks.value.begun == 2)
+        #expect(looks.value.most == 1)
+    }
+
+    @Test func aWriteLeftToTheNextRoundLeavesTheStateAsItWas() async throws {
+        let (a0, _, _) = try twoMacs()
+        var core = FolderCore.real(a0.store)
+        let put = core.put
+        let refusing = Box(false)
+        core.put = { file, folder, copyID, expect in
+            // As if the folder's file changed under every write.
+            if refusing.value { return nil }
+            return try put(file, folder, copyID, expect)
+        }
+        let a = a0.with(core: core)
+        await a.sync.round()
+        let first = a.clock.value
+        #expect(a.sync.state == .upToDate(first))
+
+        try a.page("Garden plan")
+        refusing.value = true
+        a.clock.value = first.addingTimeInterval(60)
+        await a.sync.round()
+
+        #expect(a.sync.state == .upToDate(first))
+    }
+
+    @Test func aFolderThatFailsUnderTheWriteKeepsTheFirstTime() async throws {
+        let (a0, _, _) = try twoMacs()
+        var core = FolderCore.real(a0.store)
+        core.put = { _, _, _, _ in throw CoreError.Io(message: "The disk is full.") }
+        let a = a0.with(core: core)
+        try a.page("Garden plan")
+        let first = a.clock.value
+
+        await a.sync.round()
+        #expect(a.sync.state == .unreachable(since: first))
+        try a.page("Shopping list")
+        a.clock.value = first.addingTimeInterval(60)
+        await a.sync.round()
+
+        #expect(a.sync.state == .unreachable(since: first))
+    }
+
+    @Test func aLibraryFileWithNoIdIsJoined() async throws {
+        let (a, b, folder) = try twoMacs()
+        await a.sync.round()
+        let page = try b.page("Shopping list")
+        let made = a.place.file("kitchen")
+        _ = try b.store.folderWriteFile(path: made.path, device: b.device)
+        try removeFileID(made)
+        let inspected = try a.place.inspect(made)
+        #expect(inspected.state == .good)
+        #expect(inspected.fileId == nil)
+        _ = try FileManager.default.replaceItemAt(libraryFile(in: folder), withItemAt: made)
+
+        await a.sync.round()
+
+        #expect(a.model.library.note(page.id) != nil)
+    }
+
+    @Test func aChangeTheFeedDidNotCountStillReachesTheFolder() async throws {
+        let (a, _, folder) = try twoMacs()
+        await a.sync.round()
+        // Made while the round's own changes are being ignored, as a write
+        // from another thread can be.
+        _ = try a.sync.changes.ignoring { try a.page("Garden plan") }
+
+        await a.sync.round()
+
+        let titles = try a.place.titles(in: libraryFile(in: folder))
+        #expect(titles.contains("Garden plan"))
+    }
+
+    /// Take the library file's own id out of it, in place.
+    private func removeFileID(_ file: URL) throws {
+        var database: OpaquePointer?
+        guard sqlite3_open(file.path, &database) == SQLITE_OK else {
+            sqlite3_close(database)
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let result = sqlite3_exec(database, "DELETE FROM folder_meta WHERE key = 'file'", nil, nil, nil)
+        sqlite3_close(database)
+        guard result == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
     }
 
     @Test func withNoFolderARoundDoesNothing() async throws {

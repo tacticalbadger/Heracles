@@ -15,8 +15,10 @@ extension LibraryFolderSync {
     /// What a look found, and what the round does about it.
     private enum Found {
         /// Take in these private copies, then go on. `main` is the id of the
-        /// folder's file when it is among them.
-        case goOn(joining: [Copy], mainFileID: String?, setAside: Bool)
+        /// folder's file when it is among them. `everyVersionJoined` is true
+        /// when iCloud gave versions of the file and every one of them is
+        /// among the copies.
+        case goOn(joining: [Copy], mainFileID: String?, setAside: Bool, everyVersionJoined: Bool)
         /// Nothing is taken in or written this round, and this is the state.
         case stop(State)
     }
@@ -47,13 +49,18 @@ extension LibraryFolderSync {
         let store = model.store
         let device = device
         // Stamped first, even when the folder cannot be reached, so that the
-        // times of what changed here are right.
-        _ = try? await queue.run { try store.folderStamp(device: device) }
+        // times of what changed here are right. What the stamp found
+        // changed is owed to the folder, whatever the change feed said: the
+        // stamp is exact, and the feed's word of a write made elsewhere can
+        // come while the join's own changes are being ignored.
+        let stamped = (try? await queue.run { try store.folderStamp(device: device) }) ?? false
+        if stamped { owesTheFolder = true }
 
         var arrived = false
         var strays: [URL] = []
-        var hidden = false
+        var resolveHidden = false
         var setAside = false
+        var gaveUp = false
         defer { if arrived { countArrival() } }
         do {
             guard let privateFolder = model.privateFolder else {
@@ -68,9 +75,9 @@ extension LibraryFolderSync {
             while true {
                 let look = try await lookAtTheFolder(folder, privateFolder)
                 try carryOn()
-                unreachableSince = nil
                 let found = try await judge(look, folder, privateFolder, before: before, mine: mine)
-                guard case .goOn(let joining, let mainFileID, let setAsideNow) = found else {
+                guard case .goOn(let joining, let mainFileID, let setAsideNow, let everyVersionJoined) = found else {
+                    unreachableSince = nil
                     if case .stop(let stopped) = found { show(stopped) }
                     return
                 }
@@ -91,11 +98,13 @@ extension LibraryFolderSync {
                             strays.append(url)
                             owesTheFolder = owesTheFolder || brought(report)
                         case .hidden:
-                            hidden = true
                             owesTheFolder = owesTheFolder || brought(report)
                         }
                     }
                     if let mainFileID { lastJoined = mainFileID }
+                    // iCloud's versions are let go of only when every one
+                    // of them was this library's and has been joined.
+                    resolveHidden = resolveHidden || everyVersionJoined
                 }
                 if look.file?.state == .good { seen = look.mark }
 
@@ -111,7 +120,10 @@ extension LibraryFolderSync {
                 // The folder's file changed under the write: back to look,
                 // and take it in.
                 turns += 1
-                if turns > Self.turnsBack { break }
+                if turns > Self.turnsBack {
+                    gaveUp = true
+                    break
+                }
             }
 
             // Carry, both ways.
@@ -124,7 +136,7 @@ extension LibraryFolderSync {
             let outside = outside
             let joinedStrays = strays
             let library = folder.appendingPathComponent("library.heracles")
-            let resolve = hidden
+            let resolve = resolveHidden
             standing = try await queue.run {
                 for stray in joinedStrays { try? outside.trash(stray) }
                 if resolve { try? outside.resolveHiddenVersions(library) }
@@ -133,11 +145,15 @@ extension LibraryFolderSync {
                 // in it, so that the watcher's word of them starts no round.
                 return FolderStanding(folder)
             }
-            show(setAside ? .unreadable : .upToDate(outside.now()))
+            unreachableSince = nil
+            // Up to date only when the folder's file holds what this Mac
+            // has: after a write left to the next round, the state stays.
+            show(setAside ? .unreadable : gaveUp ? before : .upToDate(outside.now()))
         } catch is GivenUp {
             return
         } catch CoreError.Join(let message) {
             // Read again next round, and nothing is written while it lasts.
+            unreachableSince = nil
             seen = nil
             show(.notJoined(message))
         } catch {
@@ -179,9 +195,8 @@ extension LibraryFolderSync {
                 unreadableSince = since
                 guard now.timeIntervalSince(since) >= Self.setAsideAfter else {
                     // Perhaps the service is still bringing it down. Looked
-                    // at again next round.
-                    if case .upToDate = before { return .stop(before) }
-                    return .stop(.upToDate(now))
+                    // at again next round, and the state stays as it was.
+                    return .stop(before)
                 }
                 let date = Self.dayFormat.string(from: now)
                 _ = try await queue.run { try folderSetAside(folder: folder.path, date: date) }
@@ -193,9 +208,11 @@ extension LibraryFolderSync {
                     seen = nil
                     return .stop(.different(file))
                 }
-                if let copy = look.copy, let fileID = file.fileId, fileID != lastWritten, fileID != lastJoined {
+                // A file with no id of its own is joined: it cannot be told
+                // from one this Mac has not seen.
+                if let copy = look.copy, file.fileId == nil || (file.fileId != lastWritten && file.fileId != lastJoined) {
                     joining.append(Copy(path: copy, origin: .main))
-                    mainFileID = fileID
+                    mainFileID = file.fileId
                 }
             }
         } else if look.mark == nil {
@@ -206,26 +223,33 @@ extension LibraryFolderSync {
         for stray in look.strays where stray.file.state == .good && mine(stray.file.libraryId) {
             joining.append(Copy(path: stray.copy, origin: .stray(folder.appendingPathComponent(stray.name))))
         }
-        // iCloud's versions of the folder's file.
+        // iCloud's versions of the folder's file. One that could not be
+        // copied, or is not this library's, is left where it is, and then
+        // none of them is resolved.
+        var everyVersionJoined = false
         if look.mark != nil && !setAside {
-            for (path, file) in try await hiddenVersions(of: folder, privateFolder)
-            where file.state == .good && mine(file.libraryId) {
-                joining.append(Copy(path: path, origin: .hidden))
+            let versions = await hiddenVersions(of: folder, privateFolder)
+            let ours = versions.compactMap { version -> String? in
+                guard let (path, file) = version, file.state == .good, mine(file.libraryId) else { return nil }
+                return path
             }
+            joining += ours.map { Copy(path: $0, origin: .hidden) }
+            everyVersionJoined = !versions.isEmpty && ours.count == versions.count
         }
-        return .goOn(joining: joining, mainFileID: mainFileID, setAside: setAside)
+        return .goOn(
+            joining: joining, mainFileID: mainFileID, setAside: setAside, everyVersionJoined: everyVersionJoined)
     }
 
     /// Private copies of iCloud's hidden versions of the folder's file, and
-    /// what each was found to be.
-    private func hiddenVersions(of folder: URL, _ privateFolder: URL) async throws -> [(String, LibraryFile)] {
+    /// what each was found to be: nil for one that could not be copied.
+    private func hiddenVersions(of folder: URL, _ privateFolder: URL) async -> [(String, LibraryFile)?] {
         let outside = outside
-        return try await queue.run {
-            try outside.hiddenVersions(folder.appendingPathComponent("library.heracles")).map { version in
+        return await queue.run {
+            outside.hiddenVersions(folder.appendingPathComponent("library.heracles")).map { version in
                 // Named as the look names its copies, so the next look
                 // removes them.
-                let copy = privateFolder.appendingPathComponent("incoming-\(UUID().uuidString).heracles")
-                try FileManager.default.copyItem(at: version, to: copy)
+                let copy = privateFolder.appendingPathComponent("incoming-\(UUID().uuidString.lowercased()).heracles")
+                guard (try? FileManager.default.copyItem(at: version, to: copy)) != nil else { return nil }
                 return (copy.path, folderInspect(path: copy.path))
             }
         }

@@ -33,9 +33,14 @@ final class LibraryFolderSync {
     let outside: FolderOutside
     let core: FolderCore
     /// How long after the last change a round starts, and how often one
-    /// starts besides. Kept for what starts rounds by itself.
+    /// starts besides.
     let afterAChange: Duration
     let every: Duration
+    /// Whether the folder is watched once the rounds have started. A test
+    /// turns it off to leave the rounds to the tick.
+    @ObservationIgnored var watchesFolder = true
+    /// How many rounds have begun. Tests read it.
+    @ObservationIgnored private(set) var roundsRun = 0
 
     /// The round's own place off the main thread.
     let queue = FolderQueue()
@@ -62,6 +67,22 @@ final class LibraryFolderSync {
     /// When the folder was first found out of reach, while it still is.
     @ObservationIgnored var unreachableSince: Date?
 
+    // What starts a round by itself: see FolderWatcher.swift.
+
+    /// True between `start()` and `stopWatching()`.
+    @ObservationIgnored var watching = false
+    /// True once quitting gave up on a round: what is left of it touches nothing more.
+    @ObservationIgnored var givenUp = false
+    @ObservationIgnored lazy var watcher = FolderWatcher { [weak self] in
+        Task { @MainActor in await self?.folderMayHaveChanged() }
+    }
+    /// How the folder stood when this Mac's last round had finished with
+    /// it. The watcher's asking is let go when it stands so still.
+    @ObservationIgnored var standing: FolderStanding?
+    @ObservationIgnored var tick: Task<Void, Never>?
+    @ObservationIgnored var afterChange: Task<Void, Never>?
+    @ObservationIgnored var observers: [(NotificationCenter, any NSObjectProtocol)] = []
+
     // One round at a time.
     @ObservationIgnored private var running = false
     @ObservationIgnored private var again = false
@@ -70,7 +91,7 @@ final class LibraryFolderSync {
     init(
         model: AppModel, device: Device, folder: URL?, setting: LibraryFolderSetting? = nil,
         outside: FolderOutside = .real, core: FolderCore? = nil,
-        afterAChange: Duration = .seconds(5), every: Duration = .seconds(60)
+        afterAChange: Duration = LibraryFolderSync.afterAChange, every: Duration = LibraryFolderSync.every
     ) {
         self.model = model
         self.device = device
@@ -97,21 +118,27 @@ final class LibraryFolderSync {
             return
         }
         running = true
+        roundsRun += 1
         await runOneRound()
         while again {
             again = false
             // Those who asked during the last round are answered by this one.
             let answered = waiting
             waiting = []
+            roundsRun += 1
             await runOneRound()
             for continuation in answered { continuation.resume() }
         }
         running = false
+        // A folder that was gone and is back, or one that was chosen, is
+        // watched afresh.
+        if watching && watchesFolder { watcher.watch(folder) }
     }
 
     // MARK: What the round may change
 
     func show(_ state: State) {
+        guard !givenUp else { return }
         self.state = state
     }
 
@@ -185,11 +212,20 @@ final class RoundChanges: ChangeObserver, @unchecked Sendable {
     private let lock = NSLock()
     private var changed = false
     private var ignoring = false
+    private var told: (@Sendable () -> Void)?
 
     func onChanges(changes: [Change]) {
-        lock.withLock {
-            if !ignoring { changed = true }
+        let tell = lock.withLock { () -> (@Sendable () -> Void)? in
+            guard !ignoring else { return nil }
+            changed = true
+            return told
         }
+        tell?()
+    }
+
+    /// Called, on the thread that made it, after each change of this kind.
+    func tell(_ told: (@Sendable () -> Void)?) {
+        lock.withLock { self.told = told }
     }
 
     var any: Bool { lock.withLock { changed } }

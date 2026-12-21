@@ -28,7 +28,16 @@ extension LibraryFolderSync {
         var origin: Origin
     }
 
+    /// Thrown when quitting has given up on the round: nothing more of it is done.
+    private struct GivenUp: Error {}
+
+    /// Go on only if quitting has not given up on the round.
+    private func carryOn() throws {
+        if givenUp { throw GivenUp() }
+    }
+
     func runOneRound() async {
+        guard !givenUp else { return }
         await followTheSetting()
         guard let folder else {
             show(.off)
@@ -58,6 +67,7 @@ extension LibraryFolderSync {
             var turns = 0
             while true {
                 let look = try await lookAtTheFolder(folder, privateFolder)
+                try carryOn()
                 unreachableSince = nil
                 let found = try await judge(look, folder, privateFolder, before: before, mine: mine)
                 guard case .goOn(let joining, let mainFileID, let setAsideNow) = found else {
@@ -68,8 +78,10 @@ extension LibraryFolderSync {
 
                 // Take in.
                 if !joining.isEmpty {
+                    try carryOn()
                     show(.takingIn)
                     await model.flushEditors()
+                    try carryOn()
                     for copy in joining {
                         let report = try join(copy.path)
                         switch copy.origin {
@@ -91,6 +103,7 @@ extension LibraryFolderSync {
                 // has no file.
                 let expect = setAsideNow ? nil : look.mark
                 guard owesTheFolder || changes.any || expect == nil else { break }
+                try carryOn()
                 show(.saving)
                 let written = try await write(to: folder, privateFolder, copyID: copyID, expect: expect)
                 arrived = arrived || written.arrived
@@ -102,6 +115,7 @@ extension LibraryFolderSync {
             }
 
             // Carry, both ways.
+            try carryOn()
             let core = core
             let carried = try await queue.run { try core.carry(folder.path) }
             arrived = arrived || !carried.brought.isEmpty
@@ -111,12 +125,17 @@ extension LibraryFolderSync {
             let joinedStrays = strays
             let library = folder.appendingPathComponent("library.heracles")
             let resolve = hidden
-            try await queue.run {
+            standing = try await queue.run {
                 for stray in joinedStrays { try? outside.trash(stray) }
                 if resolve { try? outside.resolveHiddenVersions(library) }
                 _ = try folderSweep(folder: folder.path, copyId: copyID)
+                // How the folder stands with all of this round's own changes
+                // in it, so that the watcher's word of them starts no round.
+                return FolderStanding(folder)
             }
             show(setAside ? .unreadable : .upToDate(outside.now()))
+        } catch is GivenUp {
+            return
         } catch CoreError.Join(let message) {
             // Read again next round, and nothing is written while it lasts.
             seen = nil

@@ -263,6 +263,10 @@ public final class AppModel {
         for _ in 0..<50 where github.busy > 0 {
             try? await Task.sleep(for: .milliseconds(100))
         }
+        // The library folder is given one last round, for at most ten
+        // seconds. If the folder takes longer the app quits all the same:
+        // the working copy is whole, and the next launch carries on.
+        _ = await libraryFolder?.lastRound()
         // Last, all of it is put into the database file itself. SQLite
         // keeps each change in a log beside the database until the
         // database is closed, and an app that exits never closes it. So

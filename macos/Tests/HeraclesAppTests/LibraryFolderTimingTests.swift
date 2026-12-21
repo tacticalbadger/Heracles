@@ -1,0 +1,255 @@
+import AppKit
+import Foundation
+import HeraclesCore
+import Testing
+
+@testable import HeraclesApp
+
+/// What starts a round by itself, and the last round before quitting.
+///
+/// Serialized: a test here posts the app's own notifications, which every
+/// sync that is watching hears, and another test counts its rounds.
+@MainActor
+@Suite(.serialized)
+struct LibraryFolderTimingTests {
+    /// Long, because every test that waits takes its turn on the one main
+    /// thread. It returns as soon as the thing is so.
+    private func wait(_ seconds: Double = 60, until done: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while !done(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return done()
+    }
+
+    /// Whether the folder's library file holds a note of that title, as a
+    /// copy of it read through the core says.
+    private func folderHolds(_ title: String, _ mac: TestMac, _ folder: URL) -> Bool {
+        let file = folder.appendingPathComponent("library.heracles")
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        return ((try? mac.place.titles(in: file)) ?? []).contains(title)
+    }
+
+    private func isUpToDate(_ mac: TestMac) -> Bool {
+        if case .upToDate = mac.sync.state { return true }
+        return false
+    }
+
+    /// Long enough for the watcher's one second of gathering, and a little more.
+    private static let quiet: Duration = .seconds(2)
+
+    // MARK: A change made here
+
+    @Test func aChangeIsInTheFolderAMomentAfterItIsMade() async throws {
+        let (a0, _, folder) = try twoMacs()
+        let a = a0.timed()
+        a.sync.start()
+        defer { a.sync.stopWatching() }
+
+        try a.page("Garden plan")
+
+        let there = await wait { folderHolds("Garden plan", a, folder) }
+        #expect(there)
+    }
+
+    @Test func typingThatGoesOnIsSavedOnceAfterItStops() async throws {
+        let (a0, _, folder) = try twoMacs()
+        let page = try a0.page("Garden plan", "Beans")
+        let puts = Box(0)
+        var core = FolderCore.real(a0.store)
+        let put = core.put
+        core.put = { file, folder, copyID, expect in
+            let mark = try put(file, folder, copyID, expect)
+            if mark != nil { puts.change { $0 += 1 } }
+            return mark
+        }
+        // A pause of half a second ends the typing here, so that a slow run,
+        // whose saves come late, still types without a pause.
+        let a = a0.timed(afterAChange: .milliseconds(500), every: .seconds(3600), core: core)
+        a.sync.start()
+        defer { a.sync.stopWatching() }
+        let started = await wait { a.sync.roundsRun >= 1 && isUpToDate(a) }
+        #expect(started)
+        let before = puts.value
+
+        var text = "Beans"
+        for letter in " by the fence".prefix(10) {
+            text.append(letter)
+            _ = try a.store.saveDocument(noteId: page.id, content: paragraphDocument(text), origin: nil)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let saved = await wait {
+            guard puts.value > before, isUpToDate(a) else { return false }
+            let file = folder.appendingPathComponent("library.heracles")
+            return (try? a.place.text(of: page.id, in: file))?.contains(text) ?? false
+        }
+
+        #expect(saved)
+        #expect(puts.value - before <= 2)
+    }
+
+    // MARK: A change in the folder
+
+    @Test func aChangeInTheFolderIsTakenInWithoutBeingAskedFor() async throws {
+        let (a, b0, _) = try twoMacs()
+        // No tick: only the watcher can bring the page.
+        let b = b0.timed(every: .seconds(3600))
+        b.sync.start()
+        defer { b.sync.stopWatching() }
+        let started = await wait { b.sync.roundsRun >= 1 && isUpToDate(b) }
+        #expect(started)
+
+        let page = try a.page("Garden plan")
+        await a.sync.round()
+
+        let arrived = await wait { b.model.library.note(page.id) != nil }
+        #expect(arrived)
+    }
+
+    @Test func theTickCatchesWhatTheWatcherMissed() async throws {
+        let (a, b0, _) = try twoMacs()
+        let b = b0.timed()
+        b.sync.watchesFolder = false
+        b.sync.start()
+        defer { b.sync.stopWatching() }
+
+        let page = try a.page("Garden plan")
+        await a.sync.round()
+
+        let arrived = await wait { b.model.library.note(page.id) != nil }
+        #expect(arrived)
+    }
+
+    @Test func leavingTheAppSavesAtOnce() async throws {
+        let (a0, _, folder) = try twoMacs()
+        let a = a0.timed(afterAChange: .seconds(3600), every: .seconds(3600))
+        a.sync.start()
+        defer { a.sync.stopWatching() }
+        let started = await wait { a.sync.roundsRun >= 1 && isUpToDate(a) }
+        #expect(started)
+
+        try a.page("Garden plan")
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+
+        let there = await wait { folderHolds("Garden plan", a, folder) }
+        #expect(there)
+    }
+
+    // MARK: A round does not start another
+
+    @Test func whatTheRoundItselfTookInDoesNotStartAnother() async throws {
+        let (a, b0, folder) = try twoMacs()
+        let b = b0.timed(every: .seconds(3600))
+        b.sync.start()
+        defer { b.sync.stopWatching() }
+        let started = await wait { b.sync.roundsRun >= 1 && isUpToDate(b) }
+        #expect(started)
+
+        let page = try a.page("Garden plan")
+        await a.sync.round()
+        let arrived = await wait { b.model.library.note(page.id) != nil && isUpToDate(b) }
+        #expect(arrived)
+        let mark = try FileStanding(folder.appendingPathComponent("library.heracles"))
+        let rounds = b.sync.roundsRun
+
+        try await Task.sleep(for: Self.quiet)
+
+        #expect(try FileStanding(folder.appendingPathComponent("library.heracles")) == mark)
+        #expect(b.sync.roundsRun == rounds)
+    }
+
+    @Test func whatTheRoundItselfWroteDoesNotStartAnother() async throws {
+        let (a0, _, folder) = try twoMacs()
+        let a = a0.timed(every: .seconds(3600))
+        a.sync.start()
+        defer { a.sync.stopWatching() }
+        let started = await wait { a.sync.roundsRun >= 1 && isUpToDate(a) }
+        #expect(started)
+
+        try a.page("Garden plan")
+        let written = await wait { a.sync.roundsRun >= 2 && folderHolds("Garden plan", a, folder) && isUpToDate(a) }
+        #expect(written)
+        let rounds = a.sync.roundsRun
+
+        try await Task.sleep(for: Self.quiet)
+
+        #expect(a.sync.roundsRun == rounds)
+    }
+
+    @Test func stoppingWatchingStopsEverything() async throws {
+        let (a0, _, folder) = try twoMacs()
+        let a = a0.timed()
+        a.sync.start()
+        let started = await wait { a.sync.roundsRun >= 1 }
+        #expect(started)
+
+        a.sync.stopWatching()
+        let rounds = a.sync.roundsRun
+        try a.page("Garden plan")
+        try Data("a file another program put there".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+        try await Task.sleep(for: Self.quiet)
+
+        #expect(a.sync.roundsRun == rounds)
+    }
+
+    // MARK: Quitting
+
+    @Test func quittingSavesWhatWasJustTyped() async throws {
+        let (a0, _, folder) = try twoMacs()
+        let a = a0.timed(afterAChange: .seconds(3600), every: .seconds(3600))
+        a.model.libraryFolder = a.sync
+        try a.page("Garden plan")
+
+        await a.model.prepareToQuit()
+
+        #expect(folderHolds("Garden plan", a, folder))
+    }
+
+    @Test func quittingDoesNotWaitLongerThanItsLimit() async throws {
+        let (a0, _, _) = try twoMacs()
+        var core = FolderCore.real(a0.store)
+        let look = core.look
+        core.look = { folder, privateDir, seen, readAnyway in
+            // A folder on a service that does not answer.
+            Thread.sleep(forTimeInterval: 5)
+            return try look(folder, privateDir, seen, readAnyway)
+        }
+        let a = a0.timed(core: core)
+        let page = try a.page("Garden plan")
+        let began = ContinuousClock.now
+
+        let finished = await a.sync.lastRound(limit: .milliseconds(200))
+
+        #expect(!finished)
+        #expect(ContinuousClock.now - began < .seconds(2))
+        let kept = try a.store.getNote(id: page.id)
+        #expect(kept?.title == "Garden plan")
+    }
+}
+
+extension TestMac {
+    /// The same Mac, with a round that starts by itself after these delays.
+    fileprivate func timed(
+        afterAChange: Duration = .milliseconds(50), every: Duration = .milliseconds(200), core: FolderCore? = nil
+    ) -> TestMac {
+        let sync = LibraryFolderSync(
+            model: model, device: device, folder: sync.folder, outside: sync.outside, core: core,
+            afterAChange: afterAChange, every: every)
+        return TestMac(
+            model: model, sync: sync, trashed: trashed, device: device, clock: clock, hidden: hidden, resolved: resolved,
+            place: place)
+    }
+}
+
+extension TestPlace {
+    /// The text of a note's document in a library file, as a new library
+    /// that takes it holds it. The file is copied first.
+    fileprivate func text(of noteID: String, in file: URL) throws -> String? {
+        let copy = self.file("reading")
+        try FileManager.default.copyItem(at: file, to: copy)
+        let store = try Store(dataDir: root.appendingPathComponent("data-reader-\(UUID().uuidString)").path)
+        _ = try store.folderAddTo(path: copy.path, device: Device(hardware: "mac-d", name: "Reader"))
+        return try store.getDocument(noteId: noteID)?.content
+    }
+}

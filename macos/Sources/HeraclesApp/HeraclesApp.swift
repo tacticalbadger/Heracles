@@ -113,6 +113,23 @@ public struct HeraclesApp: App {
             AppDelegate.model = model
             // Whether this run may talk to GitHub is decided here, once.
             model.startGitHub(AppModel.gitHubPolicy)
+            // Whether this run keeps its library in a folder is decided here,
+            // once. A run on a library of its own never reads the folder in
+            // the preferences. The folder is named here by the path kept
+            // beside its bookmark, so nothing waits on a disk at launch; the
+            // round resolves the bookmark off the main thread. Launch does not
+            // wait for a round.
+            let environment = ProcessInfo.processInfo.environment
+            let trial = !(environment["HERACLES_DATA_DIR"] ?? "").isEmpty
+            let setting = trial ? nil : LibraryFolderSetting(defaults: .standard)
+            let chosen = setting?.defaults.string(forKey: LibraryFolderSetting.pathKey)
+                .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            if let folder = LibraryFolderPolicy.folder(environment: environment, chosen: chosen) {
+                let sync = LibraryFolderSync(
+                    model: model, device: ThisMac.device(environment: environment), folder: folder, setting: setting)
+                model.libraryFolder = sync
+                sync.start()
+            }
             _model = State(initialValue: model)
             _importReport = State(initialValue: report)
         } catch {

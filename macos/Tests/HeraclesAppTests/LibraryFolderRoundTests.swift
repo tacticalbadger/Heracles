@@ -91,8 +91,7 @@ struct LibraryFolderRoundTests {
 
     // MARK: Typing at the moment of a join
 
-    @Test(.disabled("needs the join's kept-twice, which is merged in later"))
-    func anOpenEditorHandsOverBeforeTheJoin() async throws {
+    @Test func anOpenEditorHandsOverBeforeTheJoin() async throws {
         let (a, b, _) = try twoMacs()
         let page = try a.page("Garden plan", "Beans by the fence")
         await a.sync.round()

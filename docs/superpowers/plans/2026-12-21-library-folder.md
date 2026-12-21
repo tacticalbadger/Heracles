@@ -85,8 +85,11 @@ core/src/store/folder/             (new folder)
   parts.rs                         The four kinds of thing: their rows, their hashes, what is inside what
   stamp.rs                         Noticing changes
   file.rs                          Making the library file; inspecting one
-  join.rs                          Deciding: the tables of the spec
-  apply.rs                         Storing what was decided, deleting what was named
+  read.rs                          Reading a private copy of a library file: its rows, what it holds, what can be taken
+  join.rs                          Deciding: the tables of the spec, and the frame of a join
+  gone.rs                          Deciding: gone against there, and what stays
+  apply.rs                         Storing what was decided
+  delete.rs                        Deleting exactly what was named
   twice.rs                         Kept twice
   right.rs                         Putting things right after a join
   library.rs                       A different library, the safety copy, the set-aside copy
@@ -315,6 +318,7 @@ pub struct JoinReport {
     pub taken: u32,                 // things stored from the file
     pub deleted: u32,
     pub kept_twice: Vec<String>,    // ids of the copies made
+    pub left: u32,                  // things left for the next file: not accounted for by the file, or not takeable
     pub ahead: bool,                // this library now holds something the file does not
 }
 // impl Store, #[uniffi::export]
@@ -330,7 +334,10 @@ pub fn adopt(from: &Mac, to: &Mac);                    // test-only: sets `to`'s
 ```
 
 - `folder_join(path)`: `path` is a private copy that `folder_inspect` calls `Good`, with this library's id. Anything else is `Invalid`. In one `Store::write` transaction with `PRAGMA defer_foreign_keys = ON`: `stamp`; read the file through a second, read-only connection; decide; store; `stamp` again; report. This task decides only the rows of the spec's table in which nothing is apart and nothing is gone: never heard of, same, behind, ahead, for says and then for sits. Tasks 6 to 8 add the rest to the same function; until then a case not yet handled keeps this Mac's version.
-- Storing what is taken: the row's columns byte for byte (a note's `key` is this database's own; `created_at` as the file has it; `updated_at` the greater of the two); a document's content byte for byte with revision one more than this note's stored revision (1 if none); `document_images` rebuilt from the content; `images` and `files` rows inserted if missing; `note_files`, `whiteboards`, `mind_maps` rows as the file has them; the search index's body set from the document's plain text; the `folder_things` row as the file has it, with `seen_revision` and `taken_revision` this note's new revision and `taken_from` the working copy id whose count this Mac lacked (the smallest, if several).
+- Storing what is taken: the row's columns byte for byte (a note's `key` is this database's own; `created_at` the file's for a thing taken for the first time and the earlier of the two for a thing both hold; `updated_at` the greater of the two); a document's content byte for byte with revision one more than this note's stored revision (1 if none); `document_images` rebuilt from the content; `images` and `files` rows inserted if missing; `note_files`, `whiteboards`, `mind_maps` rows as the file has them; the search index's body set from the document's plain text; the `folder_things` row as the file has it, with `seen_revision` and `taken_revision` this note's new revision and `taken_from` the working copy id whose count this Mac lacked (the smallest, if several).
+- A join never deletes a `documents` row. Where the file's note has no stored document and this Mac's has one, the empty document is stored at the next revision, and the join's closing stamp counts it as this Mac's change.
+- A join takes every `folder_copies` row of the file that this database lacks. A name already recorded is not changed.
+- Two contradictions in a file (a row not gone with no thing behind it; a gone mark against a thing the file still holds) count as the file not having the thing.
 - A reader's checks (spec, "A reader takes nothing on trust"): a thing in the file with no row in its `folder_things`, a row there with neither thing nor `gone`, and a thing whose parts do not hash to its row are each left out of this join as if the file did not have them.
 - The change feed: `changes.note` for a note stored or whose row changed, `changes.document(id, revision, None)` for a document stored, `changes.board(list)` for a column, task or comment stored.
 - `ahead` is true when, after the join, this library holds something the file lacks: the file has no row for a thing; or this library's counts for either part are ahead of, or apart from, the file's; or the counts are the same while a hash or the gone mark is not. A part the file is ahead on that this join could not take does not make this Mac ahead: it has nothing to give there, and is tried again with the next file.
@@ -359,8 +366,8 @@ pub fn adopt(from: &Mac, to: &Mac);                    // test-only: sets `to`'s
 ### Task 6: Joining: gone against there
 
 **Files:**
-- Modify: `core/src/store/folder/join.rs`, `apply.rs`
-- Create: `core/tests/folder_gone.rs`
+- Create: `core/src/store/folder/gone.rs`, `core/src/store/folder/delete.rs`, `core/tests/folder_gone.rs`
+- Modify: `core/src/store/folder/join.rs`, `apply.rs`, `read.rs`
 
 **Interfaces:**
 - Consumes: Task 5. Produces: no new signature. `JoinReport.deleted` is now filled.
@@ -385,6 +392,7 @@ pub fn adopt(from: &Mac, to: &Mac);                    // test-only: sets `to`'s
   - `a_deleted_thing_is_not_brought_back_by_an_old_file` (Study deletes P; Study then joins its own earlier file, kept from before).
   - `nothing_goes_by_the_cascade`, in two halves. First: a file doctored to mark section S gone with counts ahead, and from which page P's row and its `folder_things` row are removed altogether. Kitchen has P in S, unchanged. P is something the file has never heard of, so S stays and P with it. Second: the delete set forced wrong, through a `#[doc(hidden)] pub fn folder_join_deleting(&self, path: String, device: Device, only: Vec<String>) -> Result<JoinReport>` that deletes exactly the ids it is given and is told S alone while P is still in it: `CoreError::Join`, and the database file is byte for byte what it was (compared after `checkpoint`).
   - `the_github_board_is_moved_before_its_notebook_goes`: Kitchen's board is in N1; Study deletes N1 (having N2); Kitchen ends with the board in N2 and its card still on it.
+  - `a_gone_mark_the_file_itself_contradicts_deletes_nothing`: a copy of Study's file in which page P is marked gone with counts ahead while the file still holds P: Kitchen keeps P, `deleted == 0`, `left >= 1`. And `a_row_with_no_thing_behind_it_is_neither_taken_nor_acted_on`.
   - `a_pdf_deleted_elsewhere_lets_go_of_its_file` (the `files` row goes on Kitchen and the hash is in `folder_let_go`; Task 11 uses it. For this task, assert the `files` row only, and add the `folder_let_go` assertion in Task 11.)
 - [ ] **Step 2: Run** `cargo test --test folder_gone`: the new cases fail.
 - [ ] **Step 3: Implement.**

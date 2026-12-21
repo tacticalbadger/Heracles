@@ -50,6 +50,10 @@ pub(super) fn settle(mine: &Side, theirs: &Side, decisions: &mut [Decision]) -> 
         if stays {
             staying.insert(key);
         }
+        // A copy that is to be made stays, as the thing it is made from.
+        if let Some(copy) = &decision.copy {
+            staying.insert((decision.kind, copy.clone()));
+        }
     }
     for key in staying.clone() {
         let mut above = places.get(&key);
@@ -131,9 +135,11 @@ fn greater(here: &Part, there: &Part) -> Part {
 }
 
 /// Where each thing that either side holds will be inside after this join.
-/// A thing whose place is taken from the file is where the file has it;
-/// any other thing this Mac holds is where this Mac has it; a thing only
-/// the file holds is where the file has it.
+/// A thing whose place is taken from the file, because the file's is ahead
+/// or the later of two apart, is where the file has it; any other thing
+/// this Mac holds is where this Mac has it; a thing only the file holds is
+/// where the file has it. A copy that is to be made is where the thing it
+/// is made from will be.
 ///
 /// A note's and a task's place is part of where they sit; a column's list
 /// and a comment's task are part of what they say.
@@ -142,14 +148,17 @@ fn places(mine: &Side, theirs: &Side, decisions: &[Decision]) -> HashMap<Key, Ke
     for decision in decisions {
         let key = decision.key();
         let moved = match key.0 {
-            Kind::Note | Kind::Task => decision.sits == Verdict::Take,
-            Kind::Column | Kind::Comment => decision.says == Verdict::Take,
+            Kind::Note | Kind::Task => decision.sits.takes(),
+            Kind::Column | Kind::Comment => decision.says.takes(),
         };
         let side = if mine.holds(&key) && !moved { mine } else { theirs };
         if !side.holds(&key) {
             continue;
         }
         if let Some(holder) = side.inside.get(&key) {
+            if let Some(copy) = &decision.copy {
+                places.insert((key.0, copy.clone()), holder.clone());
+            }
             places.insert(key, holder.clone());
         }
     }
@@ -297,6 +306,47 @@ mod tests {
         let (decided, _) = settled(&mine, &theirs);
         assert_eq!(decided.deleted, [section.clone()].into());
         assert_eq!(decided.places.get(&page), Some(&notebook));
+    }
+
+    #[test]
+    fn a_place_apart_is_the_later_and_a_copy_is_where_its_original_will_be() {
+        let (shed, greenhouse, page) =
+            (key(Kind::Note, "shed"), key(Kind::Note, "greenhouse"), key(Kind::Note, "page"));
+        let copy = key(Kind::Note, "copy");
+        let placed = |here_at: &str, file_at: &str| {
+            let moved = |counts: &str, hash: &str, at: &str| Row {
+                gone: false,
+                says: part(r#"{"a":1}"#, Some("h"), TEN),
+                sits: part(counts, Some(hash), at),
+            };
+            let section = || there(r#"{"a":1}"#, r#"{"a":1}"#);
+            let mine = side(
+                &[
+                    (shed.clone(), section()),
+                    (greenhouse.clone(), section()),
+                    (page.clone(), moved(r#"{"a":2}"#, "in the shed", here_at)),
+                ],
+                &[(page.clone(), shed.clone())],
+            );
+            let theirs = side(
+                &[
+                    (shed.clone(), section()),
+                    (greenhouse.clone(), section()),
+                    (page.clone(), moved(r#"{"a":1,"b":1}"#, "in the greenhouse", file_at)),
+                ],
+                &[(page.clone(), greenhouse.clone())],
+            );
+            let mut decisions = super::super::join::decide(&mine, &theirs);
+            let original = decisions.iter_mut().find(|decision| decision.key() == page).unwrap();
+            original.copy = Some(copy.1.clone());
+            let places = settle(&mine, &theirs, &mut decisions).places;
+            (places.get(&page).cloned(), places.get(&copy).cloned())
+        };
+
+        // Where it sits was moved on both Macs: the later move decides
+        // where it, and a copy made of it, will be inside.
+        assert_eq!(placed(TEN, ELEVEN), (Some(greenhouse.clone()), Some(greenhouse.clone())));
+        assert_eq!(placed(ELEVEN, TEN), (Some(shed.clone()), Some(shed.clone())));
     }
 
     #[test]

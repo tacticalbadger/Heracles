@@ -51,6 +51,12 @@ pub fn raw(mac: &Mac) -> rusqlite::Connection {
     rusqlite::Connection::open(mac.dir.path().join(DATABASE_FILE)).unwrap()
 }
 
+/// Stamp the Mac's library at a time the test sets, so that whatever it
+/// counts is recorded as changed then. True if anything was counted.
+pub fn stamp_at(mac: &Mac, time: &str) -> bool {
+    mac.store.folder_stamp_at(mac.device.clone(), time.to_string()).unwrap()
+}
+
 /// A library file made from the Mac's library, at a new path in its folder.
 /// The library is given its id first if it has none.
 pub fn file_of(mac: &Mac) -> PathBuf {

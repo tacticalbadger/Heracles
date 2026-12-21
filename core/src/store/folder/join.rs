@@ -10,9 +10,9 @@ use super::super::Store;
 use super::counts::{Counts, Order};
 use super::file::inspect;
 use super::parts::{Kind, Times};
-use super::read::{copies, insides, plan, rows, times};
+use super::read::{Plan, copies, insides, plan, rows, times};
 use super::stamp::stamp;
-use super::{apply, delete, identity};
+use super::{apply, delete, identity, twice};
 use crate::error::{CoreError, Result};
 use crate::folder::{Device, JoinReport, LibraryFileState};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
@@ -164,9 +164,39 @@ pub(super) enum Verdict {
     Keep,
     /// The file's part is stored here.
     Take,
-    /// The two stand in a way that has no rule here yet. Until it has one,
-    /// this Mac's part stays exactly as it is, and the file's is not taken.
+    /// The two were apart, and this Mac's part is the later, or says what
+    /// the file's says: it stays, and its counts become the greater of each.
+    KeepLater,
+    /// The two were apart, and the file's part is the later: it is stored
+    /// here, and its counts become the greater of each.
+    TakeLater,
+    /// The two stand in a way that has no rule here: a mark and what it
+    /// marks, which `gone` settles. This Mac's part stays exactly as it is,
+    /// and the file's is not taken.
     Unsettled,
+}
+
+impl Verdict {
+    /// True if the file's part is stored here.
+    pub(super) fn takes(self) -> bool {
+        matches!(self, Verdict::Take | Verdict::TakeLater)
+    }
+
+    /// True if the two were apart, and the later was chosen.
+    pub(super) fn apart(self) -> bool {
+        matches!(self, Verdict::KeepLater | Verdict::TakeLater)
+    }
+
+    /// Which of two parts apart is kept: the later by its recorded time,
+    /// and of two recorded at one time the greater hash. Two that say the
+    /// same thing need nothing but their counts.
+    fn later(here: &Part, there: &Part) -> Verdict {
+        if here.hash == there.hash || (here.at.as_str(), &here.hash) > (there.at.as_str(), &there.hash) {
+            Verdict::KeepLater
+        } else {
+            Verdict::TakeLater
+        }
+    }
 }
 
 impl Standing {
@@ -198,16 +228,17 @@ impl Standing {
         }
     }
 
-    /// What is done about a part that stands so.
-    fn verdict(self) -> Verdict {
-        match self {
-            Standing::Same | Standing::OnlyHere | Standing::GoneOnlyHere | Standing::Ahead => Verdict::Keep,
-            Standing::OnlyThere | Standing::Behind => Verdict::Take,
+    /// What is done about a part that stands so: `parts` are this Mac's
+    /// and the file's, when both have the thing.
+    fn verdict(self, parts: Option<(&Part, &Part)>) -> Verdict {
+        match (self, parts) {
+            (Standing::Same | Standing::OnlyHere | Standing::GoneOnlyHere | Standing::Ahead, _) => Verdict::Keep,
+            (Standing::OnlyThere | Standing::Behind, _) => Verdict::Take,
+            (Standing::Apart, Some((here, there))) => Verdict::later(here, there),
             // A mark to record, two sets of marks to make one, and a mark
             // against a thing that is there: what is done about the thing
             // is settled by `gone`, which takes whole a thing brought back.
-            // And two versions that are apart, which wait for their rule.
-            Standing::GoneOnlyThere | Standing::BothGone | Standing::GoneAgainstThere | Standing::Apart => {
+            (Standing::GoneOnlyThere | Standing::BothGone | Standing::GoneAgainstThere | Standing::Apart, _) => {
                 Verdict::Unsettled
             }
         }
@@ -236,6 +267,9 @@ pub(super) struct Decision {
     /// and the file's time is the later. Of the times of last change the
     /// later is kept.
     pub later: Option<String>,
+    /// The id of the copy the losing version of what the thing says
+    /// becomes, when it is kept twice. Set by `twice`, never by `decide`.
+    pub copy: Option<String>,
 }
 
 impl Decision {
@@ -245,7 +279,12 @@ impl Decision {
 
     /// True if anything of the file's is stored.
     pub(super) fn takes(&self) -> bool {
-        self.says == Verdict::Take || self.sits == Verdict::Take
+        self.says.takes() || self.sits.takes()
+    }
+
+    /// True if either part was apart.
+    pub(super) fn apart(&self) -> bool {
+        self.says.apart() || self.sits.apart()
     }
 }
 
@@ -266,8 +305,9 @@ pub(super) fn decide(mine: &Side, theirs: &Side) -> Vec<Decision> {
             let times = both.and_then(|_| mine.times.get(key).zip(theirs.times.get(key)));
             let earlier = times.filter(|(ours, file)| file.made < ours.made).map(|(_, file)| file.made.clone());
             let later = times.filter(|(ours, file)| file.changed > ours.changed).map(|(_, file)| file.changed.clone());
-            let (says, sits) = (says.verdict(), sits.verdict());
-            Decision { kind: key.0, id: key.1.clone(), here: mine.holds(key), says, sits, earlier, later }
+            let says = says.verdict(both.map(|(here, there)| (&here.says, &there.says)));
+            let sits = sits.verdict(both.map(|(here, there)| (&here.sits, &there.sits)));
+            Decision { kind: key.0, id: key.1.clone(), here: mine.holds(key), says, sits, earlier, later, copy: None }
         })
         .collect()
 }
@@ -303,11 +343,15 @@ pub(super) fn join(
 
         let mine = Side::ours(tx)?;
         let mut theirs = Side::of_file(&file)?;
-        let (decisions, held, gone) = plan(&mine, &mut theirs, &file)?;
+        let Plan { decisions, held, losing, gone } = plan(tx, &mine, &mut theirs, &file)?;
+        // A copy's title names a working copy, which this Mac may know only
+        // from the file.
+        apply::names(tx, &copies(&file)?)?;
         let taken = apply::store(tx, &decisions, &held, &mine, &theirs, changes)?;
         for key in &gone.kept {
             apply::stays(tx, key, &mine, &theirs, &copy, now)?;
         }
+        let kept_twice = twice::keep(tx, &decisions, &losing, &mine, &theirs, changes)?;
         let doomed = match only {
             None => gone.deleted,
             Some(ids) => mine.times.keys().filter(|key| ids.contains(&key.1)).cloned().collect(),
@@ -316,7 +360,6 @@ pub(super) fn join(
         for (key, mark) in &gone.marks {
             delete::record(tx, key, mark)?;
         }
-        apply::names(tx, &copies(&file)?)?;
         stamp(tx, &copy, now)?;
 
         // This Mac is ahead when it holds something the file lacks: a thing
@@ -327,7 +370,7 @@ pub(super) fn join(
         // nothing to tell it. Two Macs would write back and forth for ever.
         let ahead = rows(tx)?.iter().any(|(key, row)| theirs.rows.get(key).is_none_or(|file| row.beyond(file)));
         let left = u32::try_from(theirs.left.len()).unwrap_or(u32::MAX);
-        Ok(JoinReport { taken, deleted, kept_twice: Vec::new(), left, ahead })
+        Ok(JoinReport { taken, deleted, kept_twice, left, ahead })
     });
     joined.map_err(|error| match error {
         // A rule of the database that the join would have broken. The write
@@ -424,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn what_is_apart_or_gone_is_named_and_left_untouched() {
+    fn what_is_apart_or_gone_is_named_and_a_mark_is_left_to_gone() {
         let a = || there(r#"{"a":2}"#, "h");
         let standing = |here: Option<Row>, there: Option<Row>| Standing::of_says(here.as_ref(), there.as_ref());
 
@@ -437,10 +480,9 @@ mod tests {
         assert_eq!(standing(Some(a()), Some(gone(r#"{"a":3}"#))), Standing::GoneAgainstThere);
         assert_eq!(standing(Some(gone(r#"{"a":3}"#)), Some(a())), Standing::GoneAgainstThere);
 
-        // None of them has a rule yet. Nothing is taken, whichever side has
-        // seen more.
+        // A mark has no rule here: `gone` settles it. Nothing is taken,
+        // whichever side has seen more.
         for (here, file) in [
-            (Some(a()), Some(there(r#"{"b":1}"#, "i"))),
             (None, Some(gone(r#"{"a":2}"#))),
             (Some(gone(r#"{"a":2}"#)), Some(gone(r#"{"a":3}"#))),
             (Some(a()), Some(gone(r#"{"a":3}"#))),
@@ -450,14 +492,41 @@ mod tests {
             assert_eq!((decision.says, decision.sits), (Verdict::Unsettled, Verdict::Unsettled), "{decision:?}");
             assert!(!decision.takes(), "{decision:?}");
         }
+    }
 
-        // A part that waits does not hold the other part back.
-        let mut moved = a();
+    #[test]
+    fn two_parts_apart_are_settled_by_the_later() {
+        let at = |counts: &str, hash: &str, at: &str| Part { at: at.to_string(), ..part(counts, Some(hash)) };
+        let row = |says: Part, sits: Part| Row { gone: false, says, sits };
+        let verdicts = |here: Row, file: Row| {
+            let decision = decided(Some(here), Some(file));
+            (decision.says, decision.sits)
+        };
+
+        // The later time wins, whichever hash is the greater.
+        let mine = row(at(r#"{"a":2}"#, "z", ELEVEN), at(r#"{"a":2}"#, "a", TEN));
+        let file = row(at(r#"{"b":1}"#, "a", TEN), at(r#"{"b":1}"#, "z", ELEVEN));
+        assert_eq!(verdicts(mine, file), (Verdict::KeepLater, Verdict::TakeLater));
+
+        // At one time, the greater hash.
+        let mine = row(at(r#"{"a":2}"#, "a", TEN), at(r#"{"a":2}"#, "z", TEN));
+        let file = row(at(r#"{"b":1}"#, "z", TEN), at(r#"{"b":1}"#, "a", TEN));
+        assert_eq!(verdicts(mine, file), (Verdict::TakeLater, Verdict::KeepLater));
+
+        // Two that say the same thing keep this Mac's, however late the
+        // file's is: only the counts are settled.
+        let mine = row(at(r#"{"a":2}"#, "h", TEN), at(r#"{"a":2}"#, "h", TEN));
+        let file = row(at(r#"{"b":1}"#, "h", ELEVEN), at(r#"{"b":1}"#, "h", ELEVEN));
+        assert_eq!(verdicts(mine, file), (Verdict::KeepLater, Verdict::KeepLater));
+
+        // A part apart does not hold the other part back.
+        let mut moved = there(r#"{"a":2}"#, "h");
         moved.sits = part(r#"{"a":2,"b":1}"#, Some("moved"));
         let mut file = there(r#"{"a":3}"#, "i");
         file.sits = part(r#"{"a":2,"c":1}"#, Some("moved elsewhere"));
         let decision = decided(Some(moved), Some(file));
-        assert_eq!((decision.says, decision.sits), (Verdict::Take, Verdict::Unsettled));
+        assert_eq!((decision.says, decision.sits), (Verdict::Take, Verdict::TakeLater));
+        assert!(decision.takes() && decision.apart() && decision.copy.is_none());
     }
 
     #[test]

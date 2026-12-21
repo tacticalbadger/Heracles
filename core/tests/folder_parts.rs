@@ -63,6 +63,18 @@ fn the_greater_of_each() {
 }
 
 #[test]
+fn counts_name_the_working_copy_whose_change_another_has_not_seen() {
+    let seen = counts(r#"{"a":2,"b":1}"#);
+    assert_eq!(counts(r#"{"a":2,"b":2}"#).beyond(&seen), Some("b"));
+    assert_eq!(counts(r#"{"a":2,"b":1,"c":1}"#).beyond(&seen), Some("c"));
+    // The smallest id, if there are several.
+    assert_eq!(counts(r#"{"c":1,"b":3,"a":2}"#).beyond(&seen), Some("b"));
+    assert_eq!(counts(r#"{"b":1}"#).beyond(&counts("{}")), Some("b"));
+    assert_eq!(seen.beyond(&seen), None);
+    assert_eq!(counts(r#"{"a":1}"#).beyond(&seen), None);
+}
+
+#[test]
 fn a_hash_is_worked_out_as_the_format_says() {
     let expected: String =
         Sha256::digest(b"title\x1FV4\x1FTrip\x1Eicon\x1FN\x1E").iter().map(|byte| format!("{byte:02x}")).collect();

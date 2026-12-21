@@ -126,7 +126,7 @@ public final class AppModel {
         if let error = error as? CoreError {
             switch error {
             case .NotFound(let message), .Invalid(let message), .LastNotebook(let message), .Database(let message),
-                .Io(let message), .Document(let message):
+                .Io(let message), .Document(let message), .Join(let message):
                 return message
             }
         }

@@ -87,6 +87,13 @@ impl Counts {
         self.0.get(copy).copied().unwrap_or(0)
     }
 
+    /// The working copy whose change `other` has not seen: one whose count
+    /// here is greater than its count there. The smallest id, if several.
+    pub fn beyond(&self, other: &Counts) -> Option<&str> {
+        // A BTreeMap gives its keys in order, so the first found is the smallest.
+        self.0.iter().find(|(copy, count)| **count > other.of(copy)).map(|(copy, _)| copy.as_str())
+    }
+
     /// The counts of a kept-twice copy: `{"kept":1}`.
     pub fn kept() -> Counts {
         Counts(BTreeMap::from([(KEPT.to_string(), 1)]))

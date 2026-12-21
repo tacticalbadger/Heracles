@@ -5,9 +5,11 @@
 
 use heracles_core::doc::Document;
 use heracles_core::store::DATABASE_FILE;
-use heracles_core::{Device, NewNote, Note, Store};
+use heracles_core::{CoreError, Device, JoinReport, NewNote, Note, Store};
+use rusqlite::types::ValueRef;
 use serde_json::json;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 pub const STUDY: &str = "Study MacBook";
@@ -58,4 +60,147 @@ pub fn file_of(mac: &Mac) -> PathBuf {
     let path = mac.dir.path().join(format!("made-{}.heracles", uuid::Uuid::new_v4()));
     mac.store.folder_write_file(path.to_string_lossy().into_owned(), mac.device.clone()).unwrap();
     path
+}
+
+/// Make `to`'s library the one `from` has, by writing `from`'s library id
+/// into `to`'s database. Nothing either holds is changed, so each still has
+/// what it began with. It stands in for the app's way of making two
+/// libraries one, and is for tests alone.
+pub fn adopt(from: &Mac, to: &Mac) {
+    let library = from.store.folder_begin(from.device.clone()).unwrap();
+    raw(to).execute("INSERT OR REPLACE INTO folder_meta (key, value) VALUES ('library', ?1)", [&library]).unwrap();
+}
+
+/// A private copy of the library file at `file`, joined by `to`. The file
+/// itself is left as it was.
+pub fn join(to: &Mac, file: &Path) -> Result<JoinReport, CoreError> {
+    let copy = to.dir.path().join(format!("incoming-{}.heracles", uuid::Uuid::new_v4()));
+    std::fs::copy(file, &copy).unwrap();
+    let report = to.store.folder_join(copy.to_string_lossy().into_owned(), to.device.clone());
+    std::fs::remove_file(&copy).unwrap();
+    report
+}
+
+/// `from`'s library as a file, copied, and joined by `to`.
+pub fn give(from: &Mac, to: &Mac) -> JoinReport {
+    let made = file_of(from);
+    let report = join(to, &made)
+        .unwrap_or_else(|error| panic!("{} could not take in {}'s file: {error}", to.device.name, from.device.name));
+    std::fs::remove_file(&made).unwrap();
+    report
+}
+
+/// Give every Mac's library to every other, round after round, until a
+/// whole round passes in which no Mac held anything the file it was given
+/// lacked. Twelve rounds without that is a join that never settles.
+pub fn settle(macs: &[&Mac]) {
+    for _ in 0..12 {
+        let mut ahead = false;
+        for (giver, from) in macs.iter().enumerate() {
+            for (taker, to) in macs.iter().enumerate() {
+                if giver != taker {
+                    ahead |= give(from, to).ahead;
+                }
+            }
+        }
+        if !ahead {
+            return;
+        }
+    }
+    panic!("after twelve rounds a Mac still holds what another's file lacks");
+}
+
+/// What travels, table by table: how many of its leading columns name a
+/// row, and the columns two Macs of one library must agree on. Left out are
+/// the GitHub board and all that is in it, a note's key and a document's
+/// revision, which are each Mac's own, and the three columns of
+/// `folder_things` that are a working copy's own bookkeeping.
+const TRAVELLING: [(&str, usize, &str); 10] = [
+    (
+        "notes",
+        1,
+        "SELECT id, kind, parent_id, title, icon, position, favorited, archived, trashed, created_at, updated_at
+         FROM notes WHERE id NOT IN (SELECT note_id FROM github_board)",
+    ),
+    ("documents", 1, "SELECT note_id, content FROM documents WHERE note_id NOT IN (SELECT note_id FROM github_board)"),
+    (
+        "task_columns",
+        1,
+        "SELECT id, todo_list_id, name, position, created_at, updated_at
+         FROM task_columns WHERE todo_list_id NOT IN (SELECT note_id FROM github_board)",
+    ),
+    (
+        "tasks",
+        1,
+        "SELECT id, todo_list_id, parent_task_id, column_id, title, description, completed, position, due_date,
+                deadline, priority, labels, reminders, location, created_at, updated_at
+         FROM tasks WHERE todo_list_id NOT IN (SELECT note_id FROM github_board)",
+    ),
+    (
+        "task_comments",
+        1,
+        "SELECT id, task_id, body, created_at, updated_at FROM task_comments
+         WHERE task_id IN (SELECT id FROM tasks WHERE todo_list_id NOT IN (SELECT note_id FROM github_board))",
+    ),
+    ("note_files", 1, "SELECT note_id, hash, copyable FROM note_files"),
+    ("whiteboards", 1, "SELECT note_id FROM whiteboards"),
+    ("mind_maps", 1, "SELECT note_id FROM mind_maps"),
+    ("document_images", 2, "SELECT note_id, hash FROM document_images"),
+    (
+        "folder_things",
+        2,
+        "SELECT kind, id, gone, says_counts, says_hash, says_at, sits_counts, sits_hash, sits_at FROM folder_things",
+    ),
+];
+
+/// The rows `sql` finds in a Mac's database, each by its key: every cell as
+/// text, with its column's name. A text is quoted, so that it cannot be
+/// taken for a number or for NULL.
+fn rows_of(mac: &Mac, key_columns: usize, sql: &str) -> BTreeMap<String, Vec<(String, String)>> {
+    let connection = raw(mac);
+    let mut statement = connection.prepare(sql).unwrap();
+    let names: Vec<String> = statement.column_names().map(String::from).collect();
+    let mut found = BTreeMap::new();
+    let mut rows = statement.query([]).unwrap();
+    while let Some(row) = rows.next().unwrap() {
+        let cells: Vec<String> = (0..names.len())
+            .map(|index| match row.get_ref(index).unwrap() {
+                ValueRef::Null => "NULL".to_string(),
+                ValueRef::Integer(value) => value.to_string(),
+                ValueRef::Real(value) => format!("{value:?}"),
+                ValueRef::Text(value) => format!("{:?}", String::from_utf8_lossy(value)),
+                ValueRef::Blob(value) => format!("blob {value:?}"),
+            })
+            .collect();
+        found.insert(cells[..key_columns].join(" "), names.iter().cloned().zip(cells).collect());
+    }
+    found
+}
+
+/// Assert that two Macs hold the same things: every row that travels, in
+/// every table, equal in every column that travels. If they do not, every
+/// row that differs is named, with the columns it differs in.
+pub fn same(a: &Mac, b: &Mac) {
+    let (first, second) = (&a.device.name, &b.device.name);
+    let mut differences = Vec::new();
+    for (table, key_columns, sql) in TRAVELLING {
+        let (ours, theirs) = (rows_of(a, key_columns, sql), rows_of(b, key_columns, sql));
+        let keys: BTreeSet<&String> = ours.keys().chain(theirs.keys()).collect();
+        for key in keys {
+            match (ours.get(key), theirs.get(key)) {
+                (Some(_), None) => differences.push(format!("{table} {key}: only {first} has it")),
+                (None, Some(_)) => differences.push(format!("{table} {key}: only {second} has it")),
+                (Some(one), Some(other)) => {
+                    for ((column, here), (_, there)) in one.iter().zip(other) {
+                        if here != there {
+                            differences
+                                .push(format!("{table} {key}: {column} is {here} on {first} and {there} on {second}"));
+                        }
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{first} and {second} do not hold the same things:\n{}", differences.join("\n"));
 }

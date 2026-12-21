@@ -33,6 +33,11 @@ impl Kind {
             Kind::Comment => "comment",
         }
     }
+
+    /// The kind a library stores as `name`, if it is one of the four.
+    pub(super) fn named(name: &str) -> Option<Kind> {
+        [Kind::Note, Kind::Column, Kind::Task, Kind::Comment].into_iter().find(|kind| kind.as_str() == name)
+    }
 }
 
 /// A thing as a database holds it, read from the working database or from
@@ -60,11 +65,59 @@ pub struct Thing {
 #[doc(hidden)]
 pub fn things(connection: &Connection) -> Result<Vec<Thing>> {
     let board = board_id(connection)?;
-    let mut things = notes(connection, board.as_deref())?;
-    things.extend(columns(connection, board.as_deref())?);
-    things.extend(tasks(connection, board.as_deref())?);
-    things.extend(comments(connection, board.as_deref())?);
+    let mut things = notes(connection, board.as_deref(), None)?;
+    things.extend(columns(connection, board.as_deref(), None)?);
+    things.extend(tasks(connection, board.as_deref(), None)?);
+    things.extend(comments(connection, board.as_deref(), None)?);
     Ok(things)
+}
+
+/// One thing of the database `connection` holds, read and hashed as
+/// `things` reads it. `None` if the database does not hold it, or holds it
+/// only as part of its GitHub board.
+///
+/// A join reads this way what it is about to take from a library file, and
+/// nothing else: the whole of a file is never hashed to take a part of it.
+pub(super) fn thing(connection: &Connection, kind: Kind, id: &str) -> Result<Option<Thing>> {
+    let board = board_id(connection)?;
+    let found = match kind {
+        Kind::Note => notes(connection, board.as_deref(), Some(id))?,
+        Kind::Column => columns(connection, board.as_deref(), Some(id))?,
+        Kind::Task => tasks(connection, board.as_deref(), Some(id))?,
+        Kind::Comment => comments(connection, board.as_deref(), Some(id))?,
+    };
+    Ok(found.into_iter().next())
+}
+
+/// Every thing that travels in the database `connection` holds, by kind
+/// and id, with the time its row was last changed. Nothing is hashed and
+/// no document is read, so this is cheap where `things` is not. A row whose
+/// time is not text is left out: it is not a row a library writes.
+pub(super) fn listed(connection: &Connection) -> Result<Vec<(Kind, String, String)>> {
+    let board = board_id(connection)?;
+    let tables = [
+        (Kind::Note, "SELECT id, updated_at FROM notes WHERE id IS NOT ?1"),
+        (Kind::Column, "SELECT id, updated_at FROM task_columns WHERE todo_list_id IS NOT ?1"),
+        (Kind::Task, "SELECT id, updated_at FROM tasks WHERE todo_list_id IS NOT ?1"),
+        (
+            Kind::Comment,
+            "SELECT task_comments.id, task_comments.updated_at
+             FROM task_comments
+             JOIN tasks ON tasks.id = task_comments.task_id
+             WHERE tasks.todo_list_id IS NOT ?1",
+        ),
+    ];
+    let mut listed = Vec::new();
+    for (kind, sql) in tables {
+        let mut statement = connection.prepare(sql)?;
+        let mut rows = statement.query([&board])?;
+        while let Some(row) = rows.next()? {
+            if let (Ok(id), Ok(changed)) = (row.get::<_, String>(0), row.get::<_, String>(1)) {
+                listed.push((kind, id, changed));
+            }
+        }
+    }
+    Ok(listed)
 }
 
 /// The hash of a part: SHA-256, in lowercase hex, over each field in turn.
@@ -89,7 +142,7 @@ pub fn hash(fields: &[(&str, Option<&str>)]) -> String {
     hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn notes(connection: &Connection, board: Option<&str>) -> Result<Vec<Thing>> {
+fn notes(connection: &Connection, board: Option<&str>, only: Option<&str>) -> Result<Vec<Thing>> {
     // A note with no stored document hashes its document as NULL.
     let sql = format!(
         "SELECT notes.id, notes.title, notes.icon, {NOTE_KIND}, note_files.hash, note_files.copyable,
@@ -98,10 +151,11 @@ fn notes(connection: &Connection, board: Option<&str>) -> Result<Vec<Thing>> {
          FROM notes
          LEFT JOIN note_files ON note_files.note_id = notes.id
          LEFT JOIN documents ON documents.note_id = notes.id
-         WHERE notes.id IS NOT ?1
-         ORDER BY notes.id"
+         WHERE notes.id IS NOT ?1 {}
+         ORDER BY notes.id",
+        narrowed(only, "notes.id")
     );
-    read(connection, &sql, board, |row| {
+    read(connection, &sql, board, only, |row| {
         let says = values(row, 1..6)?;
         let sits = values(row, 6..11)?;
         Ok(note(row.get(0)?, note_says(&says, field(row, 11)?.as_deref()), &sits))
@@ -119,8 +173,9 @@ fn notes(connection: &Connection, board: Option<&str>) -> Result<Vec<Thing>> {
 /// Mac's file is never read this way, as its revisions are that Mac's.
 pub(super) fn own_things(tx: &Connection) -> Result<Vec<(Thing, Option<i64>)>> {
     let board = board_id(tx)?;
-    let mut things = own_notes(tx, board.as_deref())?;
-    let others = [columns(tx, board.as_deref())?, tasks(tx, board.as_deref())?, comments(tx, board.as_deref())?];
+    let board = board.as_deref();
+    let mut things = own_notes(tx, board)?;
+    let others = [columns(tx, board, None)?, tasks(tx, board, None)?, comments(tx, board, None)?];
     things.extend(others.into_iter().flatten().map(|thing| (thing, None)));
     Ok(things)
 }
@@ -223,11 +278,14 @@ fn values(row: &Row<'_>, indices: std::ops::Range<usize>) -> rusqlite::Result<Ve
     indices.map(|index| field(row, index)).collect()
 }
 
-fn columns(connection: &Connection, board: Option<&str>) -> Result<Vec<Thing>> {
-    let sql = "SELECT id, todo_list_id, name, position FROM task_columns
-               WHERE todo_list_id IS NOT ?1
-               ORDER BY id";
-    read(connection, sql, board, |row| {
+fn columns(connection: &Connection, board: Option<&str>, only: Option<&str>) -> Result<Vec<Thing>> {
+    let sql = format!(
+        "SELECT id, todo_list_id, name, position FROM task_columns
+         WHERE todo_list_id IS NOT ?1 {}
+         ORDER BY id",
+        narrowed(only, "id")
+    );
+    read(connection, &sql, board, only, |row| {
         let list: String = row.get(1)?;
         Ok(Thing {
             kind: Kind::Column,
@@ -239,14 +297,17 @@ fn columns(connection: &Connection, board: Option<&str>) -> Result<Vec<Thing>> {
     })
 }
 
-fn tasks(connection: &Connection, board: Option<&str>) -> Result<Vec<Thing>> {
-    let sql = "SELECT id, todo_list_id, title, description, completed, due_date, deadline, priority,
-                      labels, reminders, location,
-                      column_id, parent_task_id, position
-               FROM tasks
-               WHERE todo_list_id IS NOT ?1
-               ORDER BY id";
-    read(connection, sql, board, |row| {
+fn tasks(connection: &Connection, board: Option<&str>, only: Option<&str>) -> Result<Vec<Thing>> {
+    let sql = format!(
+        "SELECT id, todo_list_id, title, description, completed, due_date, deadline, priority,
+                labels, reminders, location,
+                column_id, parent_task_id, position
+         FROM tasks
+         WHERE todo_list_id IS NOT ?1 {}
+         ORDER BY id",
+        narrowed(only, "id")
+    );
+    read(connection, &sql, board, only, |row| {
         let column = field(row, 11)?;
         let parent = field(row, 12)?;
         let inside = match (&parent, &column) {
@@ -279,13 +340,16 @@ fn tasks(connection: &Connection, board: Option<&str>) -> Result<Vec<Thing>> {
     })
 }
 
-fn comments(connection: &Connection, board: Option<&str>) -> Result<Vec<Thing>> {
-    let sql = "SELECT task_comments.id, task_comments.task_id, task_comments.body
-               FROM task_comments
-               JOIN tasks ON tasks.id = task_comments.task_id
-               WHERE tasks.todo_list_id IS NOT ?1
-               ORDER BY task_comments.id";
-    read(connection, sql, board, |row| {
+fn comments(connection: &Connection, board: Option<&str>, only: Option<&str>) -> Result<Vec<Thing>> {
+    let sql = format!(
+        "SELECT task_comments.id, task_comments.task_id, task_comments.body
+         FROM task_comments
+         JOIN tasks ON tasks.id = task_comments.task_id
+         WHERE tasks.todo_list_id IS NOT ?1 {}
+         ORDER BY task_comments.id",
+        narrowed(only, "task_comments.id")
+    );
+    read(connection, &sql, board, only, |row| {
         let task: String = row.get(1)?;
         Ok(Thing {
             kind: Kind::Comment,
@@ -297,17 +361,28 @@ fn comments(connection: &Connection, board: Option<&str>) -> Result<Vec<Thing>> 
     })
 }
 
-/// Run `sql`, whose one parameter is the GitHub board's id, and make a
-/// thing of each row.
+/// Run `sql`, whose first parameter is the GitHub board's id, and make a
+/// thing of each row. When `only` names one thing, it is the second
+/// parameter, and `sql` has been `narrowed` to it.
 fn read(
     connection: &Connection,
     sql: &str,
     board: Option<&str>,
+    only: Option<&str>,
     thing: impl FnMut(&Row<'_>) -> rusqlite::Result<Thing>,
 ) -> Result<Vec<Thing>> {
     let mut statement = connection.prepare(sql)?;
-    let things = statement.query_map([board], thing)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let things = match only {
+        None => statement.query_map([board], thing)?.collect::<rusqlite::Result<Vec<_>>>()?,
+        Some(id) => statement.query_map([board, Some(id)], thing)?.collect::<rusqlite::Result<Vec<_>>>()?,
+    };
     Ok(things)
+}
+
+/// What a reading's condition gains when only one thing is asked for: that
+/// the column `id` is the second parameter. Nothing when all are read.
+fn narrowed(only: Option<&str>, id: &str) -> String {
+    only.map_or(String::new(), |_| format!("AND {id} = ?2"))
 }
 
 /// A column's value as a field of a hash: NULL as `None`, an integer as its

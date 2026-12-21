@@ -1,8 +1,10 @@
 //! A library kept in a folder: the store's side of it.
 
+mod apply;
 mod counts;
 mod file;
 mod identity;
+mod join;
 mod parts;
 mod stamp;
 
@@ -16,7 +18,7 @@ pub mod internals {
 
 use super::{Store, now};
 use crate::error::Result;
-use crate::folder::{Device, LibraryFile};
+use crate::folder::{Device, JoinReport, LibraryFile};
 
 /// Look at a library file, copied out of the folder to a private place:
 /// whether it is good, newer than this build, or unreadable. The copy may
@@ -65,6 +67,18 @@ impl Store {
     /// `path` is replaced. The library must have an id.
     pub fn folder_write_file(&self, path: String, device: Device) -> Result<String> {
         file::write(self, &path, &device, &now())
+    }
+
+    /// Take in the library file at `path`, a private copy of the folder's
+    /// file that `folder_inspect` calls good and that is this library's.
+    /// Anything else is refused, and nothing is changed.
+    ///
+    /// What the file holds and this library lacks is stored, thing by
+    /// thing, in one write: all of it or none, and the windows hear of it
+    /// in one batch. A join that would break a rule of the database fails
+    /// with `CoreError::Join`, and changes nothing either.
+    pub fn folder_join(&self, path: String, device: Device) -> Result<JoinReport> {
+        join::join(self, &path, &device, &now())
     }
 }
 

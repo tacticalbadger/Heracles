@@ -36,3 +36,17 @@ pub struct LibraryFile {
     /// True if the library holds nothing but the notebook it was born with.
     pub never_used: bool,
 }
+
+/// What joining a library file did to this library.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct JoinReport {
+    /// How many things were stored from the file, whole or in part.
+    pub taken: u32,
+    /// How many things the join deleted.
+    pub deleted: u32,
+    /// The ids of the copies made of versions that were kept twice.
+    pub kept_twice: Vec<String>,
+    /// True if this library now holds something the file does not, so that
+    /// a file made from it would tell the folder something new.
+    pub ahead: bool,
+}

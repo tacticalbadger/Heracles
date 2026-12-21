@@ -555,4 +555,34 @@ impl Store {
             Ok(stored)
         })
     }
+
+    /// Save a note's content, as `save_document` does, from an editor that
+    /// began from the document at revision `based_on`. If a version from
+    /// the folder has been stored since, it is first kept as a copy beside
+    /// the note, in the same write, and the copy is announced with the save.
+    pub fn save_document_from(
+        &self,
+        note_id: &str,
+        content: &str,
+        origin: Option<&str>,
+        based_on: i64,
+    ) -> Result<StoredDocument> {
+        self.write(|tx, changes| {
+            if require_note(tx, note_id)?.kind == NoteKind::Pdf {
+                return Err(CoreError::invalid("a PDF's text cannot be changed"));
+            }
+            let document = Document::from_json(content)?;
+            let kept = super::folder::saves::due(tx, note_id, based_on)?;
+            let (stored, changed) = self.write_document(tx, note_id, document)?;
+            if changed {
+                if let Some(kept) = kept {
+                    kept.keep(tx, changes)?;
+                }
+                tx.execute("UPDATE notes SET updated_at = ?2 WHERE id = ?1", params![note_id, now()])?;
+                changes.document(note_id, stored.revision, origin);
+                changes.note(note_id);
+            }
+            Ok(stored)
+        })
+    }
 }

@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 /// Each entry moves the schema one version forward. `PRAGMA user_version`
 /// records how many have run. Never edit an entry that has shipped: add one.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
 
 const V1: &str = r#"
 CREATE TABLE notes (
@@ -256,6 +256,37 @@ CREATE TABLE mind_maps (
 ) WITHOUT ROWID;
 "#;
 
+/// A library kept in a folder. It adds four tables and alters none.
+///
+/// `folder_things` holds, for every note, column, task and comment, what
+/// each working copy has said of it (counts), a hash of each of its two
+/// parts, a time and a gone mark. The last three columns are this working
+/// copy's own bookkeeping, and a reader of a library file ignores them.
+/// `folder_copies` names the working copies, `folder_meta` holds the
+/// library's id and this working copy's, and `folder_let_go` holds the
+/// hashes of files the working copy has put aside.
+const V6: &str = r#"
+CREATE TABLE folder_things (
+    kind        TEXT NOT NULL CHECK (kind IN ('note', 'column', 'task', 'comment')),
+    id          TEXT NOT NULL,
+    gone        INTEGER NOT NULL DEFAULT 0 CHECK (gone IN (0, 1)),
+    says_counts TEXT NOT NULL CHECK (json_valid(says_counts)),
+    says_hash   TEXT,                 -- NULL when gone
+    says_at     TEXT NOT NULL,
+    sits_counts TEXT NOT NULL CHECK (json_valid(sits_counts)),
+    sits_hash   TEXT,                 -- NULL when gone; '' for a comment
+    sits_at     TEXT NOT NULL,
+    -- This working copy's own bookkeeping. A reader ignores all three.
+    seen_revision  INTEGER,           -- the document revision says_hash was taken at
+    taken_revision INTEGER,           -- the revision a document from the folder was stored at
+    taken_from     TEXT,              -- the working copy it came from
+    PRIMARY KEY (kind, id)
+) WITHOUT ROWID;
+CREATE TABLE folder_copies (id TEXT PRIMARY KEY, name TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE folder_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE folder_let_go (hash TEXT PRIMARY KEY) WITHOUT ROWID;
+"#;
+
 /// Configure a fresh connection and bring the schema up to date.
 pub(crate) fn prepare(connection: &mut Connection) -> Result<()> {
     // WAL lets a crash lose at most the write in flight, never the file.
@@ -295,6 +326,10 @@ mod tests {
     const THIRD: &[&str] = &["files", "note_files"];
     /// What the fourth added.
     const FOURTH: &[&str] = &["whiteboards"];
+    /// What the fifth added.
+    const FIFTH: &[&str] = &["mind_maps"];
+    /// What the sixth added.
+    const SIXTH: &[&str] = &["folder_things", "folder_copies", "folder_meta", "folder_let_go"];
 
     /// Everything in `tables`, as text: how each of them, and each index
     /// and trigger on them, is defined, and every row in every one.
@@ -386,7 +421,7 @@ mod tests {
         assert_eq!(everything(&connection, FIRST), before);
         // What the GitHub board needs is there beside it, and empty, and so
         // is what a kept file needs.
-        for table in SECOND.iter().chain(THIRD).chain(FOURTH).chain(&["mind_maps"]) {
+        for table in SECOND.iter().chain(THIRD).chain(FOURTH).chain(FIFTH).chain(SIXTH) {
             assert_eq!(count(&connection, table), 0, "{table}");
         }
         // Opened again, nothing is run a second time.
@@ -435,7 +470,7 @@ mod tests {
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
         assert_eq!(version as usize, MIGRATIONS.len());
         // What a kept file, a whiteboard and a mind map need is there beside it, and empty.
-        for table in THIRD.iter().chain(FOURTH).chain(&["mind_maps"]) {
+        for table in THIRD.iter().chain(FOURTH).chain(FIFTH).chain(SIXTH) {
             assert_eq!(count(&connection, table), 0, "{table}");
         }
     }
@@ -475,7 +510,9 @@ mod tests {
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
         assert_eq!(version as usize, MIGRATIONS.len());
         assert_eq!(count(&connection, "whiteboards"), 0);
-        assert_eq!(count(&connection, "mind_maps"), 0);
+        for table in FIFTH.iter().chain(SIXTH) {
+            assert_eq!(count(&connection, table), 0, "{table}");
+        }
     }
 
     #[test]
@@ -511,9 +548,53 @@ mod tests {
 
         assert_eq!(everything(&connection, &all), before);
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version as usize, MIGRATIONS.len());
         assert_eq!(count(&connection, "whiteboards"), 1);
-        assert_eq!(count(&connection, "mind_maps"), 0);
+        for table in FIFTH.iter().chain(SIXTH) {
+            assert_eq!(count(&connection, table), 0, "{table}");
+        }
+    }
+
+    #[test]
+    fn a_library_from_the_fifth_schema_comes_forward_with_everything_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("heracles.db");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection.pragma_update(None, "foreign_keys", true).unwrap();
+            for migration in [V1, V2, V3, V4, V5] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection.pragma_update(None, "user_version", 5).unwrap();
+            connection
+                .execute_batch(
+                    "INSERT INTO notes (id, kind, parent_id, title, position, created_at, updated_at) VALUES
+                         ('nb', 'notebook', NULL, 'Notebook', 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+                         ('pg', 'page', 'nb', 'Garden plan', 0, '2026-01-02T00:00:00.000Z', '2026-01-03T00:00:00.000Z'),
+                         ('mm', 'page', 'nb', 'Trip map', 1, '2026-01-02T00:00:00.000Z', '2026-01-03T00:00:00.000Z');
+                     INSERT INTO documents (note_id, content, revision) VALUES
+                         ('pg', '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}', 1),
+                         ('mm', '{\"type\":\"doc\"}', 3);
+                     UPDATE notes_fts SET body = 'Ferry at 07:40' WHERE rowid = (SELECT key FROM notes WHERE id = 'mm');
+                     INSERT INTO mind_maps (note_id) VALUES ('mm');",
+                )
+                .unwrap();
+        }
+        let all: Vec<&str> = FIRST.iter().chain(SECOND).chain(THIRD).chain(FOURTH).chain(FIFTH).copied().collect();
+        let before = everything(&Connection::open(&path).unwrap(), &all);
+        assert!(before.iter().any(|line| line.contains("mm") && line.contains("Trip map")));
+        assert!(before.iter().any(|line| line.contains("Ferry at 07:40")));
+
+        let mut connection = Connection::open(&path).unwrap();
+        prepare(&mut connection).unwrap();
+
+        assert_eq!(everything(&connection, &all), before);
+        let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, 6);
+        assert_eq!(count(&connection, "mind_maps"), 1);
+        for table in SIXTH {
+            assert_eq!(count(&connection, table), 0, "{table}");
+        }
     }
 
     #[test]

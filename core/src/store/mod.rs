@@ -5,6 +5,7 @@
 //! none of it is, and its changes reach subscribers only after it commits.
 
 mod files;
+mod folder;
 mod github;
 mod images;
 mod notes;

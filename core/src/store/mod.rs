@@ -17,6 +17,9 @@ pub(crate) use files::PDF_MIME;
 pub(crate) use images::{image_hash, percent_decode};
 pub(crate) use tasks::string_list;
 
+#[doc(hidden)]
+pub use folder::internals as folder_internals;
+
 use crate::changes::{Change, ChangeObserver};
 use crate::error::{CoreError, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};

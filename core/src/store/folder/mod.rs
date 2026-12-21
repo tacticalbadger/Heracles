@@ -1,6 +1,16 @@
 //! A library kept in a folder: the store's side of it.
 
+mod counts;
 mod identity;
+mod parts;
+
+/// What the core's own tests reach from outside the crate. It is not part
+/// of the core's interface, and none of it crosses to Swift.
+#[doc(hidden)]
+pub mod internals {
+    pub use super::counts::{Counts, Order};
+    pub use super::parts::{Kind, Thing, hash, things};
+}
 
 use super::Store;
 use crate::error::Result;

@@ -46,11 +46,10 @@ pub(super) fn stamp(tx: &Connection, copy: &str, now: &str) -> Result<bool> {
         };
 
         // A thing marked gone that is here again (an undo of this Mac's
-        // own) says something again. A gone row records no hash of where it
-        // sat either, so that part is counted too, except for a comment,
-        // which sits nowhere of its own.
+        // own) says something again. It is back where it sat, so where it
+        // sits is not counted: its hash is recorded again, and nothing more.
         let says_changed = row.gone || row.says_hash.as_deref() != Some(thing.says.as_str());
-        let sits_changed = !comment && (row.gone || row.sits_hash.as_deref() != Some(thing.sits.as_str()));
+        let sits_changed = !comment && !row.gone && row.sits_hash.as_deref() != Some(thing.sits.as_str());
         if says_changed {
             row.says_counts.bump(copy);
             row.says_at = now.to_string();

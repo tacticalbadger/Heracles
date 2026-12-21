@@ -508,6 +508,7 @@ fn a_thing_brought_back_is_counted_as_saying_something_again() {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
         .unwrap();
+    let (_, _, _, _, sits_counts_before, _, sits_at_before) = row(&mac, Kind::Note, &page.id);
     mac.store.delete_note(&page.id).unwrap();
     stamp(&mac);
 
@@ -519,10 +520,16 @@ fn a_thing_brought_back_is_counted_as_saying_something_again() {
         )
         .unwrap();
     assert!(stamp(&mac));
-    let (gone, says_counts, says_hash, _, _, sits_hash, _) = row(&mac, Kind::Note, &page.id);
+    let (gone, says_counts, says_hash, _, sits_counts, sits_hash, sits_at) = row(&mac, Kind::Note, &page.id);
     assert!(!gone, "it is back");
     assert_eq!(says_counts, counts_of_one(&copy, 3), "its return is a change to what it says");
-    assert!(says_hash.is_some() && sits_hash.is_some());
+    assert_eq!(sits_counts, sits_counts_before, "it is back where it sat, so where it sits is not counted");
+    assert_eq!(sits_at, sits_at_before);
+    assert_eq!(
+        sits_hash,
+        things(&raw(&mac)).unwrap().into_iter().find(|thing| thing.id == page.id).map(|thing| thing.sits)
+    );
+    assert!(says_hash.is_some());
 }
 
 #[test]

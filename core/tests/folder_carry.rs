@@ -245,6 +245,18 @@ fn a_file_no_note_here_uses_is_left_alone() {
 }
 
 #[test]
+fn a_folder_that_has_gone_is_an_error_and_is_not_made_again() {
+    let two = two_macs();
+    picture_page(&two.study, b"what stands in for a picture of the bean rows");
+    let gone = two.folder.path().join("unplugged");
+
+    let carried = two.study.store.folder_carry(gone.to_string_lossy().into_owned());
+
+    assert!(carried.is_err(), "{carried:?}");
+    assert!(!gone.exists(), "the folder is not made again");
+}
+
+#[test]
 fn carrying_twice_does_nothing_the_second_time() {
     let two = two_macs();
     picture_page(&two.study, b"what stands in for a picture of the bean rows");

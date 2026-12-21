@@ -65,6 +65,17 @@ fn unreadable() -> LibraryFile {
     }
 }
 
+/// True for a name `set_aside` gives: `library (unreadable <date>).heracles`,
+/// or that with ` 2`, ` 3`… before the extension.
+fn set_aside_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("library (unreadable ").and_then(|rest| rest.strip_suffix(EXTENSION)) else {
+        return false;
+    };
+    let Some((_, after)) = rest.rsplit_once(')') else { return false };
+    let numbered = |number: &str| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    after.is_empty() || after.strip_prefix(' ').is_some_and(numbered)
+}
+
 /// Copy `source` into `private_dir` under a new private name, and look at
 /// the copy.
 fn copy_out(source: &Path, private_dir: &Path) -> Result<(String, LibraryFile)> {
@@ -121,9 +132,17 @@ pub(super) fn look(folder: &Path, private_dir: &Path, seen: Option<FileMark>, re
         }
         if !name.ends_with(EXTENSION) {
             found.others = true;
+        } else if set_aside_name(&name) {
+            // Set aside by a Mac of this library: neither a stray nor
+            // another program's.
         } else if path.is_file() {
-            let (copy, file) = copy_out(&path, private_dir)?;
-            found.strays.push(Stray { name, copy, file });
+            match copy_out(&path, private_dir) {
+                Ok((copy, file)) => found.strays.push(Stray { name, copy, file }),
+                // Gone since the folder was listed: a service tidies its
+                // conflict copies away.
+                Err(CoreError::Io(error)) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
     }
     Ok(found)
@@ -163,10 +182,16 @@ pub(super) fn put(
     }
     // On one disk the file is moved whole in one step. Across two, it is
     // copied in under a dotted name first.
-    if !(try_rename && std::fs::rename(file, &target).is_ok()) {
+    if !(try_rename && on_the_disk(file).is_ok() && std::fs::rename(file, &target).is_ok()) {
         copy_into(file, folder, copy_id, &target)?;
     }
     mark_at(&target)
+}
+
+/// Sync a file of this working copy's, so that it is all on the disk
+/// before a rename gives it a name that promises all of it.
+fn on_the_disk(file: &Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).open(file)?.sync_all()
 }
 
 pub(super) fn sweep(folder: &Path, copy_id: &str) -> Result<u32> {

@@ -173,6 +173,22 @@ fn strays_are_found() {
 }
 
 #[test]
+fn a_file_set_aside_is_not_a_stray() {
+    let place = place();
+    place.with_a_library();
+    let folder = place.folder.path();
+    for name in ["library (unreadable 2026-12-21).heracles", "library (unreadable 2026-12-21) 2.heracles"] {
+        std::fs::copy(place.library(), folder.join(name)).unwrap();
+    }
+
+    let look = place.look(None, false).unwrap();
+
+    assert_eq!(look.strays, vec![]);
+    assert!(!look.others);
+    assert_eq!(names_in(place.private.path()).len(), 1, "only the library file is copied out");
+}
+
+#[test]
 fn library_heracles_that_is_a_folder_is_unreadable_and_nothing_is_copied() {
     let place = place();
     std::fs::create_dir(place.library()).unwrap();

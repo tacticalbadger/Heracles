@@ -292,7 +292,7 @@ pub(super) fn join(
     let file = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
 
     let joined = store.write(|tx, changes| {
-        if identity::library_id(tx)? != looked.library_id {
+        if !super::library::is_ours(tx, looked.library_id.as_deref())? {
             return Err(CoreError::invalid("the file is another library's, and is not joined into this one"));
         }
         // A thing may be stored before what it is inside. The rules are

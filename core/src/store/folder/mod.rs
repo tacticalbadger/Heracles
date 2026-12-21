@@ -5,6 +5,7 @@ mod counts;
 mod file;
 mod identity;
 mod join;
+mod library;
 mod parts;
 mod read;
 mod stamp;
@@ -174,6 +175,20 @@ impl Store {
     /// again.
     pub fn folder_carry(&self, folder: String) -> Result<CarryReport> {
         carry::carry(self, Path::new(&folder))
+    }
+
+    /// "Add This Mac's Notes to It": take the library id of the library file
+    /// at `path`, a private copy of the folder's file that `folder_inspect`
+    /// calls good, and join it. The id this library had, if any, is
+    /// remembered among its former ids, and a file that carries it is still
+    /// joined. A file that cannot be joined leaves this library as it was.
+    pub fn folder_add_to(&self, path: String, device: Device) -> Result<JoinReport> {
+        library::add_to(self, &path, &device, &now())
+    }
+
+    /// The ids this library had before the one it has, oldest first.
+    pub fn folder_former_ids(&self) -> Result<Vec<String>> {
+        self.read(library::former_ids)
     }
 
     /// The private folder in the data directory where library files are

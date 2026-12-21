@@ -215,3 +215,63 @@ fn the_github_board_and_what_is_in_it_are_left_out() {
     assert!(all.iter().all(|thing| thing.inside.as_ref().is_none_or(|(_, id)| *id != board.id)));
     assert!(all.iter().any(|thing| thing.kind == Kind::Note), "the notebook is still there");
 }
+
+/// The hash of a part is a file format, and two Macs, or two versions of
+/// the app, must reach the same one. Each literal below was worked out
+/// apart from this crate, by hashing the bytes the format prescribes with
+/// a separate SHA-256. The bytes are written out above each, with `␟` for
+/// 0x1F and `␞` for 0x1E.
+#[test]
+fn the_hash_of_each_kind_is_pinned() {
+    let mac = mac(STUDY);
+    raw(&mac)
+        .execute_batch(
+            r#"
+            INSERT INTO notes (id, kind, parent_id, title, icon, position, favorited, archived, trashed,
+                               created_at, updated_at)
+            VALUES ('pin-notebook', 'notebook', NULL, 'Travel', NULL, 5, 0, 0, 0,
+                    '2026-12-21T10:00:00.000Z', '2026-12-21T10:00:00.000Z'),
+                   ('pin-page', 'page', 'pin-notebook', 'Ferry times', NULL, 2, 1, 0, 0,
+                    '2026-12-21T10:00:00.000Z', '2026-12-21T10:00:00.000Z'),
+                   ('pin-list', 'todolist', 'pin-notebook', 'Trip', NULL, 3, 0, 0, 0,
+                    '2026-12-21T10:00:00.000Z', '2026-12-21T10:00:00.000Z');
+            INSERT INTO documents (note_id, content, revision) VALUES ('pin-page', '{"type":"doc","content":[]}', 4);
+            INSERT INTO task_columns (id, todo_list_id, name, position, created_at, updated_at)
+            VALUES ('pin-column', 'pin-list', 'Doing', 1, '2026-12-21T10:00:00.000Z', '2026-12-21T10:00:00.000Z');
+            INSERT INTO tasks (id, todo_list_id, parent_task_id, column_id, title, description, completed, position,
+                               due_date, deadline, priority, labels, reminders, location, created_at, updated_at)
+            VALUES ('pin-task', 'pin-list', NULL, 'pin-column', 'Book the ferry', 'Two cabins', 0, 0,
+                    '2027-03-01', NULL, 2, '["travel"]', '[]', NULL,
+                    '2026-12-21T10:00:00.000Z', '2026-12-21T10:00:00.000Z');
+            INSERT INTO task_comments (id, task_id, body, created_at, updated_at)
+            VALUES ('pin-comment', 'pin-task', 'Paid in full.', '2026-12-21T10:00:00.000Z', '2026-12-21T10:00:00.000Z');
+            "#,
+        )
+        .unwrap();
+    let all = things(&raw(&mac)).unwrap();
+
+    let page = find(&all, Kind::Note, "pin-page");
+    // title␟V11␟Ferry times␞icon␟N␞kind␟V4␟page␞file␟N␞copyable␟N␞document␟V27␟{"type":"doc","content":[]}␞
+    assert_eq!(page.says, "8c8e671513cd67ef5546bd38f136d62dc5a093784f18516082926068a1768832");
+    // parent␟V12␟pin-notebook␞position␟V1␟2␞favorited␟V1␟1␞archived␟V1␟0␞trashed␟V1␟0␞
+    assert_eq!(page.sits, "d53cbbf31f96ef146e51ca5ad4c29acb13931756c72a6edee4614e9276f533a8");
+
+    let column = find(&all, Kind::Column, "pin-column");
+    // list␟V8␟pin-list␞name␟V5␟Doing␞
+    assert_eq!(column.says, "e8a28f2f8d177445b610093fe91bd5d336c95a3a490fce6deb800d4a1a48f558");
+    // position␟V1␟1␞
+    assert_eq!(column.sits, "2cded4cb811d89d8805213c2910f644cd109cc8a04732fc6aec25cb5fe3ab02d");
+
+    let task = find(&all, Kind::Task, "pin-task");
+    // list␟V8␟pin-list␞title␟V14␟Book the ferry␞description␟V10␟Two cabins␞completed␟V1␟0␞
+    // due_date␟V10␟2027-03-01␞deadline␟N␞priority␟V1␟2␞labels␟V10␟["travel"]␞reminders␟V2␟[]␞
+    // location␟N␞
+    assert_eq!(task.says, "1e2d6f6d352c7e8cd9b2505de669e768b8765b018d93f9a51eac31aeddb264f3");
+    // column␟V10␟pin-column␞parent␟N␞position␟V1␟0␞
+    assert_eq!(task.sits, "b02e3a30c4e2667e300a777d00de46c9669818a29f54cb79fcd30f6f01a439e6");
+
+    let comment = find(&all, Kind::Comment, "pin-comment");
+    // task␟V8␟pin-task␞body␟V13␟Paid in full.␞
+    assert_eq!(comment.says, "9e066304bfb56a9421104f618cef9edae2b7650cd28c3567c77482d859c3be3f");
+    assert_eq!(comment.sits, "");
+}

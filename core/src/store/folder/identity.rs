@@ -87,11 +87,11 @@ fn remember(tx: &Connection, id: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn meta(connection: &Connection, key: &str) -> Result<Option<String>> {
+pub(super) fn meta(connection: &Connection, key: &str) -> Result<Option<String>> {
     query_optional(connection, "SELECT value FROM folder_meta WHERE key = ?1", [key], |row| row.get(0))
 }
 
-fn set_meta(tx: &Connection, key: &str, value: &str) -> Result<()> {
+pub(super) fn set_meta(tx: &Connection, key: &str, value: &str) -> Result<()> {
     tx.execute("INSERT OR REPLACE INTO folder_meta (key, value) VALUES (?1, ?2)", params![key, value])?;
     Ok(())
 }

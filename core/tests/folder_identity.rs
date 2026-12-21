@@ -26,6 +26,10 @@ fn a_library_has_no_id_until_it_is_given_a_folder() {
     assert_eq!(uuid::Uuid::parse_str(&id).unwrap().get_version_num(), 4);
     assert_eq!(mac.store.folder_begin(mac.device.clone()).unwrap(), id);
     assert_eq!(mac.store.folder_library_id().unwrap(), Some(id));
+
+    let copy: String =
+        raw(&mac).query_row("SELECT value FROM folder_meta WHERE key = 'copy'", [], |row| row.get(0)).unwrap();
+    assert_eq!(copy, mac.store.folder_copy_id(mac.device.clone()).unwrap(), "the working copy has its id too");
 }
 
 #[test]

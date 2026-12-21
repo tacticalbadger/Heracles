@@ -35,7 +35,7 @@ const SUBTREE: &str = "WITH RECURSIVE subtree(id) AS (
     )";
 
 /// Siblings in manual order. Title and key break ties left by older data.
-const SIBLING_ORDER: &str = "ORDER BY position, title COLLATE NOCASE, key";
+pub(super) const SIBLING_ORDER: &str = "ORDER BY position, title COLLATE NOCASE, key";
 
 pub(crate) fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {

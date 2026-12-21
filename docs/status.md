@@ -115,7 +115,7 @@ across a library that it left behind.
   [Mind maps](#mind-maps) below.
 - UniFFI bindings for Swift.
 
-**The app** (`macos/`, Swift, 1,409 tests via `swift test`, plus `--self-test`
+**The app** (`macos/`, Swift, 1,414 tests via `swift test`, plus `--self-test`
 and `macos/window-check.sh`):
 
 - Sidebar with notebooks, nested notes, favorites, archive, trash, and
@@ -1213,6 +1213,10 @@ past 2,000 topics, and no bigger map was measured.
 - Reading another view's change in drops this view's steps to undo. So
   after a title typed in one window is changed in another, the first
   window cannot undo back to its own.
+- When another view of the map folds away or deletes the topic being
+  typed in, the typing ends and the nearest topic above it that shows is
+  selected. Letters typed next go into that topic's title, in place of
+  what it was. One undo brings its title back.
 
 **The pictures.** `--snapshot` draws a map of 29 topics with one of
 everything in each of the seven shapes, in each of the five looks, in the
@@ -1572,7 +1576,7 @@ as it was written.
   and not by hand. Nothing here was done with a real mouse or
   trackpad.** Not published yet. The core's half has 98 tests: the kind
   in the store, the map as a document and the two conversions, and the
-  three readers and OPML written. The app's half has 465: the map as a
+  three readers and OPML written. The app's half has 470: the map as a
   value and every edit, the layout in every shape, the geometry, and the
   canvas, its keys, its typing, its menus, its note sheet, the clipboard
   and drops, the outline and Find, the coordinator with two and three

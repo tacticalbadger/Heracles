@@ -299,13 +299,42 @@ extension MindMapController {
         typingStart = now
     }
 
+    /// A title as it is stored: written as the map writes it and read back
+    /// as the map reads it. The text view holds more than is stored, and a
+    /// document from elsewhere holds what is not written back as it came: a
+    /// line break typed in bold is bold in the text view and is stored as a
+    /// break with no marks; marks come back in one order, runs of one style
+    /// as one run, and an empty run not at all. Two texts that differ only
+    /// in such things are the same title, and are only ever compared here.
+    private func asStored(_ text: RichText) -> RichText {
+        RichText(inline: text.inlineJSON)
+    }
+
+    /// Whether the text view holds the title the map now holds for `id`,
+    /// both taken as a title is stored.
+    ///
+    /// The text view is in step with the map in one of two ways, and each
+    /// is asked for. Either the map was last written from it, at a
+    /// keystroke: then what it holds, as stored, is the map's title. Or it
+    /// was last written from the map, when the caret arrived or the title
+    /// was put in again: then it holds what the map's title shows as, which
+    /// is not always what is stored, since a text view gives back every
+    /// kind of line end as one and nothing for an object character that
+    /// stands for no node. Only when neither is so does the text hold
+    /// something the map has not got.
+    func textViewHoldsTitle(of id: String) -> Bool {
+        guard let title = title(of: id) else { return false }
+        let held = asStored(EditorTheme.richText(from: textView.attributedString()))
+        if held == asStored(RichText(inline: title)) { return true }
+        return held == asStored(EditorTheme.richText(from: attributedTitle(of: id)))
+    }
+
     /// Whether the text view holds something this view's own map does not
     /// yet hold: a keystroke on its way into the map. Asked before another
-    /// view's map takes the place of this one's. Both are taken as the map
-    /// would store them, so that a difference of type or colour is none.
+    /// view's map takes the place of this one's.
     var isTitleOnItsWay: Bool {
         guard let id = typing, title(of: id) != nil else { return false }
-        return EditorTheme.richText(from: textView.attributedString()) != EditorTheme.richText(from: attributedTitle(of: id))
+        return !textViewHoldsTitle(of: id)
     }
 
     /// Another view's map was read in while a title has the caret. A title
@@ -329,7 +358,8 @@ extension MindMapController {
         typingStart = theirs
         let held = EditorTheme.richText(from: textView.attributedString())
         let composing = textView.hasMarkedText()
-        if held == RichText(inline: theirs) {
+        // The same title as theirs, as a title is stored: nothing to choose.
+        if textViewHoldsTitle(of: id) {
             relayout()
         } else if onItsWay || (composing && !compositionWasKept) {
             // Kept once: a composition left as it is gives way to the next

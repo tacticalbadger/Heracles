@@ -605,6 +605,110 @@ struct MindMapTypingTests {
         }
     }
 
+    // MARK: A title at rest is not on its way
+
+    // What the text view holds and what the map stores are not the same
+    // thing letter for letter: a line break typed in bold is bold in the
+    // text view and is stored as a break with no marks, and a title
+    // written by something else can hold what a text view gives back
+    // otherwise. None of it is a keystroke on its way.
+
+    /// The title of `b` in `treeMap` with a letter, a line break and a
+    /// letter typed at its end, the caret left there.
+    private func aLineBreakTyped(in harness: MapHarness) {
+        harness.type("x")
+        harness.press(#selector(NSResponder.insertLineBreak(_:)))
+        harness.type("y")
+    }
+
+    /// Another view's later title for `id` is read in: it is shown, and
+    /// nothing is written back.
+    private func theirsIsShown(in harness: MapHarness, for id: String, _ what: String) {
+        let map = harness.map
+        var theirs = map.document
+        theirs.setTitle(id, MindMapDocument.inline("theirs"))
+        let changes = harness.changes
+        map.refresh(json: theirs.json)
+        #expect(map.textView.string == "theirs" && harness.title(id) == "theirs" && map.typing == id, "\(what): theirs is shown")
+        #expect(harness.changes == changes, "\(what): and nothing is written back")
+    }
+
+    @Test(arguments: [TextMark.bold, .italic, .underline, .strike, .code])
+    func aTitleWithALineBreakTypedInsideAMarkIsNotOnItsWayAtRest(mark: TextMark) throws {
+        let harness = typing(in: "b")
+        defer { harness.window.close() }
+        let map = harness.map
+        #expect(!map.isTitleOnItsWay, "with the caret just arrived")
+        map.toggleInTitle(mark)
+        aLineBreakTyped(in: harness)
+        // The line break carries the mark in the text view, and none as stored.
+        let breakStyle = (map.textView.textStorage?.attribute(.editorStyle, at: 2, effectiveRange: nil) as? StyleBox)?.style
+        #expect(breakStyle?[mark] == true, "the line break is typed in the mark")
+        let stored = try #require(map.document.topics["b"]?.title)
+        #expect(stored.map { $0["type"]?.stringValue } == ["text", "text", "hardBreak", "text"])
+        #expect(stored[2]["marks"] == nil && stored[1]["marks"] != nil && stored[3]["marks"] != nil)
+        #expect(!map.isTitleOnItsWay, "every keystroke is in the map: nothing is on its way")
+        theirsIsShown(in: harness, for: "b", "\(mark)")
+    }
+
+    @Test func aTitleWithALineBreakTypedInsideALinkIsNotOnItsWayAtRest() throws {
+        let link = #"{"type":"mindTitle","content":[{"type":"text","text":"site","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]}]}"#
+        let harness = MapHarness(#"{"type":"doc","content":[{"type":"mindTopic","attrs":{"id":"c"}},{"type":"mindTopic","attrs":{"id":"l","parent":"c"},"content":[\#(link)]}]}"#)
+        defer { harness.window.close() }
+        let map = harness.map
+        map.select(["l"])
+        harness.key(36, "\r", .command)
+        // The caret inside the link, where what is typed carries it on.
+        map.textView.setSelectedRange(NSRange(location: 2, length: 0))
+        map.updateTypingAttributes()
+        harness.press(#selector(NSResponder.insertLineBreak(_:)))
+        #expect(map.textView.string == "si\nte")
+        #expect(map.textView.textStorage?.attribute(.link, at: 2, effectiveRange: nil) != nil, "the line break is typed in the link")
+        let stored = try #require(map.document.topics["l"]?.title)
+        #expect(stored.map { $0["type"]?.stringValue } == ["text", "hardBreak", "text"] && stored[1]["marks"] == nil)
+        #expect(!map.isTitleOnItsWay)
+        theirsIsShown(in: harness, for: "l", "a link")
+    }
+
+    @Test func aTitleThatDoesNotComeBackFromTheTextViewAsItIsStoredIsNotOnItsWayAtRest() throws {
+        let bold = #"{"type":"bold"}"#, underline = #"{"type":"underline"}"#, italic = #"{"type":"italic"}"#
+        // Titles as something else may have written them, each holding
+        // something that reading, showing or writing a title changes.
+        let titles: [(String, String)] = [
+            ("a carriage return in the text", #"{"type":"text","text":"a\rb"}"#),
+            ("a line separator in the text", #"{"type":"text","text":"a\u2028b"}"#),
+            ("a paragraph separator in the text", #"{"type":"text","text":"a\u2029b"}"#),
+            ("an object character that stands for nothing", #"{"type":"text","text":"a\uFFFCb"}"#),
+            ("a line break inside a text node", #"{"type":"text","text":"a\nb","marks":[\#(bold)]}"#),
+            ("a line break with marks of its own", #"{"type":"text","text":"a"},{"type":"hardBreak","marks":[\#(bold)]},{"type":"text","text":"b"}"#),
+            ("only a line break", #"{"type":"hardBreak"}"#),
+            ("marks in another order, on two runs", #"{"type":"text","text":"a","marks":[\#(underline),\#(bold)]},{"type":"text","text":"b","marks":[\#(bold),\#(underline)]}"#),
+            ("an empty run", #"{"type":"text","text":"","marks":[\#(bold)]},{"type":"text","text":"a"}"#),
+            ("marks on white space at the ends", #"{"type":"text","text":" ","marks":[\#(bold)]},{"type":"text","text":"a"},{"type":"text","text":" ","marks":[\#(italic)]}"#),
+            ("a link with attributes of its own", #"{"type":"text","text":"a","marks":[{"type":"link","attrs":{"href":"https://example.com","title":"T","target":"_blank"}}]}"#),
+            ("two links on one run", #"{"type":"text","text":"a","marks":[{"type":"link","attrs":{"href":"https://one.example"}},{"type":"link","attrs":{"href":"https://two.example"}}]}"#),
+            ("a mark and a node this version does not know", #"{"type":"text","text":"a","marks":[{"type":"highlight","attrs":{"color":"red"}}]},{"type":"mention","attrs":{"id":"7"}}"#),
+            ("code with another mark", #"{"type":"text","text":"a","marks":[\#(bold),{"type":"code"}]}"#),
+        ]
+        for (what, title) in titles {
+            let json = #"{"type":"doc","content":[{"type":"mindTopic","attrs":{"id":"c"}},{"type":"mindTopic","attrs":{"id":"t","parent":"c"},"content":[{"type":"mindTitle","content":[\#(title)]}]}]}"#
+            let harness = MapHarness(json)
+            defer { harness.window.close() }
+            let map = harness.map
+            #expect(map.document.topics["t"]?.title.isEmpty == false, "\(what): the title is read")
+            map.select(["t"])
+            harness.key(36, "\r", .command)
+            #expect(map.typing == "t" && !map.isTitleOnItsWay, "\(what): with the caret just arrived")
+            // A letter typed, which puts the text view's title in the map.
+            harness.type("z")
+            #expect(map.textView.string.hasSuffix("z") && !map.isTitleOnItsWay, "\(what): with a letter typed")
+            // The look changed meanwhile, which puts the map's title in the text view again.
+            map.change { $0.look = .bold }
+            #expect(map.typing == "t" && !map.isTitleOnItsWay, "\(what): with the title put in again")
+            theirsIsShown(in: harness, for: "t", what)
+        }
+    }
+
     @Test func whatAnInputMethodIsComposingIsKeptOverAnotherViewsTitleOnce() throws {
         let harness = typing(in: "b")
         defer { harness.window.close() }

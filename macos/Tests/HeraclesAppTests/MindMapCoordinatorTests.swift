@@ -612,6 +612,88 @@ struct MindMapCoordinatorTests {
         #expect(map.typing == "b" && two.map.typing == "b", "both carets stay")
     }
 
+    // MARK: A line break typed inside a mark
+
+    // A line break typed in bold is bold in the text view, and is stored
+    // as a break with no marks. A title holding one is the same title at
+    // rest, and gives way as any other does. With no mark it is the
+    // control: there the text view and the stored title never differed.
+
+    /// Here, `x`, a line break and `y` typed at the end of the title of
+    /// `b`, in bold when `bold`, saved, and the caret left resting there;
+    /// then the other window brought to the front, with the caret at the
+    /// end of the same title there.
+    private func aLineBreakTyped(bold: Bool, thenTheCaretIn two: MindMapCoordinator, _ second: NSWindow) {
+        beginTyping(in: "b")
+        if bold { map.toggleInTitle(.bold) }
+        type("x")
+        press(#selector(NSResponder.insertLineBreak(_:)))
+        type("y")
+        coordinator.save()
+        showBoth(two)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: second)
+        two.map.select(["b"])
+        two.map.perform(.editTitle)
+    }
+
+    @Test(arguments: [true, false])
+    func aTitleWithALineBreakTypedInItGivesWayToALaterOneTypedInAnotherWindow(bold: Bool) async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let (two, second) = secondWindow()
+        defer { second.close() }
+        aLineBreakTyped(bold: bold, thenTheCaretIn: two, second)
+        #expect(saved()?.plainTitle(of: "b") == "bx y" && map.typing == "b", "the caret rests in this window")
+        #expect(!map.isTitleOnItsWay, "and nothing is on its way: every keystroke is in the map and saved")
+        type("z", in: second)
+        (second.firstResponder as? TopicTextView)?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(two.map.typing == nil && two.map.document.plainTitle(of: "b") == "bx yz")
+        two.save()
+        showBoth(two)
+        // Whatever this view holds now is saved, as its delayed save would
+        // save it, and each view reads the other.
+        coordinator.save()
+        showBoth(two)
+        #expect(saved()?.plainTitle(of: "b") == "bx yz", "what was typed last, in the other window, stands")
+        #expect(map.document.plainTitle(of: "b") == "bx yz" && map.textView.string == "bx\nyz", "and is shown where the caret rests")
+        #expect(map.typing == "b" && window.firstResponder === map.textView, "the caret stays")
+        #expect(two.map.document.plainTitle(of: "b") == "bx yz")
+        #expect(two.map.canUndo, "and the window that typed it can still undo it")
+    }
+
+    @Test(arguments: [true, false])
+    func twoCaretsRestingInATitleWithLineBreaksTypedInItSaveNothingMore(bold: Bool) async throws {
+        defer { cleanUp() }
+        try saveElsewhere(treeMap)
+        show()
+        let (two, second) = secondWindow()
+        defer { second.close() }
+        aLineBreakTyped(bold: bold, thenTheCaretIn: two, second)
+        // The same in the other window, at the end of what was typed here
+        // and so in its type: a letter, a line break, a letter.
+        type("z", in: second)
+        (second.firstResponder as? TopicTextView)?.doCommand(by: #selector(NSResponder.insertLineBreak(_:)))
+        type("w", in: second)
+        two.save()
+        showBoth(two)
+        #expect(!map.isTitleOnItsWay && !two.map.isTitleOnItsWay, "at rest, neither holds anything its map has not")
+        // Nobody types from here on. Each round is what the two views do by
+        // themselves: a delayed save, and a look at what the library says.
+        let start = try revision()
+        var seen: [String] = []
+        for _ in 0..<8 {
+            coordinator.save()
+            two.save()
+            showBoth(two)
+            seen.append(saved()?.plainTitle(of: "b") ?? "?")
+        }
+        #expect(savedRevision() == start, "with nobody typing the map comes to rest: \(seen)")
+        #expect(seen.allSatisfy { $0 == "bx yz w" })
+        #expect(map.textView.string == "bx\nyz\nw" && two.map.textView.string == "bx\nyz\nw")
+        #expect(map.typing == "b" && two.map.typing == "b", "both carets stay")
+    }
+
     @Test func threeViewsWithACaretInOneTitleComeToRest() async throws {
         defer { cleanUp() }
         try saveElsewhere(treeMap)

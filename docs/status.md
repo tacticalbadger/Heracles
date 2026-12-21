@@ -1,21 +1,12 @@
 # Status
 
-Updated 2026-12-19. What is built, the choices behind it, what is missing
+Updated 2026-12-21. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-**Not published yet:** two things built after 0.6.0 went out. The
-library's log is folded into its database file when the app quits and
-when a library is opened, built on 2026-12-13: see
-[The database file](#the-database-file). And mind maps, built from
-2026-12-18 to 2026-12-19 on the branch `mind-maps`: see
-[Mind maps](#mind-maps). **Mind maps move the library's format forward
-again** (a fifth schema), so a library this build has opened is refused
-by 0.6.0 and everything before it. Everything else here is as
-published.
-
-Version 0.6.0, build 12, is the version this describes. It was published
-on 2026-12-13 from commit `1ddbeed`. The version before it, 0.5.4 (build
-11), was published on 2026-12-11 from commit `a90d3b8`. 0.5.3 (build
+Version 0.7.0, build 13, is the version this describes. It was published
+on 2026-12-21 from commit `b128b89`. The version before it, 0.6.0 (build
+12), was published on 2026-12-13 from commit `1ddbeed`. 0.5.4 (build
+11) was published on 2026-12-11 from commit `a90d3b8`. 0.5.3 (build
 10) was published on 2026-12-02 from commit `d56d003`:
 the tree was given its number on a Mac that cannot make a release, and the
 Mac that can built and published it. 0.5.2 (build 9) was published the
@@ -25,6 +16,15 @@ was published on 2026-11-30 from commit `8cf5696`, and was the first to
 reach installed copies over the air: 0.4.0 (build 7, published from commit
 `b5559c6`) was the first that updates itself, and the last installed by
 hand.
+
+New in 0.7.0: mind maps, with XMind, FreeMind and OPML files brought in
+as mind maps (see [Mind maps](#mind-maps)); and the library's log folded
+into its database file when the app quits and when a library is opened
+(see [The database file](#the-database-file)). The owner asked for mind
+maps on 2026-12-18, and they were built from then to 2026-12-21.
+**0.7.0 changes the library's format** (a fifth schema): a library it
+has opened is refused by 0.6.0 and everything before it. Mind maps have
+not been used by hand: see [Not verified](#not-verified).
 
 New in 0.6.0: tables, and Word, Excel and CSV files brought in as pages
 (see [Tables and files](#tables-and-files)); PDFs, kept whole (see
@@ -111,8 +111,7 @@ across a library that it left behind.
   [The whiteboard](#the-whiteboard) below.
 - Which notes are mind maps, a map as values, a page made into a map and
   a map into a page, readers of XMind, FreeMind and OPML files, and OPML
-  and Markdown written from a map. Not published yet. See
-  [Mind maps](#mind-maps) below.
+  and Markdown written from a map. See [Mind maps](#mind-maps) below.
 - UniFFI bindings for Swift.
 
 **The app** (`macos/`, Swift, 1,414 tests via `swift test`, plus `--self-test`
@@ -155,7 +154,7 @@ and `macos/window-check.sh`):
 - Mind maps: a map typed from the keyboard that arranges itself, in
   seven shapes and five looks, with what a topic carries, relationships,
   boundaries and summaries, an outline, and export as a PDF and a
-  picture. Not published yet. See [Mind maps](#mind-maps) below.
+  picture. See [Mind maps](#mind-maps) below.
 - Quick Open (⌘K), and a menu bar with a Format menu.
 - A panel of every emoji the Mac can draw, for a note's icon, a callout's
   icon and the text. See [Emoji](#emoji) below.
@@ -230,7 +229,7 @@ design keeps it from happening.
 | A relationship, a boundary or a summary on a mind map left pointing at nothing, or at the wrong topics | After every change they are made whole again: a relationship with an end gone is removed, a boundary or a summary keeps only the siblings it still holds, and a summary with none left becomes an ordinary topic, so nothing typed is lost to a move. A copy takes what lies wholly inside it. Tested through a move, a copy, a delete and the step undone. |
 | An XMind file crashes the app, or comes in with its topics in another order | It is read by the core's readers of zip and XML, its nesting counted before it is read, without opening anything outside it or reaching the network. A file of more than 20,000 topics is cut there and says so. Tested with a million open brackets, topics 5,000 deep, 30,000 topics, links to nowhere and pictures that are not there; the order of topics is checked in each reader. Three real XMind files were read by hand; later ones were not. |
 | A library with mind maps that an older version opens and harms | It cannot open it: the schema has a fifth version, and 0.6.0 and earlier refuse it. Nothing in the library is altered by the fifth version, tested against a library made by the fourth. |
-| The library sits in a file that looks like one to throw away | SQLite's log, `heracles.db-wal`, is folded into `heracles.db` and emptied as the app quits and when a library is opened, so with the app closed the database file is the whole library. Tested, by opening a copy of that file alone. Not in a release yet, and through 0.6.0 it is not so: see [The database file](#the-database-file). |
+| The library sits in a file that looks like one to throw away | SQLite's log, `heracles.db-wal`, is folded into `heracles.db` and emptied as the app quits and when a library is opened, so with the app closed the database file is the whole library. Tested, by opening a copy of that file alone. From 0.7.0; through 0.6.0 it is not so: see [The database file](#the-database-file). |
 
 ## The native editor
 
@@ -993,9 +992,10 @@ Where it stops short of the design:
 ## Mind maps
 
 Built from `docs/superpowers/specs/2026-12-18-mind-maps-design.md` on
-2026-12-18 and 2026-12-19, on the branch `mind-maps`. Not published
-yet. The owner asked for mind mapping "rich and fully featured similar
-to xmind, but far more intuitive", was shown it as a sketch and ten
+2026-12-18 and 2026-12-19, and put right from a reading of the whole on
+2026-12-21. Published in 0.7.0. The owner asked for mind mapping "rich
+and fully featured similar to xmind, but far more intuitive", was shown
+it as a sketch and ten
 lines, and answered "proceed". They did not say what in XMind gets in
 their way, so "more intuitive" was read by the designer as five rules:
 three keys make a map (type, Tab, Return), nothing is placed by hand and
@@ -1244,7 +1244,7 @@ releases: a database file of one page, three weeks old, beside a log of
 1.5 MB written the night before. That was read from the files' sizes and
 dates, and the database was not opened. The owner was told, and answered
 that it could be corrected if it needed to be. That it did was the
-builder's call, there to be corrected. It is not in a release yet.
+builder's call, there to be corrected. It is in 0.7.0.
 
 - **Why it was so.** The core opens the database in SQLite's write-ahead
   mode (`core/src/store/schema.rs`). Each change goes to a log beside
@@ -1436,7 +1436,7 @@ Left as they are, on purpose:
   one kind and the library's fourth schema. A board is its document,
   which that app's core already keeps whole, so what it needs is a
   canvas of its own. Until then a board is a note it cannot open.
-- **The Windows app has no mind maps.** Not published yet. The core's
+- **The Windows app has no mind maps.** The core's
   half is the table, the kind, the map as a document, the two
   conversions to and from a page, the three readers and the library's
   fifth schema. To show and edit a map that app needs a canvas of its
@@ -1574,7 +1574,7 @@ as it was written.
 
 - **Mind maps were checked by tests, by pictures and in the running app,
   and not by hand. Nothing here was done with a real mouse or
-  trackpad.** Not published yet. The core's half has 98 tests: the kind
+  trackpad.** The core's half has 98 tests: the kind
   in the store, the map as a document and the two conversions, and the
   three readers and OPML written. The app's half has 470: the map as a
   value and every edit, the layout in every shape, the geometry, and the

@@ -6,6 +6,7 @@ mod file;
 mod identity;
 mod join;
 mod parts;
+mod read;
 mod stamp;
 
 /// What the core's own tests reach from outside the crate. It is not part

@@ -1,0 +1,245 @@
+//! Reading a library file for a join: what each side records, and the
+//! things that are to be taken, each checked against its row as it is
+//! read. Nothing here writes.
+
+use super::super::images::referenced_images;
+use super::super::query_optional;
+use super::apply::table;
+use super::counts::Counts;
+use super::join::{Decision, Key, Part, Row, Side, Verdict, decide};
+use super::parts::{self, Kind};
+use crate::doc::Document;
+use crate::error::Result;
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Decide, and read from the file whatever is to be taken, checking each
+/// thing against its row as it is read. The row of what the file does not
+/// account for is left out, and the deciding is done again without it,
+/// until every thing to be taken can be.
+pub(super) fn plan(mine: &Side, theirs: &mut Side, file: &Connection) -> (Vec<Decision>, HashMap<Key, Held>) {
+    let mut held: HashMap<Key, Held> = HashMap::new();
+    loop {
+        let decisions = decide(mine, theirs);
+        let mut left: HashSet<Key> = HashSet::new();
+        for decision in decisions.iter().filter(|decision| decision.takes()) {
+            let key = decision.key();
+            if held.contains_key(&key) {
+                continue;
+            }
+            let Some(thing) = read(file, &key, &theirs.rows[&key]) else {
+                left.insert(key);
+                continue;
+            };
+            held.insert(key, thing);
+        }
+        // A thing can be stored only where everything it names is: here
+        // already, or taken whole in this same join. Otherwise it waits,
+        // with whatever is inside it in its turn.
+        let whole: HashSet<Key> =
+            decisions.iter().filter(|decision| decision.takes() && !decision.here).map(Decision::key).collect();
+        for decision in decisions.iter().filter(|decision| decision.takes()) {
+            let key = decision.key();
+            let Some(thing) = held.get(&key) else { continue };
+            let placed = |named: &Key| mine.holds(named) || (whole.contains(named) && held.contains_key(named));
+            if !thing.names(decision).iter().all(placed) {
+                left.insert(key);
+            }
+        }
+        if left.is_empty() {
+            return (decisions, held);
+        }
+        for key in &left {
+            held.remove(key);
+        }
+        theirs.left.extend(left);
+    }
+}
+
+/// What the file holds of a thing, if it is what the file's row says it
+/// is: both parts hash to the row's hashes, and it can be stored. `None`
+/// for anything else, whatever went wrong in the reading.
+fn read(file: &Connection, key: &Key, recorded: &Row) -> Option<Held> {
+    let thing = parts::thing(file, key.0, &key.1).ok()??;
+    if recorded.says.hash.as_deref() != Some(thing.says.as_str())
+        || recorded.sits.hash.as_deref() != Some(thing.sits.as_str())
+    {
+        return None;
+    }
+    held(file, key.0, &key.1).ok()?
+}
+
+/// Every row of `folder_things` in a database, by kind and id. A row that
+/// cannot be read as one is no row: counts that are not counts, a thing
+/// that is there with no hash, or a mark with one.
+pub(super) fn rows(connection: &Connection) -> Result<BTreeMap<Key, Row>> {
+    let mut statement = connection.prepare(
+        "SELECT kind, id, gone, says_counts, says_hash, says_at, sits_counts, sits_hash, sits_at
+         FROM folder_things",
+    )?;
+    let mut found = BTreeMap::new();
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        if let Some((key, row)) = row_of(row) {
+            found.insert(key, row);
+        }
+    }
+    Ok(found)
+}
+
+fn row_of(row: &rusqlite::Row<'_>) -> Option<(Key, Row)> {
+    let part = |first: usize| -> Option<Part> {
+        let written: String = row.get(first).ok()?;
+        Some(Part {
+            counts: Counts::parse(&written).ok()?,
+            written,
+            hash: row.get(first + 1).ok()?,
+            at: row.get(first + 2).ok()?,
+        })
+    };
+    let kind = Kind::named(&row.get::<_, String>(0).ok()?)?;
+    let id: String = row.get(1).ok()?;
+    let gone = match row.get::<_, i64>(2).ok()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let (says, sits) = (part(3)?, part(6)?);
+    (says.hash.is_none() == gone && sits.hash.is_none() == gone).then_some(((kind, id), Row { gone, says, sits }))
+}
+
+/// When each thing a database holds was last changed.
+pub(super) fn times(connection: &Connection) -> Result<HashMap<Key, String>> {
+    Ok(parts::listed(connection)?.into_iter().map(|(kind, id, changed)| ((kind, id), changed)).collect())
+}
+
+/// A thing as a library file holds it, read whole before anything is
+/// stored: each column as the file has it, text as text and a number as a
+/// number.
+pub(super) struct Held {
+    /// The columns of what it says, in the order `table` lists them.
+    pub(super) says: Vec<Value>,
+    /// The columns of where it sits, in that order.
+    pub(super) sits: Vec<Value>,
+    pub(super) created_at: String,
+    pub(super) updated_at: String,
+    /// What a note has beside its row.
+    pub(super) beside: Option<Beside>,
+}
+
+/// What a note says beside its row in `notes`.
+pub(super) struct Beside {
+    pub(super) document: Option<Written>,
+    /// The file a PDF shows: its hash and whether its text may be copied,
+    /// then the file's own record, its type, size and time.
+    pub(super) shown: Option<Vec<Value>>,
+    pub(super) whiteboard: bool,
+    pub(super) mind_map: bool,
+}
+
+/// A document as the file stores it, and what follows from it.
+pub(super) struct Written {
+    pub(super) content: String,
+    /// The pictures it uses, each with its record in the file if the file
+    /// has one: its type, size and time.
+    pub(super) pictures: Vec<(String, Option<Vec<Value>>)>,
+    /// Its text, for the search.
+    pub(super) text: String,
+}
+
+impl Held {
+    /// The things this one will name once `decision` is carried out: what
+    /// it is in. Each must be here for it to be stored.
+    pub(super) fn names(&self, decision: &Decision) -> Vec<Key> {
+        let named = |kind: Kind, value: &Value| match value {
+            Value::Text(id) => Some((kind, id.clone())),
+            _ => None,
+        };
+        let says = decision.says == Verdict::Take;
+        let sits = decision.sits == Verdict::Take;
+        // By their places in `table`: a note's parent, the list of a column
+        // or a task, a task's column and its parent task, a comment's task.
+        let names = match decision.kind {
+            Kind::Note => vec![sits.then(|| named(Kind::Note, &self.sits[0]))],
+            Kind::Column => vec![says.then(|| named(Kind::Note, &self.says[0]))],
+            Kind::Task => vec![
+                says.then(|| named(Kind::Note, &self.says[0])),
+                sits.then(|| named(Kind::Column, &self.sits[0])),
+                sits.then(|| named(Kind::Task, &self.sits[1])),
+            ],
+            Kind::Comment => vec![says.then(|| named(Kind::Task, &self.says[0]))],
+        };
+        names.into_iter().flatten().flatten().collect()
+    }
+}
+
+/// Read a thing whole from a library file. `None` if the file does not
+/// hold it, or holds a document that cannot be read as one: what follows
+/// from a document cannot be worked out, so the thing is left for a file
+/// whose document can be read.
+fn held(file: &Connection, kind: Kind, id: &str) -> Result<Option<Held>> {
+    let table = table(kind);
+    let parts: Vec<&str> = table.says.iter().chain(table.sits).copied().collect();
+    let sql = format!("SELECT created_at, updated_at, {} FROM {} WHERE id = ?1", parts.join(", "), table.name);
+    let row = file
+        .query_row(&sql, [id], |row| {
+            let values: Vec<Value> = (0..parts.len()).map(|part| row.get(part + 2)).collect::<rusqlite::Result<_>>()?;
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, values))
+        })
+        .optional()?;
+    let Some((created_at, updated_at, mut says)) = row else { return Ok(None) };
+    let sits = says.split_off(table.says.len());
+    let beside = match kind {
+        Kind::Note => match beside(file, id)? {
+            Some(beside) => Some(beside),
+            None => return Ok(None),
+        },
+        _ => None,
+    };
+    Ok(Some(Held { says, sits, created_at, updated_at, beside }))
+}
+
+/// What a note in a library file says beside its row. `None` if its
+/// document cannot be read as one.
+fn beside(file: &Connection, id: &str) -> Result<Option<Beside>> {
+    let values = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Vec<Value>> {
+        (0..row.as_ref().column_count()).map(|column| row.get(column)).collect()
+    };
+    let content: Option<String> =
+        query_optional(file, "SELECT content FROM documents WHERE note_id = ?1", [id], |row| row.get(0))?;
+    let document = match content {
+        None => None,
+        Some(content) => {
+            // Read only to work out what follows from it. What is stored is
+            // the string, as the file has it.
+            let Ok(document) = Document::from_json(&content) else { return Ok(None) };
+            let mut used = Vec::new();
+            referenced_images(&document.root, &mut used);
+            let mut pictures = Vec::new();
+            for hash in used {
+                let record = query_optional(
+                    file,
+                    "SELECT mime, byte_count, created_at FROM images WHERE hash = ?1",
+                    [&hash],
+                    values,
+                )?;
+                pictures.push((hash, record));
+            }
+            Some(Written { text: document.plain_text(), content, pictures })
+        }
+    };
+    let shown = query_optional(
+        file,
+        "SELECT note_files.hash, note_files.copyable, files.mime, files.byte_count, files.created_at
+         FROM note_files JOIN files ON files.hash = note_files.hash
+         WHERE note_files.note_id = ?1",
+        [id],
+        values,
+    )?;
+    let is = |table: &str| -> Result<bool> {
+        Ok(file
+            .query_row(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE note_id = ?1)"), [id], |row| row.get(0))?)
+    };
+    Ok(Some(Beside { document, shown, whiteboard: is("whiteboards")?, mind_map: is("mind_maps")? }))
+}

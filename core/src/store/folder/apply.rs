@@ -6,27 +6,26 @@
 //! changed. And what is stored is recorded as stamped, so that taking a
 //! thing in is never itself counted as a change.
 
-use super::super::images::referenced_images;
 use super::super::{Changes, query_optional};
 use super::counts::Counts;
 use super::join::{Decision, Key, Row, Side, Verdict};
 use super::parts::{self, Kind};
-use crate::doc::Document;
+use super::read::{Beside, Held, Written};
 use crate::error::{CoreError, Result};
 use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use rusqlite::{Connection, params, params_from_iter};
 use std::collections::HashMap;
 
 /// Where a kind of thing is stored: its table, and the columns of each of
 /// its two parts. What a note says has more to it than its row: its
 /// document, and the rows that make it a PDF, a whiteboard or a mind map.
-struct Table {
-    name: &'static str,
-    says: &'static [&'static str],
-    sits: &'static [&'static str],
+pub(super) struct Table {
+    pub(super) name: &'static str,
+    pub(super) says: &'static [&'static str],
+    pub(super) sits: &'static [&'static str],
 }
 
-fn table(kind: Kind) -> Table {
+pub(super) fn table(kind: Kind) -> Table {
     match kind {
         Kind::Note => Table {
             name: "notes",
@@ -52,136 +51,6 @@ fn table(kind: Kind) -> Table {
         },
         Kind::Comment => Table { name: "task_comments", says: &["task_id", "body"], sits: &[] },
     }
-}
-
-/// A thing as a library file holds it, read whole before anything is
-/// stored: each column as the file has it, text as text and a number as a
-/// number.
-pub(super) struct Held {
-    /// The columns of what it says, in the order `table` lists them.
-    says: Vec<Value>,
-    /// The columns of where it sits, in that order.
-    sits: Vec<Value>,
-    created_at: String,
-    updated_at: String,
-    /// What a note has beside its row.
-    beside: Option<Beside>,
-}
-
-/// What a note says beside its row in `notes`.
-struct Beside {
-    document: Option<Written>,
-    /// The file a PDF shows: its hash and whether its text may be copied,
-    /// then the file's own record, its type, size and time.
-    shown: Option<Vec<Value>>,
-    whiteboard: bool,
-    mind_map: bool,
-}
-
-/// A document as the file stores it, and what follows from it.
-struct Written {
-    content: String,
-    /// The pictures it uses, each with its record in the file if the file
-    /// has one: its type, size and time.
-    pictures: Vec<(String, Option<Vec<Value>>)>,
-    /// Its text, for the search.
-    text: String,
-}
-
-impl Held {
-    /// The things this one will name once `decision` is carried out: what
-    /// it is in. Each must be here for it to be stored.
-    pub(super) fn names(&self, decision: &Decision) -> Vec<Key> {
-        let named = |kind: Kind, value: &Value| match value {
-            Value::Text(id) => Some((kind, id.clone())),
-            _ => None,
-        };
-        let says = decision.says == Verdict::Take;
-        let sits = decision.sits == Verdict::Take;
-        // By their places in `table`: a note's parent, the list of a column
-        // or a task, a task's column and its parent task, a comment's task.
-        let names = match decision.kind {
-            Kind::Note => vec![sits.then(|| named(Kind::Note, &self.sits[0]))],
-            Kind::Column => vec![says.then(|| named(Kind::Note, &self.says[0]))],
-            Kind::Task => vec![
-                says.then(|| named(Kind::Note, &self.says[0])),
-                sits.then(|| named(Kind::Column, &self.sits[0])),
-                sits.then(|| named(Kind::Task, &self.sits[1])),
-            ],
-            Kind::Comment => vec![says.then(|| named(Kind::Task, &self.says[0]))],
-        };
-        names.into_iter().flatten().flatten().collect()
-    }
-}
-
-/// Read a thing whole from a library file. `None` if the file does not
-/// hold it, or holds a document that cannot be read as one: what follows
-/// from a document cannot be worked out, so the thing is left for a file
-/// whose document can be read.
-pub(super) fn held(file: &Connection, kind: Kind, id: &str) -> Result<Option<Held>> {
-    let table = table(kind);
-    let parts: Vec<&str> = table.says.iter().chain(table.sits).copied().collect();
-    let sql = format!("SELECT created_at, updated_at, {} FROM {} WHERE id = ?1", parts.join(", "), table.name);
-    let row = file
-        .query_row(&sql, [id], |row| {
-            let values: Vec<Value> = (0..parts.len()).map(|part| row.get(part + 2)).collect::<rusqlite::Result<_>>()?;
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, values))
-        })
-        .optional()?;
-    let Some((created_at, updated_at, mut says)) = row else { return Ok(None) };
-    let sits = says.split_off(table.says.len());
-    let beside = match kind {
-        Kind::Note => match beside(file, id)? {
-            Some(beside) => Some(beside),
-            None => return Ok(None),
-        },
-        _ => None,
-    };
-    Ok(Some(Held { says, sits, created_at, updated_at, beside }))
-}
-
-/// What a note in a library file says beside its row. `None` if its
-/// document cannot be read as one.
-fn beside(file: &Connection, id: &str) -> Result<Option<Beside>> {
-    let values = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Vec<Value>> {
-        (0..row.as_ref().column_count()).map(|column| row.get(column)).collect()
-    };
-    let content: Option<String> =
-        query_optional(file, "SELECT content FROM documents WHERE note_id = ?1", [id], |row| row.get(0))?;
-    let document = match content {
-        None => None,
-        Some(content) => {
-            // Read only to work out what follows from it. What is stored is
-            // the string, as the file has it.
-            let Ok(document) = Document::from_json(&content) else { return Ok(None) };
-            let mut used = Vec::new();
-            referenced_images(&document.root, &mut used);
-            let mut pictures = Vec::new();
-            for hash in used {
-                let record = query_optional(
-                    file,
-                    "SELECT mime, byte_count, created_at FROM images WHERE hash = ?1",
-                    [&hash],
-                    values,
-                )?;
-                pictures.push((hash, record));
-            }
-            Some(Written { text: document.plain_text(), content, pictures })
-        }
-    };
-    let shown = query_optional(
-        file,
-        "SELECT note_files.hash, note_files.copyable, files.mime, files.byte_count, files.created_at
-         FROM note_files JOIN files ON files.hash = note_files.hash
-         WHERE note_files.note_id = ?1",
-        [id],
-        values,
-    )?;
-    let is = |table: &str| -> Result<bool> {
-        Ok(file
-            .query_row(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE note_id = ?1)"), [id], |row| row.get(0))?)
-    };
-    Ok(Some(Beside { document, shown, whiteboard: is("whiteboards")?, mind_map: is("mind_maps")? }))
 }
 
 /// Carry out the decisions: store every part that is taken, as `held` has

@@ -7,11 +7,12 @@
 //! does.
 
 use super::super::Store;
-use super::apply::{self, Held};
+use super::apply;
 use super::counts::{Counts, Order};
 use super::file::inspect;
 use super::identity;
-use super::parts::{self, Kind};
+use super::parts::Kind;
+use super::read::{plan, rows, times};
 use super::stamp::stamp;
 use crate::error::{CoreError, Result};
 use crate::folder::{Device, JoinReport, LibraryFileState};
@@ -71,7 +72,7 @@ pub(super) struct Side {
     /// The file's rows the join does not go by, because the file does not
     /// account for what they record. Nothing is decided from them. They
     /// still say what the file has heard of.
-    left: HashSet<Key>,
+    pub(super) left: HashSet<Key>,
 }
 
 impl Side {
@@ -94,13 +95,13 @@ impl Side {
     }
 
     /// What the side records of a thing, if the join goes by it.
-    fn row(&self, key: &Key) -> Option<&Row> {
+    pub(super) fn row(&self, key: &Key) -> Option<&Row> {
         self.rows.get(key).filter(|_| !self.left.contains(key))
     }
 
     /// True if the side holds the thing: it has heard of it, and it is not
     /// gone.
-    fn holds(&self, key: &Key) -> bool {
+    pub(super) fn holds(&self, key: &Key) -> bool {
         self.row(key).is_some_and(|row| !row.gone)
     }
 }
@@ -288,106 +289,6 @@ pub(super) fn join(store: &Store, path: &str, device: &Device, now: &str) -> Res
         }
         other => other,
     })
-}
-
-/// Decide, and read from the file whatever is to be taken, checking each
-/// thing against its row as it is read. The row of what the file does not
-/// account for is left out, and the deciding is done again without it,
-/// until every thing to be taken can be.
-fn plan(mine: &Side, theirs: &mut Side, file: &Connection) -> (Vec<Decision>, HashMap<Key, Held>) {
-    let mut held: HashMap<Key, Held> = HashMap::new();
-    loop {
-        let decisions = decide(mine, theirs);
-        let mut left: HashSet<Key> = HashSet::new();
-        for decision in decisions.iter().filter(|decision| decision.takes()) {
-            let key = decision.key();
-            if held.contains_key(&key) {
-                continue;
-            }
-            let Some(thing) = read(file, &key, &theirs.rows[&key]) else {
-                left.insert(key);
-                continue;
-            };
-            held.insert(key, thing);
-        }
-        // A thing can be stored only where everything it names is: here
-        // already, or taken whole in this same join. Otherwise it waits,
-        // with whatever is inside it in its turn.
-        let whole: HashSet<Key> =
-            decisions.iter().filter(|decision| decision.takes() && !decision.here).map(Decision::key).collect();
-        for decision in decisions.iter().filter(|decision| decision.takes()) {
-            let key = decision.key();
-            let Some(thing) = held.get(&key) else { continue };
-            let placed = |named: &Key| mine.holds(named) || (whole.contains(named) && held.contains_key(named));
-            if !thing.names(decision).iter().all(placed) {
-                left.insert(key);
-            }
-        }
-        if left.is_empty() {
-            return (decisions, held);
-        }
-        for key in &left {
-            held.remove(key);
-        }
-        theirs.left.extend(left);
-    }
-}
-
-/// What the file holds of a thing, if it is what the file's row says it
-/// is: both parts hash to the row's hashes, and it can be stored. `None`
-/// for anything else, whatever went wrong in the reading.
-fn read(file: &Connection, key: &Key, recorded: &Row) -> Option<Held> {
-    let thing = parts::thing(file, key.0, &key.1).ok()??;
-    if recorded.says.hash.as_deref() != Some(thing.says.as_str())
-        || recorded.sits.hash.as_deref() != Some(thing.sits.as_str())
-    {
-        return None;
-    }
-    apply::held(file, key.0, &key.1).ok()?
-}
-
-/// Every row of `folder_things` in a database, by kind and id. A row that
-/// cannot be read as one is no row: counts that are not counts, a thing
-/// that is there with no hash, or a mark with one.
-fn rows(connection: &Connection) -> Result<BTreeMap<Key, Row>> {
-    let mut statement = connection.prepare(
-        "SELECT kind, id, gone, says_counts, says_hash, says_at, sits_counts, sits_hash, sits_at
-         FROM folder_things",
-    )?;
-    let mut found = BTreeMap::new();
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        if let Some((key, row)) = row_of(row) {
-            found.insert(key, row);
-        }
-    }
-    Ok(found)
-}
-
-fn row_of(row: &rusqlite::Row<'_>) -> Option<(Key, Row)> {
-    let part = |first: usize| -> Option<Part> {
-        let written: String = row.get(first).ok()?;
-        Some(Part {
-            counts: Counts::parse(&written).ok()?,
-            written,
-            hash: row.get(first + 1).ok()?,
-            at: row.get(first + 2).ok()?,
-        })
-    };
-    let kind = Kind::named(&row.get::<_, String>(0).ok()?)?;
-    let id: String = row.get(1).ok()?;
-    let gone = match row.get::<_, i64>(2).ok()? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    let (says, sits) = (part(3)?, part(6)?);
-    (says.hash.is_none() == gone && sits.hash.is_none() == gone).then_some(((kind, id), Row { gone, says, sits }))
-}
-
-/// When each thing a database holds was last changed.
-fn times(connection: &Connection) -> Result<HashMap<Key, String>> {
-    Ok(parts::listed(connection)?.into_iter().map(|(kind, id, changed)| ((kind, id), changed)).collect())
 }
 
 #[cfg(test)]

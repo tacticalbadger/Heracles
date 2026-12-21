@@ -595,6 +595,8 @@ pub fn folder_private_dir(&self) -> Result<String>;   // <data dir>/folder, made
 
 ### Task 12: Three Macs, at random
 
+> **Not built.** The owner dropped this task on 2026-12-21 and tries the joining by hand. Nothing below is carried out, and no later task depends on it.
+
 **Files:**
 - Create: `core/tests/folder_random.rs`
 - Modify: whatever in `core/src/store/folder/` the test proves wrong

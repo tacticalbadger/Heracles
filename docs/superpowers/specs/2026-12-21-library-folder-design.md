@@ -600,13 +600,11 @@ folder, whatever the preferences say. `HERACLES_LIBRARY_FOLDER` names one
 for such a run. Two runs with two data folders and one library folder are
 two Macs on one machine, and that is how this is tried.
 
-The core's tests include one that makes changes of every kind on three
-libraries in a random order, passes library files between them in a
-random order (late ones, old ones and overwritten ones among them), and
-then checks that all three hold the same thing, that no text any of them
-typed is missing unless a Mac that had seen it deleted it, that no rule
-of the database is broken, and that none of them then has anything to
-write.
+A test that makes changes of every kind on three libraries in a random
+order and passes library files between them in a random order was
+designed and, at the owner's word on 2026-12-21, not built: the owner
+tries the joining by hand. Each rule of the joining has its own tests,
+with the order of every exchange set by the test.
 
 ## How big
 
@@ -643,8 +641,8 @@ written down as one.
 - iCloud's hidden versions: the code that reads them is behind a seam and
   tested with a stand-in.
 
-What is tried: two and three libraries joined in every order, and in
-random orders, in the core's tests; two copies of the app's model on one
+What is tried: two and three libraries joined in the orders each test
+sets, in the core's tests (random orders are not tried); two copies of the app's model on one
 folder in the app's tests; and two real copies of the app on one ordinary
 folder.
 

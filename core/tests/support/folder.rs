@@ -7,6 +7,7 @@ use heracles_core::doc::Document;
 use heracles_core::store::DATABASE_FILE;
 use heracles_core::{Device, NewNote, Note, Store};
 use serde_json::json;
+use std::path::PathBuf;
 use tempfile::TempDir;
 
 pub const STUDY: &str = "Study MacBook";
@@ -46,4 +47,15 @@ pub fn text_of(store: &Store, id: &str) -> String {
 /// A second connection to the working database, for looking.
 pub fn raw(mac: &Mac) -> rusqlite::Connection {
     rusqlite::Connection::open(mac.dir.path().join(DATABASE_FILE)).unwrap()
+}
+
+/// A library file made from the Mac's library, at a new path in its folder.
+/// The library is given its id first if it has none.
+pub fn file_of(mac: &Mac) -> PathBuf {
+    if mac.store.folder_library_id().unwrap().is_none() {
+        mac.store.folder_begin(mac.device.clone()).unwrap();
+    }
+    let path = mac.dir.path().join(format!("made-{}.heracles", uuid::Uuid::new_v4()));
+    mac.store.folder_write_file(path.to_string_lossy().into_owned(), mac.device.clone()).unwrap();
+    path
 }

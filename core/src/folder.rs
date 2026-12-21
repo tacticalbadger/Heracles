@@ -10,3 +10,29 @@ pub struct Device {
     pub hardware: String,
     pub name: String,
 }
+
+/// What a library file was found to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LibraryFileState {
+    /// A whole library, of a schema this build knows.
+    Good,
+    /// Made by a newer version of Heracles. Nothing in it is taken.
+    Newer,
+    /// Not there, not a database, damaged, or not a library.
+    Unreadable,
+}
+
+/// A library file, as looked at.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryFile {
+    pub state: LibraryFileState,
+    /// The library's id. `Some` only when the file is good, and so are the
+    /// two after it.
+    pub library_id: Option<String>,
+    /// The file's own id, new each time a file is made.
+    pub file_id: Option<String>,
+    /// The name of the working copy that made it.
+    pub written_by: Option<String>,
+    /// True if the library holds nothing but the notebook it was born with.
+    pub never_used: bool,
+}

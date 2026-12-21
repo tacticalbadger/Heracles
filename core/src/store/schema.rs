@@ -287,6 +287,11 @@ CREATE TABLE folder_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROW
 CREATE TABLE folder_let_go (hash TEXT PRIMARY KEY) WITHOUT ROWID;
 "#;
 
+/// The schema this build writes: how many migrations it knows.
+pub(crate) fn present_version() -> u32 {
+    MIGRATIONS.len() as u32
+}
+
 /// Configure a fresh connection and bring the schema up to date.
 pub(crate) fn prepare(connection: &mut Connection) -> Result<()> {
     // WAL lets a crash lose at most the write in flight, never the file.

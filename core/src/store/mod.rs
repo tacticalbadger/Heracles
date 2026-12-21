@@ -17,6 +17,7 @@ pub(crate) use files::PDF_MIME;
 pub(crate) use images::{image_hash, percent_decode};
 pub(crate) use tasks::string_list;
 
+pub use folder::folder_inspect;
 #[doc(hidden)]
 pub use folder::internals as folder_internals;
 

@@ -1,6 +1,7 @@
 //! A library kept in a folder: the store's side of it.
 
 mod counts;
+mod file;
 mod identity;
 mod parts;
 mod stamp;
@@ -15,7 +16,15 @@ pub mod internals {
 
 use super::{Store, now};
 use crate::error::Result;
-use crate::folder::Device;
+use crate::folder::{Device, LibraryFile};
+
+/// Look at a library file, copied out of the folder to a private place:
+/// whether it is good, newer than this build, or unreadable. The copy may
+/// be changed. It never fails: whatever goes wrong makes it unreadable.
+#[uniffi::export]
+pub fn folder_inspect(path: String) -> LibraryFile {
+    file::inspect(&path)
+}
 
 #[uniffi::export]
 impl Store {
@@ -49,6 +58,13 @@ impl Store {
     /// changes. True if anything was counted. It announces nothing.
     pub fn folder_stamp(&self, device: Device) -> Result<bool> {
         self.folder_stamp_at(device, now())
+    }
+
+    /// Stamp, then make the library file at `path`, a whole copy of the
+    /// database with an id of its own, and return that id. Whatever is at
+    /// `path` is replaced. The library must have an id.
+    pub fn folder_write_file(&self, path: String, device: Device) -> Result<String> {
+        file::write(self, &path, &device, &now())
     }
 }
 

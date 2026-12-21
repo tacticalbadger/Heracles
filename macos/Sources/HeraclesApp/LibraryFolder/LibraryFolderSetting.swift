@@ -4,7 +4,10 @@ import Foundation
 /// The choice belongs to this Mac, not to the library. It is kept as a
 /// bookmark, which follows the folder if it is renamed or moved, with the
 /// path beside it.
-struct LibraryFolderSetting {
+///
+/// A round reads it off the main thread, since resolving a bookmark can
+/// wait on a disk. The preferences may be used from any thread.
+struct LibraryFolderSetting: @unchecked Sendable {
     static let bookmarkKey = "libraryFolderBookmark"
     static let pathKey = "libraryFolderPath"
 
@@ -20,8 +23,12 @@ struct LibraryFolderSetting {
         get {
             if let bookmark = defaults.data(forKey: Self.bookmarkKey) {
                 var stale = false
+                // A folder moved to the Trash is not followed there: the
+                // saved path is named, and the round says the folder cannot
+                // be reached.
                 if let found = try? URL(
-                    resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+                    resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale),
+                    !Self.isInATrash(found)
                 {
                     // A bookmark to a folder that was renamed or moved
                     // still finds it, and says it is stale: it is made
@@ -41,6 +48,12 @@ struct LibraryFolderSetting {
             }
             remember(newValue)
         }
+    }
+
+    /// True if the place is inside a Trash: the person's own, or one on a
+    /// volume of its own.
+    private static func isInATrash(_ place: URL) -> Bool {
+        place.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
     }
 
     /// Keep the folder's bookmark and its path. A folder that cannot be

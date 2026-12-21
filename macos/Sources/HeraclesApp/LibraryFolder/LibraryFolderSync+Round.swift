@@ -1,0 +1,260 @@
+import Foundation
+import HeraclesCore
+
+/// The round itself: look, take in, write, carry, as the design's "When
+/// things happen" sets them out.
+extension LibraryFolderSync {
+    /// The folder's file is read this often even when it does not look changed.
+    static let readEvery: TimeInterval = 10 * 60
+    /// An unreadable file is set aside once it has been so this long.
+    static let setAsideAfter: TimeInterval = 10 * 60
+    /// How many times the write step goes back to look before it leaves the
+    /// writing to the next round.
+    static let turnsBack = 3
+
+    /// What a look found, and what the round does about it.
+    private enum Found {
+        /// Take in these private copies, then go on. `main` is the id of the
+        /// folder's file when it is among them.
+        case goOn(joining: [Copy], mainFileID: String?, setAside: Bool)
+        /// Nothing is taken in or written this round, and this is the state.
+        case stop(State)
+    }
+
+    /// A private copy to join, and what it stands for in the folder.
+    private struct Copy {
+        enum Origin { case main, stray(URL), hidden }
+        var path: String
+        var origin: Origin
+    }
+
+    func runOneRound() async {
+        await followTheSetting()
+        guard let folder else {
+            show(.off)
+            return
+        }
+        let before = state
+        let store = model.store
+        let device = device
+        // Stamped first, even when the folder cannot be reached, so that the
+        // times of what changed here are right.
+        _ = try? await queue.run { try store.folderStamp(device: device) }
+
+        var arrived = false
+        var strays: [URL] = []
+        var hidden = false
+        var setAside = false
+        defer { if arrived { countArrival() } }
+        do {
+            guard let privateFolder = model.privateFolder else {
+                throw CoreError.Io(message: "The library's private folder could not be made.")
+            }
+            let (libraryID, formerIDs, copyID) = try await queue.run {
+                (try store.folderBegin(device: device), try store.folderFormerIds(), try store.folderCopyId(device: device))
+            }
+            let mine: (String?) -> Bool = { id in id.map { $0 == libraryID || formerIDs.contains($0) } ?? false }
+
+            var turns = 0
+            while true {
+                let look = try await lookAtTheFolder(folder, privateFolder)
+                unreachableSince = nil
+                let found = try await judge(look, folder, privateFolder, before: before, mine: mine)
+                guard case .goOn(let joining, let mainFileID, let setAsideNow) = found else {
+                    if case .stop(let stopped) = found { show(stopped) }
+                    return
+                }
+                setAside = setAside || setAsideNow
+
+                // Take in.
+                if !joining.isEmpty {
+                    show(.takingIn)
+                    await model.flushEditors()
+                    for copy in joining {
+                        let report = try join(copy.path)
+                        switch copy.origin {
+                        case .main:
+                            owesTheFolder = owesTheFolder || report.ahead
+                        case .stray(let url):
+                            strays.append(url)
+                            owesTheFolder = owesTheFolder || brought(report)
+                        case .hidden:
+                            hidden = true
+                            owesTheFolder = owesTheFolder || brought(report)
+                        }
+                    }
+                    if let mainFileID { lastJoined = mainFileID }
+                }
+                if look.file?.state == .good { seen = look.mark }
+
+                // Write, when this Mac is ahead of the folder or the folder
+                // has no file.
+                let expect = setAsideNow ? nil : look.mark
+                guard owesTheFolder || changes.any || expect == nil else { break }
+                show(.saving)
+                let written = try await write(to: folder, privateFolder, copyID: copyID, expect: expect)
+                arrived = arrived || written.arrived
+                if written.put { break }
+                // The folder's file changed under the write: back to look,
+                // and take it in.
+                turns += 1
+                if turns > Self.turnsBack { break }
+            }
+
+            // Carry, both ways.
+            let core = core
+            let carried = try await queue.run { try core.carry(folder.path) }
+            arrived = arrived || !carried.brought.isEmpty
+
+            // What was taken in from the service's copies is let go of.
+            let outside = outside
+            let joinedStrays = strays
+            let library = folder.appendingPathComponent("library.heracles")
+            let resolve = hidden
+            try await queue.run {
+                for stray in joinedStrays { try? outside.trash(stray) }
+                if resolve { try? outside.resolveHiddenVersions(library) }
+                _ = try folderSweep(folder: folder.path, copyId: copyID)
+            }
+            show(setAside ? .unreadable : .upToDate(outside.now()))
+        } catch CoreError.Join(let message) {
+            // Read again next round, and nothing is written while it lasts.
+            seen = nil
+            show(.notJoined(message))
+        } catch {
+            let since = unreachableSince ?? outside.now()
+            unreachableSince = since
+            show(.unreachable(since: since))
+        }
+    }
+
+    /// Look at the folder, reading its file when it looks changed or when
+    /// it has not been read for a while.
+    private func lookAtTheFolder(_ folder: URL, _ privateFolder: URL) async throws -> Look {
+        let now = outside.now()
+        let readAnyway = lastRead.map { now.timeIntervalSince($0) >= Self.readEvery } ?? true
+        let core = core
+        let seen = seen
+        let look = try await queue.run { try core.look(folder.path, privateFolder.path, seen, readAnyway) }
+        if look.copy != nil { lastRead = now }
+        return look
+    }
+
+    /// What to take in from a look, or why nothing is.
+    private func judge(
+        _ look: Look, _ folder: URL, _ privateFolder: URL, before: State, mine: (String?) -> Bool
+    ) async throws -> Found {
+        var joining: [Copy] = []
+        var mainFileID: String?
+        var setAside = false
+        if let file = look.file {
+            switch file.state {
+            case .newer:
+                unreadableSince = nil
+                seen = nil
+                return .stop(.newer)
+            case .unreadable:
+                seen = nil
+                let now = outside.now()
+                let since = unreadableSince ?? now
+                unreadableSince = since
+                guard now.timeIntervalSince(since) >= Self.setAsideAfter else {
+                    // Perhaps the service is still bringing it down. Looked
+                    // at again next round.
+                    if case .upToDate = before { return .stop(before) }
+                    return .stop(.upToDate(now))
+                }
+                let date = Self.dayFormat.string(from: now)
+                _ = try await queue.run { try folderSetAside(folder: folder.path, date: date) }
+                unreadableSince = nil
+                setAside = true
+            case .good:
+                unreadableSince = nil
+                guard mine(file.libraryId) else {
+                    seen = nil
+                    return .stop(.different(file))
+                }
+                if let copy = look.copy, let fileID = file.fileId, fileID != lastWritten, fileID != lastJoined {
+                    joining.append(Copy(path: copy, origin: .main))
+                    mainFileID = fileID
+                }
+            }
+        } else if look.mark == nil {
+            unreadableSince = nil
+        }
+
+        // Other library files of this library, which a service made.
+        for stray in look.strays where stray.file.state == .good && mine(stray.file.libraryId) {
+            joining.append(Copy(path: stray.copy, origin: .stray(folder.appendingPathComponent(stray.name))))
+        }
+        // iCloud's versions of the folder's file.
+        if look.mark != nil && !setAside {
+            for (path, file) in try await hiddenVersions(of: folder, privateFolder)
+            where file.state == .good && mine(file.libraryId) {
+                joining.append(Copy(path: path, origin: .hidden))
+            }
+        }
+        return .goOn(joining: joining, mainFileID: mainFileID, setAside: setAside)
+    }
+
+    /// Private copies of iCloud's hidden versions of the folder's file, and
+    /// what each was found to be.
+    private func hiddenVersions(of folder: URL, _ privateFolder: URL) async throws -> [(String, LibraryFile)] {
+        let outside = outside
+        return try await queue.run {
+            try outside.hiddenVersions(folder.appendingPathComponent("library.heracles")).map { version in
+                // Named as the look names its copies, so the next look
+                // removes them.
+                let copy = privateFolder.appendingPathComponent("incoming-\(UUID().uuidString).heracles")
+                try FileManager.default.copyItem(at: version, to: copy)
+                return (copy.path, folderInspect(path: copy.path))
+            }
+        }
+    }
+
+    /// Join a private copy, on the main thread. What the join changes is
+    /// not a change for the folder: it came from there.
+    private func join(_ path: String) throws -> JoinReport {
+        try changes.ignoring { try core.join(path, device) }
+    }
+
+    /// True if a join of a service's copy stored anything, which the
+    /// folder's own file then lacks.
+    private func brought(_ report: JoinReport) -> Bool {
+        report.taken > 0 || report.deleted > 0 || !report.keptTwice.isEmpty
+    }
+
+    /// Copy the pictures and PDFs in, make the library file, and put it in
+    /// place if the folder's file is still `expect`. `put` is false if it
+    /// was not.
+    private func write(
+        to folder: URL, _ privateFolder: URL, copyID: String, expect: FileMark?
+    ) async throws -> (put: Bool, arrived: Bool) {
+        owesTheFolder = true
+        let core = core
+        let changes = changes
+        let device = device
+        let outgoing = privateFolder.appendingPathComponent("outgoing.heracles").path
+        let (mark, fileID, brought) = try await queue.run {
+            let carried = try core.carry(folder.path)
+            // A change made from here on is not in the file, and is written next time.
+            changes.forget()
+            let fileID = try core.writeFile(outgoing, device)
+            let mark = try core.put(outgoing, folder.path, copyID, expect)
+            return (mark, fileID, carried.brought)
+        }
+        guard let mark else { return (false, !brought.isEmpty) }
+        seen = mark
+        lastWritten = fileID
+        owesTheFolder = false
+        return (true, !brought.isEmpty)
+    }
+
+    /// The date in a set-aside file's name.
+    private static let dayFormat: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd"
+        return format
+    }()
+}

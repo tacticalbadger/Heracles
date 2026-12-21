@@ -267,4 +267,53 @@ struct LibraryFolderChoiceTests {
         let choice = try scratch.decide(folder, for: mine)
         #expect(choice == .needsAnEmptyFolder)
     }
+
+    @Test func aFolderOfOtherThingsWithALibraryThatCannotBeReadIsStillJoined() throws {
+        let scratch = Scratch()
+        let mine = try scratch.library(withNotes: true)
+        let garbage = Data("what a service leaves while it is still bringing a file down".utf8)
+
+        let folder = try scratch.folder("Documents")
+        try Data("a list".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+        try garbage.write(to: folder.appendingPathComponent("library.heracles"))
+        let choice = try scratch.decide(folder, for: mine)
+        #expect(choice == .join(folder))
+
+        let other = try scratch.folder("Desktop")
+        try Data("a list".utf8).write(to: other.appendingPathComponent("notes.txt"))
+        let inner = try scratch.folder("Desktop/Heracles")
+        try Data("a list".utf8).write(to: inner.appendingPathComponent("notes.txt"))
+        try garbage.write(to: inner.appendingPathComponent("library.heracles"))
+        let innerChoice = try scratch.decide(other, for: mine)
+        #expect(innerChoice == .join(inner))
+    }
+
+    @Test func aNewerLibraryFileIsJoined() throws {
+        let scratch = Scratch()
+        let mine = try scratch.library(withNotes: true)
+        let theirs = try scratch.library(withNotes: true)
+        let folder = try scratch.folder("Notes")
+        try scratch.put(theirs, into: folder)
+        try makeNewer(folder.appendingPathComponent("library.heracles"))
+        let choice = try scratch.decide(folder, for: mine)
+        #expect(choice == .join(folder))
+    }
+
+    @Test func aFolderMovedToTheTrashIsNotFollowed() throws {
+        let scratch = Scratch()
+        let preferences = try Preferences()
+        let folder = try scratch.folder("Notes")
+        LibraryFolderSetting(defaults: preferences.defaults).folder = folder
+        let bookmark = preferences.defaults.data(forKey: "libraryFolderBookmark")
+
+        // A Trash of the test's own, never the real one.
+        let trash = try scratch.folder(".Trash")
+        try FileManager.default.moveItem(at: folder, to: trash.appendingPathComponent("Notes", isDirectory: true))
+
+        let read = LibraryFolderSetting(defaults: preferences.defaults).folder
+        #expect(read?.resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path)
+        // Nor is the bookmark made again where the folder now is.
+        #expect(preferences.defaults.data(forKey: "libraryFolderBookmark") == bookmark)
+        #expect(preferences.defaults.string(forKey: "libraryFolderPath") == folder.path)
+    }
 }

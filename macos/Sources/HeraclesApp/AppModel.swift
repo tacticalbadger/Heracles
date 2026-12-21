@@ -52,6 +52,8 @@ public final class AppModel {
     /// The mind map just made, which the first pane to show it opens with
     /// the caret in its centre, and then forgets.
     @ObservationIgnored var freshMindMap: String?
+    /// The library kept in a folder, when one was chosen.
+    @ObservationIgnored var libraryFolder: LibraryFolderSync?
     @ObservationIgnored private var feed: FeedObserver?
     @ObservationIgnored private let editors = NSHashTable<AnyObject>.weakObjects()
 
@@ -222,6 +224,12 @@ public final class AppModel {
         if let notes = try? store.listNotes() {
             library = Library(notes: notes)
         }
+    }
+
+    /// The private folder in the data directory where library files are
+    /// copied to and from the library folder, or nil if it cannot be made.
+    var privateFolder: URL? {
+        (try? store.folderPrivateDir()).map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 
     // MARK: Editors

@@ -100,6 +100,24 @@ pub(super) fn store(
     Ok(taken)
 }
 
+/// Record that a thing stays against a mark, here or in the file, once it
+/// is stored: what it says is counted as the greater of the two sides'
+/// counts and one more change of this working copy's, at `now`. Its
+/// staying then outranks the mark on every Mac. Where it sits, and the
+/// hashes, are as they are recorded.
+pub(super) fn stays(tx: &Connection, key: &Key, mine: &Side, theirs: &Side, copy: &str, now: &str) -> Result<()> {
+    let (Some(here), Some(there)) = (mine.rows.get(key), theirs.row(key)) else {
+        return Err(CoreError::Join(format!("the {} {} stays, and one side has no row of it", key.0.as_str(), key.1)));
+    };
+    let mut counts = here.says.counts.greater(&there.says.counts);
+    counts.bump(copy);
+    tx.execute(
+        "UPDATE folder_things SET gone = 0, says_counts = ?3, says_at = ?4 WHERE kind = ?1 AND id = ?2",
+        params![key.0.as_str(), key.1, counts.to_json(), now],
+    )?;
+    Ok(())
+}
+
 /// Record the names of the working copies a file names and this library
 /// has not heard of. A name is recorded once and never changed, so a copy
 /// this library has a name for keeps it, whatever the file calls it.
@@ -262,9 +280,11 @@ fn follows(tx: &Connection, id: &str, pictures: &[(String, Option<Vec<Value>>)],
 fn record(tx: &Connection, decision: &Decision, theirs: &Row, mine: Option<&Row>, stored: Option<i64>) -> Result<()> {
     let (kind, id) = (decision.kind.as_str(), &decision.id);
     if !decision.here {
+        // A thing brought back against this Mac's own mark replaces the
+        // mark, and all this Mac recorded with it.
         tx.execute(
-            "INSERT INTO folder_things (kind, id, gone, says_counts, says_hash, says_at,
-                                        sits_counts, sits_hash, sits_at)
+            "INSERT OR REPLACE INTO folder_things (kind, id, gone, says_counts, says_hash, says_at,
+                                                   sits_counts, sits_hash, sits_at)
              VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 kind,

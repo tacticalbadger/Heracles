@@ -6,6 +6,8 @@ use super::super::images::referenced_images;
 use super::super::query_optional;
 use super::apply::table;
 use super::counts::Counts;
+use super::gone::{self, Gone};
+use super::identity::board_id;
 use super::join::{Decision, Key, Part, Row, Side, Verdict, decide};
 use super::parts::{self, Kind, Times};
 use crate::doc::Document;
@@ -14,7 +16,8 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Decide, and read from the file whatever is to be taken, checking each
+/// Decide, settle what is gone against there, and read from the file
+/// whatever is to be taken, a thing brought back included, checking each
 /// thing against its row as it is read. What cannot be taken is left for
 /// the next file, and the deciding is done again without it, until every
 /// thing to be taken can be.
@@ -23,10 +26,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// there are never more rounds than the file has rows, and one. A round
 /// that leaves nothing new, or one round too many, is a fault here, and
 /// fails the join: it must not go round for ever while it holds the store.
-pub(super) fn plan(mine: &Side, theirs: &mut Side, file: &Connection) -> Result<(Vec<Decision>, HashMap<Key, Held>)> {
+pub(super) fn plan(
+    mine: &Side,
+    theirs: &mut Side,
+    file: &Connection,
+) -> Result<(Vec<Decision>, HashMap<Key, Held>, Gone)> {
     let mut held: HashMap<Key, Held> = HashMap::new();
     for _ in 0..theirs.rows.len() + 1 {
-        let decisions = decide(mine, theirs);
+        let mut decisions = decide(mine, theirs);
+        let gone = gone::settle(mine, theirs, &mut decisions);
         let mut left: HashSet<Key> = HashSet::new();
         for decision in decisions.iter().filter(|decision| decision.takes()) {
             let key = decision.key();
@@ -53,7 +61,7 @@ pub(super) fn plan(mine: &Side, theirs: &mut Side, file: &Connection) -> Result<
             }
         }
         if left.is_empty() {
-            return Ok((decisions, held));
+            return Ok((decisions, held, gone));
         }
         for key in &left {
             held.remove(key);
@@ -120,6 +128,39 @@ fn row_of(row: &rusqlite::Row<'_>) -> Option<(Key, Row)> {
 /// When each thing a database holds was made and last changed.
 pub(super) fn times(connection: &Connection) -> Result<HashMap<Key, Times>> {
     Ok(parts::listed(connection)?.into_iter().map(|(kind, id, times)| ((kind, id), times)).collect())
+}
+
+/// What each thing a database holds is inside: a note its parent, a column
+/// its list, a task its parent task or else its column, a comment its task.
+/// A notebook is inside nothing. The GitHub board and all that is in it
+/// are left out: the board is never something staying inside a notebook.
+pub(super) fn insides(connection: &Connection) -> Result<HashMap<Key, Key>> {
+    let board = board_id(connection)?;
+    let tables = [
+        "SELECT 'note', id, 'note', parent_id FROM notes WHERE id IS NOT ?1",
+        "SELECT 'column', id, 'note', todo_list_id FROM task_columns WHERE todo_list_id IS NOT ?1",
+        "SELECT 'task', id, iif(parent_task_id IS NULL, 'column', 'task'), coalesce(parent_task_id, column_id)
+         FROM tasks WHERE todo_list_id IS NOT ?1",
+        "SELECT 'comment', task_comments.id, 'task', task_comments.task_id
+         FROM task_comments
+         JOIN tasks ON tasks.id = task_comments.task_id
+         WHERE tasks.todo_list_id IS NOT ?1",
+    ];
+    let mut insides = HashMap::new();
+    for sql in tables {
+        let mut statement = connection.prepare(sql)?;
+        let mut rows = statement.query([&board])?;
+        while let Some(row) = rows.next()? {
+            let text = |column: usize| row.get::<_, Option<String>>(column).ok().flatten();
+            let (Some(kind), Some(id), Some(holder), Some(holder_id)) = (text(0), text(1), text(2), text(3)) else {
+                continue;
+            };
+            if let (Some(kind), Some(holder)) = (Kind::named(&kind), Kind::named(&holder)) {
+                insides.insert((kind, id), (holder, holder_id));
+            }
+        }
+    }
+    Ok(insides)
 }
 
 /// The names a library file has for working copies, by their ids. A row

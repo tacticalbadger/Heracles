@@ -5,9 +5,23 @@ All notable changes to Heracles are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-21
 
-Not in a release yet.
+Mind maps, and XMind, FreeMind and OPML files brought in as mind maps.
+The library is whole in its database file when the app is not running.
+Build 13.
+
+It arrives in the app: **Heracles ▸ Check for Updates…** in 0.4.0 and
+later finds it. To install it by hand, get `Heracles-0.7.0-mac.dmg` from
+the [release page](https://github.com/tacticalbadger/Heracles/releases/tag/v0.7.0).
+
+**The library's format moves forward.** The first time this version opens
+a library it adds what mind maps need. Nothing that was in it is changed,
+and a version before this one will no longer open it.
+
+Mind maps have passed their tests and have not had a day's use. Nobody
+has made one with a mouse, and only a handful of real XMind, FreeMind and
+OPML files have been read.
 
 ### Added
 

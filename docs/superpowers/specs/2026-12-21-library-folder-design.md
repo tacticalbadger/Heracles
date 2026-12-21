@@ -330,9 +330,10 @@ hold:
    both parts**: the Mac that deleted had seen every change, to what the
    thing says and to where it sits; and
 2. **nothing that will be inside it after this join is staying.** A
-   thing inside it stays if the side with the mark has never heard of
-   that thing, or if the mark against that thing fails either of these
-   two rules in its turn.
+   thing inside it with no mark against it stays: one that both sides
+   have, or one the side with the mark has never heard of. A thing inside
+   it with a mark against it stays if that mark fails either of these two
+   rules in its turn.
 
 Otherwise the thing stays, or is brought back from the folder's library,
 and its "what it says" count for this working copy goes up by one, so

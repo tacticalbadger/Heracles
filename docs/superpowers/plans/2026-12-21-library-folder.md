@@ -334,6 +334,7 @@ pub fn adopt(from: &Mac, to: &Mac);                    // test-only: sets `to`'s
 - A reader's checks (spec, "A reader takes nothing on trust"): a thing in the file with no row in its `folder_things`, a row there with neither thing nor `gone`, and a thing whose parts do not hash to its row are each left out of this join as if the file did not have them.
 - The change feed: `changes.note` for a note stored or whose row changed, `changes.document(id, revision, None)` for a document stored, `changes.board(list)` for a column, task or comment stored.
 - `ahead` is true when, after the join, any of this library's rows differs from the file's row for the same thing, or the file has no row for it.
+- So that the app still builds against this core: `AppModel.words(for:)` in `macos/Sources/HeraclesApp/AppModel.swift` gains the case `.Join`, said as its message. After it, run `macos/build-core.sh --host-only` and `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build --package-path macos`.
 
 - [ ] **Step 1: Write the failing tests** in `core/tests/folder_join.rs`:
   - `a_page_made_on_one_mac_appears_on_the_other`: Study and Kitchen `adopt`ed; a page "Garden plan" with text "Beans by the wall" on Study; `give(&study, &kitchen)`; Kitchen has it under the same id and parent with that text; `report.taken >= 1`; `same(&study, &kitchen)`; search on Kitchen for `beans` finds it.
@@ -364,7 +365,7 @@ pub fn adopt(from: &Mac, to: &Mac);                    // test-only: sets `to`'s
 **Interfaces:**
 - Consumes: Task 5. Produces: no new signature. `JoinReport.deleted` is now filled.
 
-- The spec's section "Gone against there", whole. Decide from the lowest things up, by where each thing will be inside after this join (its decided sits): a thing with a mark against it **stays** if the side with the mark has never heard of something inside it, or if the mark fails rule 1 against it, or if something inside it stays. A thing that stays against a mark has its `says_counts` made the greater of the two and then this working copy's count put up by one.
+- The spec's section "Gone against there", whole. Decide from the lowest things up, by where each thing will be inside after this join (its decided sits): a thing with no mark against it stays; a thing with a mark against it **stays** if the mark fails rule 1 against it, or if anything that will be inside it stays (and what the side with the mark has never heard of has no mark against it, so it stays). A thing that stays against a mark has its `says_counts` made the greater of the two and then this working copy's count put up by one.
 - Brought back here: the thing's row, document and the rest are taken from the file as Task 5 stores them. The file has it, because the file has whatever is inside it.
 - Deleting: the set of ids to delete is fixed first. They are deleted lowest first. After the deletes, the number of `notes`, `task_columns`, `tasks` and `task_comments` rows that went must equal the set's size: if not, `CoreError::Join` and the transaction is undone. `forget_unshown_files` is run as `delete_note` runs it. `changes.deleted` names the notes; `changes.board` the lists of tasks that went.
 - The GitHub board is never something staying inside. Before a notebook holding it is deleted, the board is moved to the first notebook that stays (by `position`, then `id`), at the end.
@@ -413,7 +414,7 @@ pub fn adopt(from: &Mac, to: &Mac);                    // test-only: sets `to`'s
   - `three_versions_give_two_copies_in_every_order`: Study, Kitchen and Loft each write different text; for all six orders of giving, after `settle` every Mac has P and the same two copies, with the three texts among them.
   - `a_whiteboard_and_a_mind_map_are_kept_twice_as_what_they_are` (the copy's kind).
   - `a_title_changed_on_both_is_settled_by_the_later_and_no_copy_is_made`; the same for an icon; for a section's title; for a PDF's title.
-  - `a_note_moved_to_two_places_ends_in_the_later_one`; `two_macs_reordering_the_same_pages_end_the_same` (P0, P1, P2: Study moves P2 first, Kitchen moves P0 last, both stamped at the same instant; after `settle`, `same`, and the three positions are 0, 1, 2 in some order).
+  - `a_note_moved_to_two_places_ends_in_the_later_one`; `two_macs_reordering_the_same_pages_end_the_same` (P0, P1, P2: Study moves P2 first, Kitchen moves P0 last, both stamped at the same instant; after `settle`, `same`. That no two share a position is Task 8's to assert).
   - `a_task_whose_notes_changed_on_both_is_kept_twice`: the copy is a task `Book the ferry (from Study MacBook)` in the same column, with the losing notes, no subtasks and no comments; the original keeps its subtasks and comments.
   - `tasks_ticked_on_two_macs_are_not_a_clash`: T1 ticked on Study, T2 on Kitchen, same list; after `settle` both are ticked and `kept_twice` was empty in every join.
   - `a_task_ticked_on_one_and_dated_on_the_other_takes_the_later_whole`.
@@ -446,6 +447,7 @@ pub fn adopt(from: &Mac, to: &Mac);                    // test-only: sets `to`'s
   - `pages_made_at_the_same_place_on_two_macs_get_places_of_their_own`: each Mac adds a page to the same notebook (both at the next position); after `settle` no two siblings share a position and both Macs list them in the same order: by title, then id.
   - `the_copy_sits_just_after_the_original` (Task 7's first case: after `settle` the copy's position is the original's plus one).
   - `two_tasks_added_to_one_column_get_places_of_their_own`.
+  - `two_macs_reordering_the_same_pages_end_with_three_places` (Task 7's case: after `settle` the three positions are 0, 1, 2 in some order, the same on both).
   - `what_a_join_puts_right_is_stamped_and_travels` (after one `give` that moved a page, the receiving Mac's report is `ahead`, and after `settle` the giving Mac has the page in the same place).
   - `a_join_that_puts_nothing_right_changes_nothing_twice` (after `settle`, one more `give` each way: `taken == 0`, `ahead == false`).
 - [ ] **Step 2: Run** `cargo test --test folder_right`: fails.
@@ -484,7 +486,7 @@ pub fn folder_former_ids(&self) -> Result<Vec<String>>;
   - `a_working_copy_put_back_from_a_backup_overrules_nothing`: Study and Kitchen in step on P. Study's whole data folder is copied aside (after `checkpoint`). Study edits P to "newer" and gives to Kitchen. Study's folder is replaced by the copy (the store reopened): it has the old text. Study now edits P to "after the restore" and joins Kitchen's file. Study's working copy id has a new second part; P is kept twice: both "newer" and "after the restore" are on Study, and after `settle` on Kitchen.
   - `a_page_untouched_since_the_backup_simply_catches_up` (the same, with no edit after the restore: P has "newer", no copy).
   - `the_first_join_of_a_day_that_changes_anything_keeps_a_safety_copy`: after a `give` that takes a page, `backups/before-folder-<today>.db` exists and opens as a library without that page; a second join that day makes no second file; a join that takes nothing on a day with no copy makes none.
-  - `only_the_newest_five_safety_copies_are_kept`: seven files named for seven earlier days put in `backups/`, then a join that changes something: six remain before pruning counts today's, five after; the two oldest are gone; a `set-aside-…​.db` file there is untouched.
+  - `only_the_newest_five_safety_copies_are_kept`: seven files named for seven earlier days put in `backups/`, then a join that changes something: exactly five `before-folder-*.db` files remain, today's and the four newest of the seven; a `set-aside-…​.db` file there is untouched.
 - [ ] **Step 2: Run** `cargo test --test folder_library`: fails to compile.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `cargo test`. **Step 5: Commit:** `feat(core): two libraries made one, and a copy kept before anything is taken`.
@@ -550,6 +552,7 @@ pub struct CarryReport { pub put_in: u32, pub brought: Vec<String> /* hashes now
 #[uniffi::export] pub fn folder_set_aside(folder: String, date: String) -> Result<String>;   // returns the new name
 // impl Store, #[uniffi::export]
 pub fn folder_carry(&self, folder: String) -> Result<CarryReport>;
+pub fn folder_private_dir(&self) -> Result<String>;   // <data dir>/folder, made if it is not there
 ```
 
 - `folder_look`: an `Io` error when the folder is not there or cannot be listed. `library.heracles` that is not a regular file is reported as a mark with `file` `Unreadable` and no copy. The file is copied to `private_dir/incoming-<uuid>.heracles` and inspected when `seen` is `None`, differs from its mark, or `read_anyway`. Earlier `incoming-*` files in `private_dir` are removed first. Strays are always copied and inspected.
@@ -647,7 +650,6 @@ enum FolderChoice: Equatable {
 ```
 
 - `decide` follows the spec's table in "Choosing". A folder with `others` true and no good library file is not used itself: the answer is for `folder/Heracles` (`.write` if `inner` is nil). A library file that is `Newer` or `Unreadable` in a chosen folder: `.join` (the round then shows the state). A file whose id is in `formerIDs` counts as this same library.
-- `AppModel.words(for:)` gains the case `.Join`, said as its message, so the app builds against the core of Task 5.
 - The bookmark is made with no options (the app is not sandboxed). Reading: resolve the bookmark; if it is stale or fails, use the path; if the path names no folder, the URL is still returned (the round says the folder cannot be reached).
 
 - [ ] **Step 1: Write the failing tests** (Swift Testing, `@MainActor struct`, a `UserDefaults(suiteName:)` made and removed by each test, folders under the temporary directory):
@@ -681,6 +683,16 @@ struct FolderOutside: Sendable {
     static let real: FolderOutside
 }
 
+/// The core's calls a round makes, so a test can stand in for one of them. `real(store)` passes each straight through.
+struct FolderCore: Sendable {
+    var look: @Sendable (_ folder: String, _ privateDir: String, _ seen: FileMark?, _ readAnyway: Bool) throws -> Look
+    var join: @Sendable (_ path: String, _ device: Device) throws -> JoinReport
+    var writeFile: @Sendable (_ path: String, _ device: Device) throws -> String
+    var put: @Sendable (_ file: String, _ folder: String, _ copyID: String, _ expect: FileMark?) throws -> FileMark?
+    var carry: @Sendable (_ folder: String) throws -> CarryReport
+    static func real(_ store: Store) -> FolderCore
+}
+
 @MainActor @Observable
 final class LibraryFolderSync {
     enum State: Equatable {
@@ -698,7 +710,8 @@ final class LibraryFolderSync {
     /// Goes up each time a round brings pictures or PDFs here. Views that show one read it.
     private(set) var arrivals: Int
     init(model: AppModel, device: Device, folder: URL?, setting: LibraryFolderSetting? = nil,
-         outside: FolderOutside = .real, afterAChange: Duration = .seconds(5), every: Duration = .seconds(60))
+         outside: FolderOutside = .real, core: FolderCore? = nil,
+         afterAChange: Duration = .seconds(5), every: Duration = .seconds(60))
     /// One round: look, take in, write, carry. Returns when it is over. A round asked for while one runs is run once after it.
     func round() async
     /// The line for the foot of the sidebar, or nil when there is nothing to say there.
@@ -708,10 +721,10 @@ final class LibraryFolderSync {
 }
 // AppModel
 @ObservationIgnored var libraryFolder: LibraryFolderSync?
-var privateFolder: URL { get }     // <data dir>/folder
+var privateFolder: URL? { get }    // from the core's `folderPrivateDir`
 ```
 
-- `AppModel` gains the data folder's URL at `init(store:dataDirectory:)`; the existing `init(store:)` stays for tests and passes a folder of its own making beside nothing (document which).
+- `AppModel.init(store:)` is not changed.
 - The round, as the spec's "When things happen": **look** off the main thread (`folderLook`, `read_anyway` when ten minutes have passed since the last read); **take in** on the main thread (`await model.flushEditors()`, then `folderJoin` for the main copy when its `file_id` is neither the last this Mac wrote nor the last it joined, then each stray that is this library's or a former id's, then each hidden version, each a `folderJoin`); **write** off the main thread when the last join was `ahead`, or the model has changed since the last write, or the folder has no file (`folderCarry` first, then `folderWriteFile` to `privateFolder/outgoing.heracles`, then `folderPut` expecting the mark seen; on `nil` go back to look, at most 3 times, then leave it); **carry** off the main thread (`folderCarry`; `arrivals` goes up if `brought` is not empty). Then: strays that were joined go to `outside.trash`, hidden versions are resolved, `folderSweep`.
 - "Changed since the last write" is kept by the round's own `ChangeObserver` on the store, ignored while the round's own join runs.
 - States: an `Io` error anywhere, or a folder that is not there: `.unreachable(since:)`, keeping the first `since`. `Newer`: `.newer`, and nothing is joined or written. A library id that is neither this library's nor a former one: `.different(file)`, and nothing is joined or written (Task 16 answers it). `Unreadable`: nothing is joined or written until ten minutes after it was first found so, by `outside.now`; then `folderSetAside`, write, `.unreadable`. A `CoreError.Join`: `.notJoined(message)`, and nothing is written while it lasts. Otherwise `.upToDate(now)`. A round with no folder does nothing and is `.off`.
@@ -728,10 +741,10 @@ var privateFolder: URL { get }     // <data dir>/folder
   - `aNewerFileStopsTheSharingAndChangesNothing` (the folder's file given `user_version` 7 by the test: `.newer`; the file's bytes unchanged after two rounds; A's page still there).
   - `anUnreadableFileIsSetAsideOnlyAfterTenMinutes`: garbage written as `library.heracles`; a round: nothing renamed; the clock moved 9 minutes: nothing; 11 minutes: the folder holds `library (unreadable <date>).heracles` with the garbage and a good `library.heracles`; `.unreadable`.
   - `aLibraryOfAnotherIdIsNotJoinedAndNotWrittenOver` (`.different`; the file's bytes unchanged; this Mac's notes unchanged).
-  - `aJoinThatFailsWritesNothing`: through a file doctored as in Task 6's cascade test: `.notJoined`, the folder's file unchanged after two rounds.
+  - `aJoinThatFailsWritesNothing`: with a `FolderCore` whose `join` throws `CoreError.Join`: `.notJoined` with its message, the folder's file unchanged after two rounds.
   - `aConflictCopyIsJoinedAndGoesToTheTrash`: a second file `library-Kitchen MacBook.heracles` made by B holding a page A lacks: after A's round A has the page and `trashed` names that file; a `.heracles` file of another library is not joined and not trashed.
   - `aHiddenVersionIsJoinedAndResolved` (the stand-in returns one URL; after the round the page is there and resolve was called once).
-  - `theWriteStepTurnsBackWhenTheFileChangedUnderIt`: a stand-in wrapper makes B replace the folder's file between A's look and A's put, once: A ends `.upToDate` holding B's page too, and the folder's file holds both.
+  - `theWriteStepTurnsBackWhenTheFileChangedUnderIt`: a `FolderCore` whose `put` first lets B replace the folder's file, once: A ends `.upToDate` holding B's page too, and the folder's file holds both.
   - `aRoundAskedForDuringARoundRunsOnceAfter` (three calls made together: the core's write is reached at most twice; all three calls return).
   - `withNoFolderARoundDoesNothing`.
 - [ ] **Step 2: Run** the filter: fails to compile.
@@ -772,7 +785,7 @@ extension LibraryFolderSync {
   - `leavingTheAppSavesAtOnce` (post `didResignActiveNotification` to the default centre with `afterAChange` set to an hour: the folder's file has the page).
   - `whatTheRoundItselfTookInDoesNotStartAnother` (after B takes A's page in, the folder's file's mark is unchanged for a second).
   - `quittingSavesWhatWasJustTyped`: a page made, `await model.prepareToQuit()`: the folder's file holds it.
-  - `quittingDoesNotWaitLongerThanItsLimit`: an `outside` whose look blocks for 5 s and `lastRound(limit: .milliseconds(200))`: returns false within 2 s; the page is in the working copy.
+  - `quittingDoesNotWaitLongerThanItsLimit`: a `FolderCore` whose `look` blocks for 5 s and `lastRound(limit: .milliseconds(200))`: returns false within 2 s; the page is in the working copy.
   - `stoppingWatchingStopsEverything` (no round is run in the second after).
 - [ ] **Step 2: Run** the filter: fails to compile.
 - [ ] **Step 3: Implement.**

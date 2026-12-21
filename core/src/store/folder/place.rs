@@ -1,0 +1,209 @@
+//! The library file in and out of the folder: a look at what is there, a
+//! whole file put in place, this working copy's leftovers swept, and a file
+//! that cannot be read set aside.
+//!
+//! Nothing here opens a database inside the folder. A file is copied out
+//! before it is looked at, and goes in only by a rename of a whole one.
+
+use super::file::inspect;
+use crate::error::{CoreError, Result};
+use crate::folder::{FileMark, LibraryFile, LibraryFileState, Look, Stray};
+use std::fs::Metadata;
+use std::io::ErrorKind;
+use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
+
+/// The folder's library file.
+const LIBRARY_FILE: &str = "library.heracles";
+
+/// What every library file's name ends with.
+const EXTENSION: &str = ".heracles";
+
+/// How a private copy of a file from the folder begins its name.
+const INCOMING: &str = "incoming-";
+
+/// How long a half-copied file of this working copy's is left in the
+/// folder before it is taken for what a failed round left behind.
+const LEFTOVERS_KEPT: Duration = Duration::from_secs(60 * 60);
+
+/// The mark of a file, from what the system says of it.
+fn mark_of(metadata: &Metadata) -> FileMark {
+    let modified = metadata.modified().ok().map_or(0, |written| match written.duration_since(UNIX_EPOCH) {
+        Ok(since) => i64::try_from(since.as_nanos()).unwrap_or(i64::MAX),
+        Err(before) => i64::try_from(before.duration().as_nanos()).map_or(i64::MIN, |nanos| -nanos),
+    });
+    FileMark { size: metadata.len(), modified, number: number_of(metadata) }
+}
+
+#[cfg(unix)]
+fn number_of(metadata: &Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    metadata.ino()
+}
+
+#[cfg(not(unix))]
+fn number_of(_: &Metadata) -> u64 {
+    0
+}
+
+/// The mark of what is at `path`, or `None` if nothing is.
+fn mark_at(path: &Path) -> Result<Option<FileMark>> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(Some(mark_of(&metadata))),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn unreadable() -> LibraryFile {
+    LibraryFile {
+        state: LibraryFileState::Unreadable,
+        library_id: None,
+        file_id: None,
+        written_by: None,
+        never_used: false,
+    }
+}
+
+/// Copy `source` into `private_dir` under a new private name, and look at
+/// the copy.
+fn copy_out(source: &Path, private_dir: &Path) -> Result<(String, LibraryFile)> {
+    let copy = private_dir.join(format!("{INCOMING}{}{EXTENSION}", uuid::Uuid::new_v4()));
+    if let Err(error) = std::fs::copy(source, &copy) {
+        let _ = std::fs::remove_file(&copy);
+        return Err(error.into());
+    }
+    let copy = copy.to_string_lossy().into_owned();
+    let file = inspect(&copy);
+    Ok((copy, file))
+}
+
+pub(super) fn look(folder: &Path, private_dir: &Path, seen: Option<FileMark>, read_anyway: bool) -> Result<Look> {
+    // Listed first: a folder that is not there is an error before anything
+    // is done.
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        entries.push((entry.file_name().to_string_lossy().into_owned(), entry.path()));
+    }
+    entries.sort();
+
+    // The copies of the last look are done with.
+    std::fs::create_dir_all(private_dir)?;
+    for entry in std::fs::read_dir(private_dir)?.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(INCOMING) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+
+    let library = folder.join(LIBRARY_FILE);
+    let mut found = Look { mark: None, copy: None, file: None, strays: Vec::new(), others: false };
+    let metadata = match std::fs::metadata(&library) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    if let Some(metadata) = metadata {
+        let mark = mark_of(&metadata);
+        found.mark = Some(mark);
+        if !metadata.is_file() {
+            found.file = Some(unreadable());
+        } else if read_anyway || seen != Some(mark) {
+            let (copy, file) = copy_out(&library, private_dir)?;
+            found.copy = Some(copy);
+            found.file = Some(file);
+        }
+    }
+
+    for (name, path) in entries {
+        if name.starts_with('.') || name == "images" || name == "files" || name == LIBRARY_FILE {
+            continue;
+        }
+        if !name.ends_with(EXTENSION) {
+            found.others = true;
+        } else if path.is_file() {
+            let (copy, file) = copy_out(&path, private_dir)?;
+            found.strays.push(Stray { name, copy, file });
+        }
+    }
+    Ok(found)
+}
+
+/// Copy `source` into the folder whole, at `target`: under a dotted name of
+/// this working copy's first, synced, then renamed. Whatever fails, nothing
+/// is left under either name.
+pub(super) fn copy_into(source: &Path, folder: &Path, copy_id: &str, target: &Path) -> Result<()> {
+    let partial = folder.join(format!(".heracles-{copy_id}-{}.partial", uuid::Uuid::new_v4()));
+    let copied = (|| -> std::io::Result<()> {
+        let mut from = std::fs::File::open(source)?;
+        let mut to = std::fs::File::create(&partial)?;
+        std::io::copy(&mut from, &mut to)?;
+        // On the disk before it is given a name that promises all of it.
+        to.sync_all()?;
+        drop(to);
+        std::fs::rename(&partial, target)
+    })();
+    if let Err(error) = copied {
+        let _ = std::fs::remove_file(&partial);
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+pub(super) fn put(
+    file: &Path,
+    folder: &Path,
+    copy_id: &str,
+    expect: Option<FileMark>,
+    try_rename: bool,
+) -> Result<Option<FileMark>> {
+    let target = folder.join(LIBRARY_FILE);
+    if mark_at(&target)? != expect {
+        return Ok(None);
+    }
+    // On one disk the file is moved whole in one step. Across two, it is
+    // copied in under a dotted name first.
+    if !(try_rename && std::fs::rename(file, &target).is_ok()) {
+        copy_into(file, folder, copy_id, &target)?;
+    }
+    mark_at(&target)
+}
+
+pub(super) fn sweep(folder: &Path, copy_id: &str) -> Result<u32> {
+    let ours = format!(".heracles-{copy_id}-");
+    let mut removed = 0;
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !(name.starts_with(&ours) && name.ends_with(".partial")) {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else { continue };
+        let age = metadata.modified().ok().and_then(|written| written.elapsed().ok());
+        if metadata.is_file() && age.is_some_and(|age| age >= LEFTOVERS_KEPT) {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => removed += 1,
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    Ok(removed)
+}
+
+pub(super) fn set_aside(folder: &Path, date: &str) -> Result<String> {
+    if date.is_empty() || date.contains(['/', '\\', ':']) {
+        return Err(CoreError::invalid(format!("`{date}` is not a date")));
+    }
+    let library = folder.join(LIBRARY_FILE);
+    // Asked first, so that a missing file is said to be missing.
+    std::fs::metadata(&library)?;
+    let mut name = format!("library (unreadable {date}){EXTENSION}");
+    let mut number = 1;
+    while std::fs::symlink_metadata(folder.join(&name)).is_ok() {
+        number += 1;
+        name = format!("library (unreadable {date}) {number}{EXTENSION}");
+    }
+    std::fs::rename(&library, folder.join(&name))?;
+    Ok(name)
+}

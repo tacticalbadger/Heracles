@@ -26,7 +26,7 @@ pub use error::{CoreError, Result};
 pub use folder::*;
 pub use github::*;
 pub use model::*;
-pub use store::{Store, folder_inspect};
+pub use store::{Store, folder_inspect, folder_look, folder_put, folder_put_copying, folder_set_aside, folder_sweep};
 pub use transfer::{
     document_from_mind_map, html_to_document, import_extensions, mind_map_from_document, mind_map_from_text,
 };

@@ -6,7 +6,7 @@
 //! decided as if the file had never heard of it, and waits for a file that
 //! does.
 
-use super::super::Store;
+use super::super::{Changes, Store, lock};
 use super::counts::{Counts, Order};
 use super::file::inspect;
 use super::parts::{Kind, Times};
@@ -14,8 +14,8 @@ use super::read::{Plan, copies, insides, plan, rows, times};
 use super::stamp::stamp;
 use super::{apply, delete, identity, twice};
 use crate::error::{CoreError, Result};
-use crate::folder::{Device, JoinReport, LibraryFileState};
-use rusqlite::{Connection, ErrorCode, OpenFlags};
+use crate::folder::{Device, JoinReport, LibraryFile, LibraryFileState};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// What names a thing: its kind and its id.
@@ -315,6 +315,8 @@ pub(super) fn decide(mine: &Side, theirs: &Side) -> Vec<Decision> {
 /// Join the library file at `path`, a private copy, into the store's
 /// library: stamp, decide, store, delete, and stamp what the join itself
 /// changed, in one write. Either all of it is stored or none of it is.
+/// Before the first join of a day that changes anything, the library is
+/// copied whole for safety.
 ///
 /// `only`, for the core's tests alone, names the things to delete in place
 /// of those the join decides to delete.
@@ -325,63 +327,116 @@ pub(super) fn join(
     now: &str,
     only: Option<&[String]>,
 ) -> Result<JoinReport> {
+    let file = open(path)?;
+    let work = |tx: &Transaction, changes: &mut Changes| join_in(store, tx, changes, &file, device, now, only);
+    let mut connection = lock(&store.connection);
+    super::library::safety_copy(store, &mut connection, now, &work)?;
+    store.write_holding(connection, work).map_err(in_its_own_words)
+}
+
+/// A library file opened to be joined.
+pub(super) struct File {
+    /// What `inspect` found it to be.
+    pub looked: LibraryFile,
+    pub connection: Connection,
+}
+
+/// Open the library file at `path` to be read, if it is a library file this
+/// build can take in. Anything else is refused.
+pub(super) fn open(path: &str) -> Result<File> {
     let looked = inspect(path);
     if looked.state != LibraryFileState::Good {
         return Err(CoreError::invalid("the file is not a library file this version of Heracles can take in"));
     }
-    let file = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    let connection =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    Ok(File { looked, connection })
+}
 
-    let joined = store.write(|tx, changes| {
-        if !super::library::is_ours(tx, looked.library_id.as_deref())? {
-            return Err(CoreError::invalid("the file is another library's, and is not joined into this one"));
-        }
-        // A thing may be stored before what it is inside. The rules are
-        // checked when the write is committed, and not before.
-        tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
-        let copy = identity::copy_id(tx, device)?;
-        stamp(tx, &copy, now)?;
+/// The join itself, in a write that is already open and that the caller
+/// commits: everything `join` does but the write.
+pub(super) fn join_in(
+    store: &Store,
+    tx: &Connection,
+    changes: &mut Changes,
+    file: &File,
+    device: &Device,
+    now: &str,
+    only: Option<&[String]>,
+) -> Result<JoinReport> {
+    let (looked, file) = (&file.looked, &file.connection);
+    if !super::library::is_ours(tx, looked.library_id.as_deref())? {
+        return Err(CoreError::invalid("the file is another library's, and is not joined into this one"));
+    }
+    // A thing may be stored before what it is inside. The rules are
+    // checked when the write is committed, and not before.
+    tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
+    let mut copy = identity::copy_id(tx, device)?;
+    // A working copy that has gone back in time, put back from a backup,
+    // is a new working copy from here on: what it changes is then apart
+    // from what it sent before, and overrules nothing.
+    if gone_back(tx, file, &copy)? {
+        copy = identity::fresh_copy_id(tx, device)?;
+    }
+    stamp(tx, &copy, now)?;
 
-        let mine = Side::ours(tx)?;
-        let mut theirs = Side::of_file(&file)?;
-        let Plan { decisions, held, losing, gone } = plan(tx, &mine, &mut theirs, &file)?;
-        // A copy's title names a working copy, which this Mac may know only
-        // from the file.
-        apply::names(tx, &copies(&file)?)?;
-        let taken = apply::store(tx, &decisions, &held, &mine, &theirs, changes)?;
-        for key in &gone.kept {
-            apply::stays(tx, key, &mine, &theirs, &copy, now)?;
-        }
-        let kept_twice = twice::keep(tx, &decisions, &losing, &mine, &theirs, changes)?;
-        let doomed = match only {
-            None => gone.deleted,
-            Some(ids) => mine.times.keys().filter(|key| ids.contains(&key.1)).cloned().collect(),
-        };
-        let deleted = delete::delete(store, tx, &doomed, &gone.places, &theirs, changes)?;
-        for (key, mark) in &gone.marks {
-            delete::record(tx, key, mark)?;
-        }
-        stamp(tx, &copy, now)?;
+    let mine = Side::ours(tx)?;
+    let mut theirs = Side::of_file(file)?;
+    let Plan { decisions, held, losing, gone } = plan(tx, &mine, &mut theirs, file)?;
+    // A copy's title names a working copy, which this Mac may know only
+    // from the file.
+    apply::names(tx, &copies(file)?)?;
+    let taken = apply::store(tx, &decisions, &held, &mine, &theirs, changes)?;
+    for key in &gone.kept {
+        apply::stays(tx, key, &mine, &theirs, &copy, now)?;
+    }
+    let kept_twice = twice::keep(tx, &decisions, &losing, &mine, &theirs, changes)?;
+    let doomed = match only {
+        None => gone.deleted,
+        Some(ids) => mine.times.keys().filter(|key| ids.contains(&key.1)).cloned().collect(),
+    };
+    let deleted = delete::delete(store, tx, &doomed, &gone.places, &theirs, changes)?;
+    for (key, mark) in &gone.marks {
+        delete::record(tx, key, mark)?;
+    }
+    stamp(tx, &copy, now)?;
 
-        // This Mac is ahead when it holds something the file lacks: a thing
-        // the file has no row for, or a change the file's row has not seen.
-        // A row the file contradicts is no row. A thing the join could not
-        // take does not make this Mac ahead: its row is compared as it is,
-        // the file is the one ahead there, and a file made here would have
-        // nothing to tell it. Two Macs would write back and forth for ever.
-        let ahead = rows(tx)?.iter().any(|(key, row)| theirs.rows.get(key).is_none_or(|file| row.beyond(file)));
-        let left = u32::try_from(theirs.left.len()).unwrap_or(u32::MAX);
-        Ok(JoinReport { taken, deleted, kept_twice, left, ahead })
-    });
-    joined.map_err(|error| match error {
-        // A rule of the database that the join would have broken. The write
-        // is undone, and it is said in the join's own words.
+    // This Mac is ahead when it holds something the file lacks: a thing
+    // the file has no row for, or a change the file's row has not seen.
+    // A row the file contradicts is no row. A thing the join could not
+    // take does not make this Mac ahead: its row is compared as it is,
+    // the file is the one ahead there, and a file made here would have
+    // nothing to tell it. Two Macs would write back and forth for ever.
+    let ahead = rows(tx)?.iter().any(|(key, row)| theirs.rows.get(key).is_none_or(|file| row.beyond(file)));
+    let left = u32::try_from(theirs.left.len()).unwrap_or(u32::MAX);
+    Ok(JoinReport { taken, deleted, kept_twice, left, ahead })
+}
+
+/// True if the file has, for any part of any thing, a higher count for the
+/// working copy `copy` than this library holds: it has seen changes of
+/// this working copy's that this library has lost. A thing this library
+/// has no row for counts as 0.
+fn gone_back(tx: &Connection, file: &Connection, copy: &str) -> Result<bool> {
+    let ours = rows(tx)?;
+    Ok(rows(file)?.iter().any(|(key, row)| {
+        let here = ours.get(key);
+        row.says.counts.of(copy) > here.map_or(0, |here| here.says.counts.of(copy))
+            || row.sits.counts.of(copy) > here.map_or(0, |here| here.sits.counts.of(copy))
+    }))
+}
+
+/// A join's error, said in the join's own words: a rule of the database
+/// that the join would have broken is `CoreError::Join`. The write is
+/// undone either way.
+pub(super) fn in_its_own_words(error: CoreError) -> CoreError {
+    match error {
         CoreError::Database(rusqlite::Error::SqliteFailure(failure, message))
             if failure.code == ErrorCode::ConstraintViolation =>
         {
             CoreError::Join(message.unwrap_or_else(|| failure.to_string()))
         }
         other => other,
-    })
+    }
 }
 
 #[cfg(test)]

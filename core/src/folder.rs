@@ -56,6 +56,15 @@ pub struct JoinReport {
     pub ahead: bool,
 }
 
+/// What "Use That Library" did: where this Mac's library was set aside, and
+/// what joining the library taken in its place did.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UseReport {
+    /// The path of the copy kept of the library that was set aside.
+    pub set_aside: String,
+    pub join: JoinReport,
+}
+
 /// What a file in the folder looks like from outside, without opening it:
 /// enough to tell that it was replaced. Two marks are the same file only
 /// when all three agree.

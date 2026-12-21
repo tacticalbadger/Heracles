@@ -68,13 +68,16 @@ pub fn file_of(mac: &Mac) -> PathBuf {
     path
 }
 
-/// Make `to`'s library the one `from` has, by writing `from`'s library id
-/// into `to`'s database. Nothing either holds is changed, so each still has
-/// what it began with. It stands in for the app's way of making two
-/// libraries one, and is for tests alone.
+/// Make `to`'s library the one `from` has: "Add This Mac's Notes to It",
+/// with a file made from `from`'s library. After it `to` holds what `from`
+/// held as well as what it began with; `from` has not yet heard of `to`'s.
 pub fn adopt(from: &Mac, to: &Mac) {
-    let library = from.store.folder_begin(from.device.clone()).unwrap();
-    raw(to).execute("INSERT OR REPLACE INTO folder_meta (key, value) VALUES ('library', ?1)", [&library]).unwrap();
+    let made = file_of(from);
+    let copy = to.dir.path().join(format!("incoming-{}.heracles", uuid::Uuid::new_v4()));
+    std::fs::copy(&made, &copy).unwrap();
+    to.store.folder_add_to(copy.to_string_lossy().into_owned(), to.device.clone()).unwrap();
+    std::fs::remove_file(&copy).unwrap();
+    std::fs::remove_file(&made).unwrap();
 }
 
 /// A private copy of the library file at `file`, joined by `to`. The file

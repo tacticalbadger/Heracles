@@ -537,10 +537,10 @@ fn a_page_with_no_document_in_the_file_keeps_an_empty_one_here() {
 fn a_join_takes_the_names_of_working_copies() {
     let study = mac(STUDY);
     let kitchen = mac(KITCHEN);
-    adopt(&study, &kitchen);
     let (of_study, of_kitchen) = (copy_id(&study), copy_id(&kitchen));
     assert_eq!(names(&kitchen), [(of_kitchen.clone(), KITCHEN.to_string())]);
 
+    adopt(&study, &kitchen);
     give(&study, &kitchen);
 
     let mut both = vec![(of_study.clone(), STUDY.to_string()), (of_kitchen.clone(), KITCHEN.to_string())];

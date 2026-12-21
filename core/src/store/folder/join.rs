@@ -7,13 +7,12 @@
 //! does.
 
 use super::super::Store;
-use super::apply;
 use super::counts::{Counts, Order};
 use super::file::inspect;
-use super::identity;
 use super::parts::{Kind, Times};
-use super::read::{copies, plan, rows, times};
+use super::read::{copies, insides, plan, rows, times};
 use super::stamp::stamp;
+use super::{apply, delete, identity};
 use crate::error::{CoreError, Result};
 use crate::folder::{Device, JoinReport, LibraryFileState};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
@@ -70,6 +69,8 @@ pub(super) struct Side {
     /// When each thing it holds was made and last changed, as the thing's
     /// own row has it.
     pub times: HashMap<Key, Times>,
+    /// What each thing it holds is inside, as it holds it.
+    pub inside: HashMap<Key, Key>,
     /// The things of a file that this join leaves for the next file: what
     /// the file does not account for, and what could not be taken. Nothing
     /// is decided from them. A row among `rows` that is left still says
@@ -81,7 +82,7 @@ impl Side {
     /// This Mac's side. It is read after a stamp, so every row is of a
     /// thing this Mac holds or of a mark it keeps.
     fn ours(tx: &Connection) -> Result<Side> {
-        Ok(Side { rows: rows(tx)?, times: times(tx)?, left: HashSet::new() })
+        Ok(Side { rows: rows(tx)?, times: times(tx)?, inside: insides(tx)?, left: HashSet::new() })
     }
 
     /// The file's side, as far as the file accounts for it.
@@ -104,7 +105,7 @@ impl Side {
             !contradicted
         });
         left.extend(times.keys().filter(|key| !rows.contains_key(*key)).cloned());
-        Ok(Side { rows, times, left })
+        Ok(Side { rows, times, inside: insides(file)?, left })
     }
 
     /// Leave things of a file for the next file. False if every one of
@@ -202,9 +203,10 @@ impl Standing {
         match self {
             Standing::Same | Standing::OnlyHere | Standing::GoneOnlyHere | Standing::Ahead => Verdict::Keep,
             Standing::OnlyThere | Standing::Behind => Verdict::Take,
-            // These four wait for their rules: a mark to record, two sets
-            // of marks to make one, a mark against a thing that is there,
-            // and two versions that are apart.
+            // A mark to record, two sets of marks to make one, and a mark
+            // against a thing that is there: what is done about the thing
+            // is settled by `gone`, which takes whole a thing brought back.
+            // And two versions that are apart, which wait for their rule.
             Standing::GoneOnlyThere | Standing::BothGone | Standing::GoneAgainstThere | Standing::Apart => {
                 Verdict::Unsettled
             }
@@ -271,9 +273,18 @@ pub(super) fn decide(mine: &Side, theirs: &Side) -> Vec<Decision> {
 }
 
 /// Join the library file at `path`, a private copy, into the store's
-/// library: stamp, decide, store, and stamp what the join itself changed,
-/// in one write. Either all of it is stored or none of it is.
-pub(super) fn join(store: &Store, path: &str, device: &Device, now: &str) -> Result<JoinReport> {
+/// library: stamp, decide, store, delete, and stamp what the join itself
+/// changed, in one write. Either all of it is stored or none of it is.
+///
+/// `only`, for the core's tests alone, names the things to delete in place
+/// of those the join decides to delete.
+pub(super) fn join(
+    store: &Store,
+    path: &str,
+    device: &Device,
+    now: &str,
+    only: Option<&[String]>,
+) -> Result<JoinReport> {
     let looked = inspect(path);
     if looked.state != LibraryFileState::Good {
         return Err(CoreError::invalid("the file is not a library file this version of Heracles can take in"));
@@ -292,8 +303,19 @@ pub(super) fn join(store: &Store, path: &str, device: &Device, now: &str) -> Res
 
         let mine = Side::ours(tx)?;
         let mut theirs = Side::of_file(&file)?;
-        let (decisions, held) = plan(&mine, &mut theirs, &file)?;
+        let (decisions, held, gone) = plan(&mine, &mut theirs, &file)?;
         let taken = apply::store(tx, &decisions, &held, &mine, &theirs, changes)?;
+        for key in &gone.kept {
+            apply::stays(tx, key, &mine, &theirs, &copy, now)?;
+        }
+        let doomed = match only {
+            None => gone.deleted,
+            Some(ids) => mine.times.keys().filter(|key| ids.contains(&key.1)).cloned().collect(),
+        };
+        let deleted = delete::delete(store, tx, &doomed, &gone.places, &theirs, changes)?;
+        for (key, mark) in &gone.marks {
+            delete::record(tx, key, mark)?;
+        }
         apply::names(tx, &copies(&file)?)?;
         stamp(tx, &copy, now)?;
 
@@ -305,7 +327,7 @@ pub(super) fn join(store: &Store, path: &str, device: &Device, now: &str) -> Res
         // nothing to tell it. Two Macs would write back and forth for ever.
         let ahead = rows(tx)?.iter().any(|(key, row)| theirs.rows.get(key).is_none_or(|file| row.beyond(file)));
         let left = u32::try_from(theirs.left.len()).unwrap_or(u32::MAX);
-        Ok(JoinReport { taken, deleted: 0, kept_twice: Vec::new(), left, ahead })
+        Ok(JoinReport { taken, deleted, kept_twice: Vec::new(), left, ahead })
     });
     joined.map_err(|error| match error {
         // A rule of the database that the join would have broken. The write
@@ -355,7 +377,12 @@ mod tests {
         let key = (Kind::Note, "garden".to_string());
         let times = Times { made: made.to_string(), changed: changed.to_string() };
         let times = row.iter().filter(|row| !row.gone).map(|_| (key.clone(), times.clone())).collect();
-        Side { rows: row.into_iter().map(|row| (key.clone(), row)).collect(), times, left: HashSet::new() }
+        Side {
+            rows: row.into_iter().map(|row| (key.clone(), row)).collect(),
+            times,
+            inside: HashMap::new(),
+            left: HashSet::new(),
+        }
     }
 
     /// The one decision made about a thing that stands so on each side,
@@ -532,6 +559,7 @@ mod tests {
         let mine = Side {
             rows: [(key(&marked), there(r#"{"a":1}"#, "h"))].into(),
             times: HashMap::new(),
+            inside: HashMap::new(),
             left: HashSet::new(),
         };
         let decisions = decide(&mine, &side);

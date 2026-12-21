@@ -79,7 +79,21 @@ impl Store {
     /// in one batch. A join that would break a rule of the database fails
     /// with `CoreError::Join`, and changes nothing either.
     pub fn folder_join(&self, path: String, device: Device) -> Result<JoinReport> {
-        join::join(self, &path, &device, &now())
+        join::join(self, &path, &device, &now(), None)
+    }
+}
+
+// Deciding what is gone against there, and deleting it.
+mod delete;
+mod gone;
+
+impl Store {
+    /// `folder_join`, deleting exactly the things `only` names in place of
+    /// those the join decided to delete. It exists for the core's tests, to
+    /// show that a join refuses a delete the database would carry further.
+    #[doc(hidden)]
+    pub fn folder_join_deleting(&self, path: String, device: Device, only: Vec<String>) -> Result<JoinReport> {
+        join::join(self, &path, &device, &now(), Some(&only))
     }
 }
 

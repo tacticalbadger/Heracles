@@ -3,8 +3,8 @@
 //! writes nothing: `apply` stores what was decided.
 //!
 //! A reader takes nothing on trust. What the file does not account for is
-//! left out as if the file had never heard of it, and waits for a file
-//! that does.
+//! decided as if the file had never heard of it, and waits for a file that
+//! does.
 
 use super::super::Store;
 use super::apply::{self, Held};
@@ -41,16 +41,23 @@ pub(super) struct Row {
     pub sits: Part,
 }
 
-impl Part {
-    fn agrees(&self, other: &Part) -> bool {
-        self.counts == other.counts && self.hash == other.hash && self.at == other.at
-    }
-}
-
 impl Row {
-    /// True if the two record the same of a thing.
-    fn agrees(&self, other: &Row) -> bool {
-        self.gone == other.gone && self.says.agrees(&other.says) && self.sits.agrees(&other.sits)
+    /// True if this row records something the file's row does not: a change
+    /// to either part that the file has not seen. Counts that are the same
+    /// over another hash, or over a mark on one side only, should never
+    /// happen, and are such a change too. A row that is merely behind the
+    /// file's records nothing the file lacks.
+    fn beyond(&self, file: &Row) -> bool {
+        let says = self.says.counts.compare(&file.says.counts);
+        let sits = self.sits.counts.compare(&file.sits.counts);
+        if [says, sits].iter().any(|order| matches!(order, Order::Ahead | Order::Apart)) {
+            return true;
+        }
+        if self.gone != file.gone {
+            return says == Order::Same;
+        }
+        (says == Order::Same && self.says.hash != file.says.hash)
+            || (sits == Order::Same && self.sits.hash != file.sits.hash)
     }
 }
 
@@ -61,13 +68,17 @@ pub(super) struct Side {
     /// When each thing it holds was last changed, as the thing's own row
     /// has it.
     pub times: HashMap<Key, String>,
+    /// The file's rows the join does not go by, because the file does not
+    /// account for what they record. Nothing is decided from them. They
+    /// still say what the file has heard of.
+    left: HashSet<Key>,
 }
 
 impl Side {
     /// This Mac's side. It is read after a stamp, so every row is of a
     /// thing this Mac holds or of a mark it keeps.
     fn ours(tx: &Connection) -> Result<Side> {
-        Ok(Side { rows: rows(tx)?, times: times(tx)? })
+        Ok(Side { rows: rows(tx)?, times: times(tx)?, left: HashSet::new() })
     }
 
     /// The file's side, as far as the file accounts for it. A thing with no
@@ -76,15 +87,21 @@ impl Side {
     /// there, record what the file does not hold, and are left out.
     fn of_file(file: &Connection) -> Result<Side> {
         let times = times(file)?;
-        let mut rows = rows(file)?;
-        rows.retain(|key, row| row.gone != times.contains_key(key));
-        Ok(Side { rows, times })
+        let rows = rows(file)?;
+        let unheld = rows.iter().filter(|(key, row)| row.gone == times.contains_key(*key));
+        let left = unheld.map(|(key, _)| key.clone()).collect();
+        Ok(Side { rows, times, left })
+    }
+
+    /// What the side records of a thing, if the join goes by it.
+    fn row(&self, key: &Key) -> Option<&Row> {
+        self.rows.get(key).filter(|_| !self.left.contains(key))
     }
 
     /// True if the side holds the thing: it has heard of it, and it is not
     /// gone.
     fn holds(&self, key: &Key) -> bool {
-        self.rows.get(key).is_some_and(|row| !row.gone)
+        self.row(key).is_some_and(|row| !row.gone)
     }
 }
 
@@ -206,10 +223,11 @@ impl Decision {
 /// Decide what is done about every thing either side has heard of. This
 /// reads the two sides and nothing else, and it writes nothing.
 pub(super) fn decide(mine: &Side, theirs: &Side) -> Vec<Decision> {
-    let keys: BTreeSet<&Key> = mine.rows.keys().chain(theirs.rows.keys()).collect();
+    let believed = theirs.rows.keys().filter(|key| !theirs.left.contains(*key));
+    let keys: BTreeSet<&Key> = mine.rows.keys().chain(believed).collect();
     keys.into_iter()
         .map(|key| {
-            let (here, there) = (mine.rows.get(key), theirs.rows.get(key));
+            let (here, there) = (mine.row(key), theirs.row(key));
             let says = Standing::of_says(here, there);
             // Where a thing sits is settled apart from what it says only
             // when both sides have it. Otherwise it goes with what it says:
@@ -252,10 +270,12 @@ pub(super) fn join(store: &Store, path: &str, device: &Device, now: &str) -> Res
         let taken = apply::store(tx, &decisions, &held, &mine, &theirs, changes)?;
         stamp(tx, &copy, now)?;
 
-        // This Mac is ahead when it records anything the file does not:
-        // a row the file lacks, or one that differs from the file's.
-        let recorded = rows(tx)?;
-        let ahead = recorded.iter().any(|(key, row)| theirs.rows.get(key).is_none_or(|theirs| !row.agrees(theirs)));
+        // This Mac is ahead when it holds something the file lacks: a thing
+        // the file has no row for, or a change the file's row has not seen.
+        // A thing the join could not take does not make it so. There the
+        // file is the one ahead, and a file made here would have nothing to
+        // tell it: two Macs would write back and forth for ever.
+        let ahead = rows(tx)?.iter().any(|(key, row)| theirs.rows.get(key).is_none_or(|file| row.beyond(file)));
         Ok(JoinReport { taken, deleted: 0, kept_twice: Vec::new(), ahead })
     });
     joined.map_err(|error| match error {
@@ -271,8 +291,8 @@ pub(super) fn join(store: &Store, path: &str, device: &Device, now: &str) -> Res
 }
 
 /// Decide, and read from the file whatever is to be taken, checking each
-/// thing against its row as it is read. What the file does not account for
-/// is left out of `theirs`, and the deciding is done again without it,
+/// thing against its row as it is read. The row of what the file does not
+/// account for is left out, and the deciding is done again without it,
 /// until every thing to be taken can be.
 fn plan(mine: &Side, theirs: &mut Side, file: &Connection) -> (Vec<Decision>, HashMap<Key, Held>) {
     let mut held: HashMap<Key, Held> = HashMap::new();
@@ -306,10 +326,10 @@ fn plan(mine: &Side, theirs: &mut Side, file: &Connection) -> (Vec<Decision>, Ha
         if left.is_empty() {
             return (decisions, held);
         }
-        for key in left {
-            theirs.rows.remove(&key);
-            held.remove(&key);
+        for key in &left {
+            held.remove(key);
         }
+        theirs.left.extend(left);
     }
 }
 
@@ -398,7 +418,7 @@ mod tests {
     fn side(row: Option<Row>, time: &str) -> Side {
         let key = (Kind::Note, "garden".to_string());
         let times = row.iter().filter(|row| !row.gone).map(|_| (key.clone(), time.to_string())).collect();
-        Side { rows: row.into_iter().map(|row| (key.clone(), row)).collect(), times }
+        Side { rows: row.into_iter().map(|row| (key.clone(), row)).collect(), times, left: HashSet::new() }
     }
 
     /// The one decision made about a thing that stands so on each side,
@@ -474,6 +494,28 @@ mod tests {
         file.sits = part(r#"{"a":2,"c":1}"#, Some("moved elsewhere"));
         let decision = decided(Some(moved), Some(file));
         assert_eq!((decision.says, decision.sits), (Verdict::Take, Verdict::Unsettled));
+    }
+
+    #[test]
+    fn a_row_is_beyond_the_files_only_by_what_the_file_has_not_seen() {
+        let row = |says: &str, sits: &str| Row { sits: part(sits, Some("h")), ..there(says, "h") };
+        let mark = |says: &str| Row { gone: true, says: part(says, None), sits: part(r#"{"a":1}"#, None) };
+        let file = row(r#"{"a":2}"#, r#"{"a":1}"#);
+
+        assert!(!file.beyond(&file));
+        assert!(!row(r#"{"a":1}"#, r#"{"a":1}"#).beyond(&file), "the file has seen more, and this row nothing else");
+        assert!(row(r#"{"a":3}"#, r#"{"a":1}"#).beyond(&file), "ahead in what it says");
+        assert!(row(r#"{"a":1}"#, r#"{"a":1,"b":1}"#).beyond(&file), "behind in one part and ahead in the other");
+        assert!(row(r#"{"a":1,"b":1}"#, r#"{"a":1}"#).beyond(&file), "apart");
+        assert!(mark(r#"{"a":3}"#).beyond(&file), "a delete the file has not seen");
+        assert!(!file.beyond(&mark(r#"{"a":3}"#)), "a mark that has seen all of it");
+        assert!(!mark(r#"{"a":3}"#).beyond(&mark(r#"{"a":4}"#)));
+
+        // What should never happen counts as a change the file has not
+        // seen: the same counts over another hash, or over one mark.
+        assert!(there(r#"{"a":2}"#, "i").beyond(&there(r#"{"a":2}"#, "h")));
+        assert!(mark(r#"{"a":2}"#).beyond(&file));
+        assert!(file.beyond(&mark(r#"{"a":2}"#)));
     }
 
     #[test]

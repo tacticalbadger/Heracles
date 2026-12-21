@@ -46,7 +46,9 @@ pub struct JoinReport {
     pub deleted: u32,
     /// The ids of the copies made of versions that were kept twice.
     pub kept_twice: Vec<String>,
-    /// True if this library now holds something the file does not, so that
-    /// a file made from it would tell the folder something new.
+    /// True if this library now holds something the file lacks: a thing the
+    /// file has never heard of, or a change the file has not seen. A file
+    /// made from it would then tell the folder something new. A thing the
+    /// file has more of, and that could not be taken, does not make it true.
     pub ahead: bool,
 }

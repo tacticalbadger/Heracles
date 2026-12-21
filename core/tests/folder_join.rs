@@ -702,15 +702,55 @@ fn a_thing_the_file_does_not_account_for_is_left_for_the_next_file() {
         assert_eq!(kitchen.store.get_note(id).unwrap(), None, "{id} is not taken");
     }
     assert_eq!(recorded(&kitchen, &[&uncounted.id, &miscounted.id, &inside.id, &garbled.id, phantom]), 0);
-    // A row with no page behind it is no page: Kitchen keeps its own, and
-    // holds what the file does not.
+    // A row with no page behind it is no page to take, and Kitchen keeps
+    // its own. Kitchen has seen nothing that the file's rows have not, so
+    // none of this makes it ahead.
     assert_eq!(text_of(&kitchen.store, &compost.id), "Turn it in March");
-    assert!(report.ahead, "{report:?}");
+    assert!(!report.ahead, "{report:?}");
 
     // The next file accounts for them all, and they are taken from it.
     let next = join(&kitchen, &whole).unwrap();
     assert_eq!((next.taken, next.ahead), (4, false), "{next:?}");
     assert_eq!(recorded(&kitchen, &[phantom]), 0);
+    same(&study, &kitchen);
+}
+
+#[test]
+fn a_thing_that_cannot_be_taken_does_not_make_the_mac_that_left_it_ahead() {
+    let (study, kitchen) = two_macs();
+    let garden = page(&study.store, "Garden plan", "Beans by the wall");
+    give(&study, &kitchen);
+    study.store.save_document(&garden.id, &paragraph("Peas by the wall"), None).unwrap();
+    let whole = file_of(&study);
+    let altered = copy_of(&study, &whole);
+    {
+        let connection = Connection::open(&altered).unwrap();
+        let changed = connection
+            .execute("UPDATE folder_things SET says_hash = ?2 WHERE id = ?1", params![garden.id, "0".repeat(64)])
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+
+    // The file has seen more of the page than Kitchen has, and Kitchen
+    // cannot take it. Kitchen has nothing of its own to give in its place,
+    // so it is not ahead, however often the file comes.
+    for _ in 0..2 {
+        let report = join(&kitchen, &altered).unwrap();
+        assert_eq!((report.taken, report.ahead), (0, false), "{report:?}");
+        assert_eq!(text_of(&kitchen.store, &garden.id), "Beans by the wall");
+    }
+
+    // A file Kitchen made now would give Study nothing. Study is ahead of
+    // it by its own edit, as it was before, and by nothing else.
+    let back = give(&kitchen, &study);
+    assert_eq!(back.taken, 0, "{back:?}");
+    assert!(back.ahead, "Study holds the edit, which Kitchen's file lacks: {back:?}");
+    assert_eq!(text_of(&study.store, &garden.id), "Peas by the wall");
+
+    // Study's true file accounts for the page, and Kitchen takes it.
+    let next = join(&kitchen, &whole).unwrap();
+    assert_eq!((next.taken, next.ahead), (1, false), "{next:?}");
+    assert_eq!(text_of(&kitchen.store, &garden.id), "Peas by the wall");
     same(&study, &kitchen);
 }
 
@@ -738,6 +778,7 @@ fn a_document_that_cannot_be_read_is_left_for_the_next_file() {
     assert_eq!(report.taken, 1, "the page that can be read, and it alone: {report:?}");
     assert_eq!(text_of(&kitchen.store, &shed.id), "Twine and canes");
     assert_eq!(text_of(&kitchen.store, &garden.id), "Beans by the wall", "Kitchen keeps what it had");
+    assert!(!report.ahead, "what Kitchen could not take is the file's to give again, not Kitchen's: {report:?}");
     assert_eq!(kitchen.store.get_note(&seeds.id).unwrap(), None);
     assert_eq!(recorded(&kitchen, &[&seeds.id]), 0);
 

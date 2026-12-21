@@ -5,10 +5,13 @@ mod counts;
 mod file;
 mod identity;
 mod join;
+mod library;
 mod parts;
 mod read;
 mod stamp;
 mod twice;
+mod place;
+mod carry;
 
 /// What the core's own tests reach from outside the crate. It is not part
 /// of the core's interface, and none of it crosses to Swift.
@@ -107,5 +110,93 @@ impl Store {
             let copy = identity::copy_id(tx, &device)?;
             stamp::stamp(tx, &copy, &now)
         })
+    }
+}
+
+// Files in the folder: the library file, and the pictures and PDFs.
+
+use crate::folder::{CarryReport, FileMark, Look};
+use std::path::Path;
+
+/// Look at the folder. `mark` is that of `library.heracles`, `None` if the
+/// folder has none. The file is copied to `private_dir` and looked at when
+/// `seen` is not its mark, or when `read_anyway`; a `library.heracles` that
+/// is not a file is unreadable, and is not copied. Every other `.heracles`
+/// file is a stray, always copied and looked at. The copies of an earlier
+/// look are removed first. A folder that is not there is an error.
+#[uniffi::export]
+pub fn folder_look(folder: String, private_dir: String, seen: Option<FileMark>, read_anyway: bool) -> Result<Look> {
+    place::look(Path::new(&folder), Path::new(&private_dir), seen, read_anyway)
+}
+
+/// Put the library file at `file` into the folder as `library.heracles`,
+/// if the folder's file is still the one `expect` marks (`None`: there is
+/// none). Otherwise nothing is moved, and `None` is returned. The file goes
+/// by a rename when it can, and else by a copy under a dotted name, synced
+/// and renamed, so the folder never holds half of it under its name.
+/// Returns the mark of the file now there.
+#[uniffi::export]
+pub fn folder_put(file: String, folder: String, copy_id: String, expect: Option<FileMark>) -> Result<Option<FileMark>> {
+    place::put(Path::new(&file), Path::new(&folder), &copy_id, expect, true)
+}
+
+/// `folder_put` by the copy it falls back on across two disks, for the
+/// core's tests.
+#[doc(hidden)]
+pub fn folder_put_copying(
+    file: String,
+    folder: String,
+    copy_id: String,
+    expect: Option<FileMark>,
+) -> Result<Option<FileMark>> {
+    place::put(Path::new(&file), Path::new(&folder), &copy_id, expect, false)
+}
+
+/// Remove this working copy's half-copied files from the folder, once they
+/// were last written an hour or more ago. Returns how many.
+#[uniffi::export]
+pub fn folder_sweep(folder: String, copy_id: String) -> Result<u32> {
+    place::sweep(Path::new(&folder), &copy_id)
+}
+
+/// Rename the folder's `library.heracles` to
+/// `library (unreadable <date>).heracles`, with ` 2`, ` 3`… before the
+/// extension if that name is taken. Returns the new name.
+#[uniffi::export]
+pub fn folder_set_aside(folder: String, date: String) -> Result<String> {
+    place::set_aside(Path::new(&folder), &date)
+}
+
+#[uniffi::export]
+impl Store {
+    /// Carry pictures and PDFs both ways: what a note here uses and the
+    /// folder lacks is copied in; what it uses and only the folder has is
+    /// copied here, if its bytes hash to its name; and a PDF this Mac has
+    /// let go of is removed from the folder, unless a note here shows it
+    /// again.
+    pub fn folder_carry(&self, folder: String) -> Result<CarryReport> {
+        carry::carry(self, Path::new(&folder))
+    }
+
+    /// "Add This Mac's Notes to It": take the library id of the library file
+    /// at `path`, a private copy of the folder's file that `folder_inspect`
+    /// calls good, and join it. The id this library had, if any, is
+    /// remembered among its former ids, and a file that carries it is still
+    /// joined. A file that cannot be joined leaves this library as it was.
+    pub fn folder_add_to(&self, path: String, device: Device) -> Result<JoinReport> {
+        library::add_to(self, &path, &device, &now())
+    }
+
+    /// The ids this library had before the one it has, oldest first.
+    pub fn folder_former_ids(&self) -> Result<Vec<String>> {
+        self.read(library::former_ids)
+    }
+
+    /// The private folder in the data directory where library files are
+    /// copied to and from the folder. Made if it is not there.
+    pub fn folder_private_dir(&self) -> Result<String> {
+        let private = self.data_dir().join("folder");
+        std::fs::create_dir_all(&private)?;
+        Ok(private.to_string_lossy().into_owned())
     }
 }

@@ -628,6 +628,10 @@ fn a_pdf_deleted_elsewhere_lets_go_of_its_file() {
     assert_eq!(report.deleted, 1, "{report:?}");
     assert_eq!(kitchen.store.get_note(&timetable.id).unwrap(), None);
     assert_eq!(files(&kitchen), 0, "the file's record goes with the last note that showed it");
+    let let_go: i64 = raw(&kitchen)
+        .query_row("SELECT count(*) FROM folder_let_go WHERE hash = ?1", [&hash], |row| row.get(0))
+        .unwrap();
+    assert_eq!(let_go, 1, "Kitchen has let go of the file, and will take it out of the folder");
     settle(&[&study, &kitchen]);
     same(&study, &kitchen);
 }

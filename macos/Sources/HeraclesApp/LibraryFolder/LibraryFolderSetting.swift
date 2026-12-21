@@ -1,0 +1,57 @@
+import Foundation
+
+/// The folder chosen for the library, kept in the preferences it is given.
+/// The choice belongs to this Mac, not to the library. It is kept as a
+/// bookmark, which follows the folder if it is renamed or moved, with the
+/// path beside it.
+struct LibraryFolderSetting {
+    static let bookmarkKey = "libraryFolderBookmark"
+    static let pathKey = "libraryFolderPath"
+
+    let defaults: UserDefaults
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    /// The folder, or nil if none was chosen. A folder that cannot be found
+    /// is still named, by its path: the round says it cannot be reached.
+    var folder: URL? {
+        get {
+            if let bookmark = defaults.data(forKey: Self.bookmarkKey) {
+                var stale = false
+                if let found = try? URL(
+                    resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+                {
+                    // A bookmark to a folder that was renamed or moved
+                    // still finds it, and says it is stale: it is made
+                    // again, with the path, where the folder now is.
+                    if stale { remember(found) }
+                    return found
+                }
+            }
+            guard let path = defaults.string(forKey: Self.pathKey), !path.isEmpty else { return nil }
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        nonmutating set {
+            guard let newValue else {
+                defaults.removeObject(forKey: Self.bookmarkKey)
+                defaults.removeObject(forKey: Self.pathKey)
+                return
+            }
+            remember(newValue)
+        }
+    }
+
+    /// Keep the folder's bookmark and its path. A folder that cannot be
+    /// bookmarked is kept by its path alone.
+    private func remember(_ folder: URL) {
+        // The app is not sandboxed, so the bookmark needs no options.
+        if let bookmark = try? folder.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+            defaults.set(bookmark, forKey: Self.bookmarkKey)
+        } else {
+            defaults.removeObject(forKey: Self.bookmarkKey)
+        }
+        defaults.set(folder.path, forKey: Self.pathKey)
+    }
+}

@@ -55,3 +55,59 @@ pub struct JoinReport {
     /// file has more of, and that could not be taken, does not make it true.
     pub ahead: bool,
 }
+
+/// What a file in the folder looks like from outside, without opening it:
+/// enough to tell that it was replaced. Two marks are the same file only
+/// when all three agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FileMark {
+    pub size: u64,
+    /// When it was last written, in nanoseconds since 1970.
+    pub modified: i64,
+    /// The file's number on its disk. 0 where the system gives none.
+    pub number: u64,
+}
+
+/// A library file in the folder beside the main one, as a service leaves
+/// one when two Macs wrote at once.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Stray {
+    /// Its name in the folder.
+    pub name: String,
+    /// The private copy made of it.
+    pub copy: String,
+    /// What that copy was found to be.
+    pub file: LibraryFile,
+}
+
+/// What a look at the folder found.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Look {
+    /// The mark of `library.heracles`, or `None` if the folder has none.
+    pub mark: Option<FileMark>,
+    /// The private copy made of it this time, or `None` if it was not read.
+    pub copy: Option<String>,
+    /// What that copy was found to be. Unreadable, with no copy, when
+    /// `library.heracles` is not a file.
+    pub file: Option<LibraryFile>,
+    /// Every other `*.heracles` file in the folder, copied and looked at.
+    pub strays: Vec<Stray>,
+    /// True if the folder holds something that is not Heracles's: anything
+    /// but a `.heracles` file, `images`, `files`, or a name that begins
+    /// with a dot.
+    pub others: bool,
+}
+
+/// What carrying pictures and PDFs between this Mac and the folder did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct CarryReport {
+    /// How many files were copied into the folder.
+    pub put_in: u32,
+    /// The hashes of the files copied from the folder, that this Mac has now.
+    pub brought: Vec<String>,
+    /// How many files a note here uses that neither this Mac nor the folder
+    /// has whole.
+    pub waiting: u32,
+    /// How many PDFs let go of here were removed from the folder.
+    pub removed: u32,
+}

@@ -8,6 +8,7 @@ mod join;
 mod parts;
 mod read;
 mod stamp;
+mod twice;
 
 /// What the core's own tests reach from outside the crate. It is not part
 /// of the core's interface, and none of it crosses to Swift.

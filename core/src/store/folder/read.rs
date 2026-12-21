@@ -8,34 +8,61 @@ use super::apply::table;
 use super::counts::Counts;
 use super::gone::{self, Gone};
 use super::identity::board_id;
-use super::join::{Decision, Key, Part, Row, Side, Verdict, decide};
+use super::join::{Decision, Key, Part, Row, Side, decide};
 use super::parts::{self, Kind, Times};
+use super::twice;
 use crate::doc::Document;
 use crate::error::{CoreError, Result};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Decide, settle what is gone against there, and read from the file
-/// whatever is to be taken, a thing brought back included, checking each
-/// thing against its row as it is read. What cannot be taken is left for
-/// the next file, and the deciding is done again without it, until every
-/// thing to be taken can be.
+/// What a join is to do, decided before anything is stored.
+pub(super) struct Plan {
+    pub(super) decisions: Vec<Decision>,
+    /// What is to be taken from the file, by thing.
+    pub(super) held: HashMap<Key, Held>,
+    /// The losing version of each thing kept twice, this Mac's or the
+    /// file's, read before anything is stored.
+    pub(super) losing: HashMap<Key, Held>,
+    pub(super) gone: Gone,
+}
+
+/// Decide, see what is kept twice, settle what is gone against there, and
+/// read from the file whatever is to be taken, a thing brought back
+/// included, checking each thing against its row as it is read. What
+/// cannot be taken is left for the next file, and the deciding is done
+/// again without it, until every thing to be taken can be.
 ///
 /// Every round but the last leaves something that was not left before, so
 /// there are never more rounds than the file has rows, and one. A round
 /// that leaves nothing new, or one round too many, is a fault here, and
 /// fails the join: it must not go round for ever while it holds the store.
-pub(super) fn plan(
-    mine: &Side,
-    theirs: &mut Side,
-    file: &Connection,
-) -> Result<(Vec<Decision>, HashMap<Key, Held>, Gone)> {
+pub(super) fn plan(tx: &Connection, mine: &Side, theirs: &mut Side, file: &Connection) -> Result<Plan> {
     let mut held: HashMap<Key, Held> = HashMap::new();
     for _ in 0..theirs.rows.len() + 1 {
         let mut decisions = decide(mine, theirs);
-        let gone = gone::settle(mine, theirs, &mut decisions);
         let mut left: HashSet<Key> = HashSet::new();
+        // Two versions of what a thing says, apart: both are read, to see
+        // whether the one that loses is kept twice.
+        let mut losing: HashMap<Key, Held> = HashMap::new();
+        for decision in decisions.iter_mut().filter(|decision| twice::differs(decision, mine, theirs)) {
+            let key = decision.key();
+            let Some(file_version) = read(file, &key, &theirs.rows[&key]) else {
+                left.insert(key);
+                continue;
+            };
+            let own_version = self::held(tx, key.0, &key.1)?
+                .ok_or_else(|| CoreError::Join(format!("this Mac's {} {} cannot be read", key.0.as_str(), key.1)))?;
+            if !twice::due(key.0, &own_version, &file_version) {
+                continue;
+            }
+            decision.copy = twice::copy_of(decision, mine, theirs);
+            if decision.copy.is_some() {
+                losing.insert(key, if decision.says.takes() { own_version } else { file_version });
+            }
+        }
+        let gone = gone::settle(mine, theirs, &mut decisions);
         for decision in decisions.iter().filter(|decision| decision.takes()) {
             let key = decision.key();
             if held.contains_key(&key) {
@@ -61,7 +88,7 @@ pub(super) fn plan(
             }
         }
         if left.is_empty() {
-            return Ok((decisions, held, gone));
+            return Ok(Plan { decisions, held, losing, gone });
         }
         for key in &left {
             held.remove(key);
@@ -219,8 +246,8 @@ impl Held {
             Value::Text(id) => Some((kind, id.clone())),
             _ => None,
         };
-        let says = decision.says == Verdict::Take;
-        let sits = decision.sits == Verdict::Take;
+        let says = decision.says.takes();
+        let sits = decision.sits.takes();
         // By their places in `table`: a note's parent, the list of a column
         // or a task, a task's column and its parent task, a comment's task.
         let names = match decision.kind {
@@ -237,11 +264,11 @@ impl Held {
     }
 }
 
-/// Read a thing whole from a library file. `None` if the file does not
-/// hold it, or holds a document that cannot be read as one: what follows
-/// from a document cannot be worked out, so the thing is left for a file
-/// whose document can be read.
-fn held(file: &Connection, kind: Kind, id: &str) -> Result<Option<Held>> {
+/// Read a thing whole from a library file, or from this Mac's own database.
+/// `None` if the database does not hold it, or holds a document that cannot
+/// be read as one: what follows from a document cannot be worked out, so a
+/// thing of a file's is left for a file whose document can be read.
+pub(super) fn held(file: &Connection, kind: Kind, id: &str) -> Result<Option<Held>> {
     let table = table(kind);
     let parts: Vec<&str> = table.says.iter().chain(table.sits).copied().collect();
     let sql = format!("SELECT created_at, updated_at, {} FROM {} WHERE id = ?1", parts.join(", "), table.name);

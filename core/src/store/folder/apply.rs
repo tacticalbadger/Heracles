@@ -77,6 +77,9 @@ pub(super) fn store(
             if kept.own {
                 own.insert(key);
             }
+        } else if decision.apart() {
+            // Nothing of the file's is stored: only the counts are settled.
+            record(tx, decision, &theirs.rows[&key], mine.rows.get(&key), None)?;
         }
         // The two times of a thing both hold, whatever was taken of it.
         for (column, time) in [("created_at", &decision.earlier), ("updated_at", &decision.later)] {
@@ -130,7 +133,7 @@ pub(super) fn names(tx: &Connection, copies: &[(String, String)]) -> Result<()> 
 
 /// What storing a note's document came to.
 #[derive(Default)]
-struct Kept {
+pub(super) struct Kept {
     /// The revision a document was stored at, if one was.
     revision: Option<i64>,
     /// True if the file's note has no document and this Mac's keeps an
@@ -143,8 +146,8 @@ struct Kept {
 /// came to.
 fn thing(tx: &Connection, decision: &Decision, held: &Held, changes: &mut Changes) -> Result<Kept> {
     let table = table(decision.kind);
-    let says = decision.says == Verdict::Take;
-    let sits = decision.sits == Verdict::Take;
+    let says = decision.says.takes();
+    let sits = decision.sits.takes();
     let mut columns: Vec<&str> = vec!["id"];
     let mut values: Vec<Value> = vec![Value::Text(decision.id.clone())];
     if says {
@@ -181,7 +184,7 @@ fn thing(tx: &Connection, decision: &Decision, held: &Held, changes: &mut Change
 
 /// Store what a note says beside its row: the rows that make it what it
 /// is, and its document.
-fn note_says(tx: &Connection, id: &str, beside: &Beside, changes: &mut Changes) -> Result<Kept> {
+pub(super) fn note_says(tx: &Connection, id: &str, beside: &Beside, changes: &mut Changes) -> Result<Kept> {
     match &beside.shown {
         Some(shown) => {
             tx.execute(
@@ -274,6 +277,8 @@ fn follows(tx: &Connection, id: &str, pictures: &[(String, Option<Vec<Value>>)],
 
 /// Record what was taken as the file's row has it, so that the next stamp
 /// counts nothing: the counts, the hash and the time of each part taken.
+/// Of a part that was apart, the counts recorded are the greater of each,
+/// and the time the later; of one kept, nothing else changes.
 /// The last three columns are this working copy's own: the revision the
 /// note's document is at, and, when a document was stored, the revision it
 /// was stored at and the working copy it came from.
@@ -298,16 +303,30 @@ fn record(tx: &Connection, decision: &Decision, theirs: &Row, mine: Option<&Row>
             ],
         )?;
     } else {
-        for (part, taken) in [("says", decision.says), ("sits", decision.sits)] {
-            if taken != Verdict::Take {
-                continue;
-            }
-            let theirs = if part == "says" { &theirs.says } else { &theirs.sits };
+        for (part, verdict) in [("says", decision.says), ("sits", decision.sits)] {
+            let (theirs, mine) = match part {
+                "says" => (&theirs.says, mine.map(|mine| &mine.says)),
+                _ => (&theirs.sits, mine.map(|mine| &mine.sits)),
+            };
+            let greater = || mine.map_or_else(|| theirs.counts.clone(), |mine| mine.counts.greater(&theirs.counts));
+            let (counts, hash) = match verdict {
+                Verdict::Take => (theirs.written.clone(), theirs.hash.as_ref()),
+                Verdict::TakeLater => (greater().to_json(), theirs.hash.as_ref()),
+                Verdict::KeepLater => {
+                    let at = mine.map_or(&theirs.at, |mine| &mine.at).max(&theirs.at);
+                    let sql = format!(
+                        "UPDATE folder_things SET {part}_counts = ?3, {part}_at = ?4 WHERE kind = ?1 AND id = ?2"
+                    );
+                    tx.execute(&sql, params![kind, id, greater().to_json(), at])?;
+                    continue;
+                }
+                Verdict::Keep | Verdict::Unsettled => continue,
+            };
             let sql = format!(
                 "UPDATE folder_things SET {part}_counts = ?3, {part}_hash = ?4, {part}_at = ?5
                  WHERE kind = ?1 AND id = ?2"
             );
-            tx.execute(&sql, params![kind, id, theirs.written, theirs.hash, theirs.at])?;
+            tx.execute(&sql, params![kind, id, counts, hash, theirs.at])?;
         }
     }
 
@@ -363,10 +382,10 @@ fn announce(tx: &Connection, decision: &Decision, changes: &mut Changes) -> Resu
 /// has none.
 fn faithful(tx: &Connection, decision: &Decision, theirs: &Row, own: bool) -> Result<()> {
     let stored = parts::thing(tx, decision.kind, &decision.id)?;
-    let says = decision.says == Verdict::Take && !own;
+    let says = decision.says.takes() && !own;
     let agrees = stored.is_some_and(|stored| {
         (!says || theirs.says.hash.as_deref() == Some(stored.says.as_str()))
-            && (decision.sits != Verdict::Take || theirs.sits.hash.as_deref() == Some(stored.sits.as_str()))
+            && (!decision.sits.takes() || theirs.sits.hash.as_deref() == Some(stored.sits.as_str()))
     });
     if agrees {
         return Ok(());
@@ -405,6 +424,7 @@ mod tests {
             sits: Verdict::Take,
             earlier: None,
             later: None,
+            copy: None,
         };
         let says_only = Decision { sits: Verdict::Keep, ..whole.clone() };
         let nowhere = Decision { id: "no such note".to_string(), ..whole.clone() };

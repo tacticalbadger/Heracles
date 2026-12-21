@@ -45,7 +45,6 @@ pub(super) fn fresh_copy_id(tx: &Connection, device: &Device) -> Result<String> 
 /// The id a thing derives from what it is made of, the same on every Mac:
 /// the first 16 bytes of the SHA-256 of the tag and the two parts, with a
 /// 0x1F between them, written as a uuid.
-#[allow(dead_code)] // The join and kept-twice tasks use it.
 pub(super) fn derived_id(tag: &str, a: &str, b: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(tag.as_bytes());

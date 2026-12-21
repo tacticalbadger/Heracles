@@ -11,8 +11,8 @@ use super::apply;
 use super::counts::{Counts, Order};
 use super::file::inspect;
 use super::identity;
-use super::parts::Kind;
-use super::read::{plan, rows, times};
+use super::parts::{Kind, Times};
+use super::read::{copies, plan, rows, times};
 use super::stamp::stamp;
 use crate::error::{CoreError, Result};
 use crate::folder::{Device, JoinReport, LibraryFileState};
@@ -64,14 +64,16 @@ impl Row {
 
 /// One side of a join: this Mac's library, or the file's.
 pub(super) struct Side {
-    /// What it records of every thing it has heard of.
+    /// What it records of every thing it has heard of. Of a file, these
+    /// are its rows but for those the file itself contradicts.
     pub rows: BTreeMap<Key, Row>,
-    /// When each thing it holds was last changed, as the thing's own row
-    /// has it.
-    pub times: HashMap<Key, String>,
-    /// The file's rows the join does not go by, because the file does not
-    /// account for what they record. Nothing is decided from them. They
-    /// still say what the file has heard of.
+    /// When each thing it holds was made and last changed, as the thing's
+    /// own row has it.
+    pub times: HashMap<Key, Times>,
+    /// The things of a file that this join leaves for the next file: what
+    /// the file does not account for, and what could not be taken. Nothing
+    /// is decided from them. A row among `rows` that is left still says
+    /// what the file has heard of.
     pub(super) left: HashSet<Key>,
 }
 
@@ -82,16 +84,35 @@ impl Side {
         Ok(Side { rows: rows(tx)?, times: times(tx)?, left: HashSet::new() })
     }
 
-    /// The file's side, as far as the file accounts for it. A thing with no
-    /// row is never looked at, since only rows are compared. A row with
-    /// neither a thing nor a gone mark, and a mark against a thing that is
-    /// there, record what the file does not hold, and are left out.
+    /// The file's side, as far as the file accounts for it.
+    ///
+    /// A thing with no row is left: only rows are compared. And a file may
+    /// contradict itself, with a row that is not gone for a thing it does
+    /// not hold, or a gone mark against a thing it still holds. It then
+    /// counts as not having the thing at all. The row is dropped, so that
+    /// nothing is decided from it and nothing is compared with it: a mark
+    /// the file itself contradicts can never delete anything.
     fn of_file(file: &Connection) -> Result<Side> {
         let times = times(file)?;
-        let rows = rows(file)?;
-        let unheld = rows.iter().filter(|(key, row)| row.gone == times.contains_key(*key));
-        let left = unheld.map(|(key, _)| key.clone()).collect();
+        let mut rows = rows(file)?;
+        let mut left: HashSet<Key> = HashSet::new();
+        rows.retain(|key, row| {
+            let contradicted = row.gone == times.contains_key(key);
+            if contradicted {
+                left.insert(key.clone());
+            }
+            !contradicted
+        });
+        left.extend(times.keys().filter(|key| !rows.contains_key(*key)).cloned());
         Ok(Side { rows, times, left })
+    }
+
+    /// Leave things of a file for the next file. False if every one of
+    /// them was left already, so that nothing has changed.
+    pub(super) fn leave(&mut self, keys: HashSet<Key>) -> bool {
+        let known = self.left.len();
+        self.left.extend(keys);
+        self.left.len() > known
     }
 
     /// What the side records of a thing, if the join goes by it.
@@ -203,10 +224,15 @@ pub(super) struct Decision {
     pub says: Verdict,
     /// What is done about where it sits.
     pub sits: Verdict,
+    /// The time the file's row was made, when both hold the thing and the
+    /// file's time is the earlier. A thing's two times are part of neither
+    /// of its parts, and are settled whatever is done about those: of the
+    /// times of making the earlier is kept, so that two Macs that each
+    /// made the same thing end with one time and do not swap theirs.
+    pub earlier: Option<String>,
     /// The time the file's row was last changed, when both hold the thing
-    /// and the file's time is the later. It is kept here too, whatever is
-    /// done about the parts: the time is part of neither, and the later of
-    /// the two travels.
+    /// and the file's time is the later. Of the times of last change the
+    /// later is kept.
     pub later: Option<String>,
 }
 
@@ -235,12 +261,11 @@ pub(super) fn decide(mine: &Side, theirs: &Side) -> Vec<Decision> {
             // a thing is taken whole, or not at all.
             let both = here.zip(there).filter(|(here, there)| !here.gone && !there.gone);
             let sits = both.map_or(says, |(here, there)| Standing::of_part(&here.sits, &there.sits));
-            let later = both.and_then(|_| {
-                let (ours, file) = (mine.times.get(key)?, theirs.times.get(key)?);
-                (file > ours).then(|| file.clone())
-            });
+            let times = both.and_then(|_| mine.times.get(key).zip(theirs.times.get(key)));
+            let earlier = times.filter(|(ours, file)| file.made < ours.made).map(|(_, file)| file.made.clone());
+            let later = times.filter(|(ours, file)| file.changed > ours.changed).map(|(_, file)| file.changed.clone());
             let (says, sits) = (says.verdict(), sits.verdict());
-            Decision { kind: key.0, id: key.1.clone(), here: mine.holds(key), says, sits, later }
+            Decision { kind: key.0, id: key.1.clone(), here: mine.holds(key), says, sits, earlier, later }
         })
         .collect()
 }
@@ -267,17 +292,20 @@ pub(super) fn join(store: &Store, path: &str, device: &Device, now: &str) -> Res
 
         let mine = Side::ours(tx)?;
         let mut theirs = Side::of_file(&file)?;
-        let (decisions, held) = plan(&mine, &mut theirs, &file);
+        let (decisions, held) = plan(&mine, &mut theirs, &file)?;
         let taken = apply::store(tx, &decisions, &held, &mine, &theirs, changes)?;
+        apply::names(tx, &copies(&file)?)?;
         stamp(tx, &copy, now)?;
 
         // This Mac is ahead when it holds something the file lacks: a thing
         // the file has no row for, or a change the file's row has not seen.
-        // A thing the join could not take does not make it so. There the
-        // file is the one ahead, and a file made here would have nothing to
-        // tell it: two Macs would write back and forth for ever.
+        // A row the file contradicts is no row. A thing the join could not
+        // take does not make this Mac ahead: its row is compared as it is,
+        // the file is the one ahead there, and a file made here would have
+        // nothing to tell it. Two Macs would write back and forth for ever.
         let ahead = rows(tx)?.iter().any(|(key, row)| theirs.rows.get(key).is_none_or(|file| row.beyond(file)));
-        Ok(JoinReport { taken, deleted: 0, kept_twice: Vec::new(), ahead })
+        let left = u32::try_from(theirs.left.len()).unwrap_or(u32::MAX);
+        Ok(JoinReport { taken, deleted: 0, kept_twice: Vec::new(), left, ahead })
     });
     joined.map_err(|error| match error {
         // A rule of the database that the join would have broken. The write
@@ -294,6 +322,7 @@ pub(super) fn join(store: &Store, path: &str, device: &Device, now: &str) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::NewNote;
 
     fn part(counts: &str, hash: Option<&str>) -> Part {
         Part {
@@ -316,9 +345,16 @@ mod tests {
     const TEN: &str = "2026-12-21T10:00:00.000Z";
     const ELEVEN: &str = "2026-12-21T11:00:00.000Z";
 
-    fn side(row: Option<Row>, time: &str) -> Side {
+    /// A side that has this row for one thing, last changed at `changed`.
+    fn side(row: Option<Row>, changed: &str) -> Side {
+        made(row, TEN, changed)
+    }
+
+    /// A side that has this row for one thing, made and last changed then.
+    fn made(row: Option<Row>, made: &str, changed: &str) -> Side {
         let key = (Kind::Note, "garden".to_string());
-        let times = row.iter().filter(|row| !row.gone).map(|_| (key.clone(), time.to_string())).collect();
+        let times = Times { made: made.to_string(), changed: changed.to_string() };
+        let times = row.iter().filter(|row| !row.gone).map(|_| (key.clone(), times.clone())).collect();
         Side { rows: row.into_iter().map(|row| (key.clone(), row)).collect(), times, left: HashSet::new() }
     }
 
@@ -435,5 +471,81 @@ mod tests {
         assert_eq!(apart.later.as_deref(), Some(ELEVEN));
         assert_eq!(decided(None, row()).later, None);
         assert_eq!(decided(Some(there(r#"{"a":1}"#, "h")), Some(gone(r#"{"a":2}"#))).later, None);
+    }
+
+    #[test]
+    fn the_earlier_time_of_making_is_the_one_kept() {
+        let row = || Some(there(r#"{"a":1}"#, "h"));
+        let earlier =
+            |ours: &str, file: &str| decide(&made(row(), ours, ELEVEN), &made(row(), file, ELEVEN)).remove(0).earlier;
+
+        assert_eq!(earlier(ELEVEN, TEN).as_deref(), Some(TEN));
+        assert_eq!(earlier(TEN, ELEVEN), None);
+        assert_eq!(earlier(TEN, TEN), None);
+        // A thing taken for the first time has the file's time and no other.
+        assert_eq!(decide(&made(None, ELEVEN, ELEVEN), &made(row(), TEN, ELEVEN)).remove(0).earlier, None);
+    }
+
+    #[test]
+    fn a_file_that_contradicts_itself_counts_as_not_having_the_thing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let page = |title: &str| {
+            store.create_note(NewNote { title: Some(title.to_string()), ..NewNote::default() }).unwrap().id
+        };
+        let (sound, marked, uncounted) = (page("Garden plan"), page("Seed list"), page("Frost dates"));
+        let key = |id: &str| (Kind::Note, id.to_string());
+
+        let side = store
+            .read(|file| {
+                let record = |id: &str, gone: bool| {
+                    file.execute(
+                        "INSERT INTO folder_things (kind, id, gone, says_counts, says_hash, says_at,
+                                                    sits_counts, sits_hash, sits_at)
+                         VALUES ('note', ?1, ?2, '{\"a\":1}', ?3, ?4, '{\"a\":1}', ?3, ?4)",
+                        rusqlite::params![id, gone, (!gone).then_some("h"), TEN],
+                    )
+                };
+                record(&sound, false)?; // A thing, and its row.
+                record("deleted", true)?; // A mark, and no thing: as it should be.
+                record("phantom", false)?; // A row that is not gone, and no thing.
+                record(&marked, true)?; // A mark against a thing that is there.
+                Side::of_file(file)
+            })
+            .unwrap();
+
+        assert!(side.row(&key(&sound)).is_some() && side.holds(&key(&sound)));
+        assert!(side.row(&key("deleted")).is_some_and(|row| row.gone) && !side.holds(&key("deleted")));
+        // The file counts as not having these, for deciding and for what
+        // this Mac's rows are compared with.
+        for id in ["phantom", marked.as_str()] {
+            assert!(side.row(&key(id)).is_none() && !side.holds(&key(id)), "{id}");
+            assert!(!side.rows.contains_key(&key(id)), "{id}");
+            assert!(side.left.contains(&key(id)), "{id}");
+        }
+        // A thing with no row is left too, and so is the notebook here.
+        assert!(side.left.contains(&key(&uncounted)) && side.row(&key(&uncounted)).is_none());
+        assert_eq!(side.left.len(), 4);
+
+        // A mark the file contradicts is nothing to decide from: a Mac
+        // that holds the thing keeps it, as a thing the file never heard of.
+        let mine = Side {
+            rows: [(key(&marked), there(r#"{"a":1}"#, "h"))].into(),
+            times: HashMap::new(),
+            left: HashSet::new(),
+        };
+        let decisions = decide(&mine, &side);
+        let kept = decisions.iter().find(|decision| decision.id == marked).expect("a decision for what is held");
+        assert_eq!((kept.here, kept.says, kept.sits), (true, Verdict::Keep, Verdict::Keep));
+    }
+
+    #[test]
+    fn leaving_out_what_is_left_already_changes_nothing() {
+        let key = |id: &str| (Kind::Note, id.to_string());
+        let mut side = side(None, TEN);
+        assert!(side.leave([key("garden")].into()));
+        assert!(side.leave([key("garden"), key("shed")].into()));
+        assert!(!side.leave([key("shed")].into()));
+        assert!(!side.leave(HashSet::new()));
     }
 }

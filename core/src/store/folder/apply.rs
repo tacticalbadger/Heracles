@@ -11,10 +11,11 @@ use super::counts::Counts;
 use super::join::{Decision, Key, Row, Side, Verdict};
 use super::parts::{self, Kind};
 use super::read::{Beside, Held, Written};
+use crate::doc::Document;
 use crate::error::{CoreError, Result};
 use rusqlite::types::Value;
 use rusqlite::{Connection, params, params_from_iter};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Where a kind of thing is stored: its table, and the columns of each of
 /// its two parts. What a note says has more to it than its row: its
@@ -65,38 +66,69 @@ pub(super) fn store(
     changes: &mut Changes,
 ) -> Result<u32> {
     let mut taken = 0;
+    // The notes that keep an empty document of this Mac's own.
+    let mut own: HashSet<Key> = HashSet::new();
     for decision in decisions {
         let key = decision.key();
         if decision.takes() {
-            let revision = thing(tx, decision, &held[&key], changes)?;
-            record(tx, decision, &theirs.rows[&key], mine.rows.get(&key), revision)?;
+            let kept = thing(tx, decision, &held[&key], changes)?;
+            record(tx, decision, &theirs.rows[&key], mine.rows.get(&key), kept.revision)?;
             taken += 1;
+            if kept.own {
+                own.insert(key);
+            }
         }
-        if let Some(later) = &decision.later {
-            let sql = format!("UPDATE {} SET updated_at = ?2 WHERE id = ?1", table(decision.kind).name);
-            tx.execute(&sql, params![decision.id, later])?;
+        // The two times of a thing both hold, whatever was taken of it.
+        for (column, time) in [("created_at", &decision.earlier), ("updated_at", &decision.later)] {
+            if let Some(time) = time {
+                let sql = format!("UPDATE {} SET {column} = ?2 WHERE id = ?1", table(decision.kind).name);
+                tx.execute(&sql, params![decision.id, time])?;
+            }
         }
     }
 
     // Once everything is in its place: say what changed, and check that
     // what was stored is what the file holds.
-    for decision in decisions.iter().filter(|decision| decision.takes() || decision.later.is_some()) {
+    let changed = |decision: &&Decision| decision.takes() || decision.earlier.is_some() || decision.later.is_some();
+    for decision in decisions.iter().filter(changed) {
         announce(tx, decision, changes)?;
     }
     for decision in decisions.iter().filter(|decision| decision.takes()) {
-        faithful(tx, decision, &theirs.rows[&decision.key()])?;
+        let key = decision.key();
+        faithful(tx, decision, &theirs.rows[&key], own.contains(&key))?;
     }
     Ok(taken)
 }
 
-/// Store what is taken of one thing. Returns the revision its document was
-/// stored at, if a document was stored.
-fn thing(tx: &Connection, decision: &Decision, held: &Held, changes: &mut Changes) -> Result<Option<i64>> {
+/// Record the names of the working copies a file names and this library
+/// has not heard of. A name is recorded once and never changed, so a copy
+/// this library has a name for keeps it, whatever the file calls it.
+pub(super) fn names(tx: &Connection, copies: &[(String, String)]) -> Result<()> {
+    for (id, name) in copies {
+        tx.execute("INSERT OR IGNORE INTO folder_copies (id, name) VALUES (?1, ?2)", params![id, name])?;
+    }
+    Ok(())
+}
+
+/// What storing a note's document came to.
+#[derive(Default)]
+struct Kept {
+    /// The revision a document was stored at, if one was.
+    revision: Option<i64>,
+    /// True if the file's note has no document and this Mac's keeps an
+    /// empty one. That is a change of this Mac's own, for the join's
+    /// closing stamp to count: the note does not say what the file's does.
+    own: bool,
+}
+
+/// Store what is taken of one thing, and say what storing its document
+/// came to.
+fn thing(tx: &Connection, decision: &Decision, held: &Held, changes: &mut Changes) -> Result<Kept> {
     let table = table(decision.kind);
     let says = decision.says == Verdict::Take;
     let sits = decision.sits == Verdict::Take;
-    let mut columns: Vec<&str> = Vec::new();
-    let mut values: Vec<Value> = vec![Value::Text(decision.id.clone()), Value::Text(held.created_at.clone())];
+    let mut columns: Vec<&str> = vec!["id"];
+    let mut values: Vec<Value> = vec![Value::Text(decision.id.clone())];
     if says {
         columns.extend(table.says);
         values.extend(held.says.iter().cloned());
@@ -106,32 +138,32 @@ fn thing(tx: &Connection, decision: &Decision, held: &Held, changes: &mut Change
         values.extend(held.sits.iter().cloned());
     }
 
-    if decision.here {
-        // The time it was made is the file's. The time it was last changed
-        // is the later of the two, which the decision carries.
-        let set: Vec<String> =
-            columns.iter().enumerate().map(|(index, column)| format!(", {column} = ?{}", index + 3)).collect();
-        let sql = format!("UPDATE {} SET created_at = ?2{} WHERE id = ?1", table.name, set.concat());
-        tx.execute(&sql, params_from_iter(values))?;
-    } else {
-        // A note's key is this database's own, and is given as it is stored.
-        values.push(Value::Text(held.updated_at.clone()));
+    if !decision.here {
+        // A thing taken for the first time comes with the file's two
+        // times. A note's key is this database's own, and is given as it
+        // is stored.
+        columns.extend(["created_at", "updated_at"]);
+        values.extend([Value::Text(held.created_at.clone()), Value::Text(held.updated_at.clone())]);
         let places: Vec<String> = (1..=values.len()).map(|place| format!("?{place}")).collect();
-        let named: String = columns.iter().map(|column| format!("{column}, ")).collect();
-        let sql =
-            format!("INSERT INTO {} (id, created_at, {named}updated_at) VALUES ({})", table.name, places.join(", "));
+        let sql = format!("INSERT INTO {} ({}) VALUES ({})", table.name, columns.join(", "), places.join(", "));
+        tx.execute(&sql, params_from_iter(values))?;
+    } else if columns.len() > 1 {
+        // The times of a thing both hold are the decision's to settle.
+        let set: Vec<String> =
+            columns.iter().enumerate().skip(1).map(|(index, column)| format!("{column} = ?{}", index + 1)).collect();
+        let sql = format!("UPDATE {} SET {} WHERE id = ?1", table.name, set.join(", "));
         tx.execute(&sql, params_from_iter(values))?;
     }
 
     match &held.beside {
         Some(beside) if says => note_says(tx, &decision.id, beside, changes),
-        _ => Ok(None),
+        _ => Ok(Kept::default()),
     }
 }
 
 /// Store what a note says beside its row: the rows that make it what it
 /// is, and its document.
-fn note_says(tx: &Connection, id: &str, beside: &Beside, changes: &mut Changes) -> Result<Option<i64>> {
+fn note_says(tx: &Connection, id: &str, beside: &Beside, changes: &mut Changes) -> Result<Kept> {
     match &beside.shown {
         Some(shown) => {
             tx.execute(
@@ -160,39 +192,45 @@ fn note_says(tx: &Connection, id: &str, beside: &Beside, changes: &mut Changes) 
 }
 
 /// Store a note's document as the file has it, unless that is what is
-/// stored already. Returns the revision it was stored at.
-fn document(tx: &Connection, id: &str, written: Option<&Written>, changes: &mut Changes) -> Result<Option<i64>> {
-    let content = written.map(|written| written.content.as_str());
+/// stored already.
+///
+/// A join never deletes a document. Where the file's note has none stored
+/// and this Mac's has one, deleting it would start the note's revisions
+/// again at numbers it has used, and no editor would see a later save as
+/// newer. This Mac's becomes the empty document instead, at its next
+/// revision. That is no longer what the file's note says, and is this
+/// Mac's own change.
+fn document(tx: &Connection, id: &str, written: Option<&Written>, changes: &mut Changes) -> Result<Kept> {
+    let empty = Document::empty();
+    let empty_content = empty.to_json();
+    let own = written.is_none();
+    let content = written.map_or(empty_content.as_str(), |written| written.content.as_str());
     let stored: Option<(i64, bool)> = query_optional(
         tx,
         "SELECT revision, content IS ?2 FROM documents WHERE note_id = ?1",
         params![id, content],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    match (written, stored) {
-        (None, None) | (Some(_), Some((_, true))) => Ok(None),
-        (Some(written), stored) => {
-            // This Mac's next revision for the note, never the file's: every
-            // window sees it as newer, and the next stamp reads it again.
-            let revision = stored.map_or(1, |(revision, _)| revision + 1);
-            tx.execute(
-                "INSERT INTO documents (note_id, content, revision) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(note_id) DO UPDATE SET content = excluded.content, revision = excluded.revision",
-                params![id, written.content, revision],
-            )?;
-            follows(tx, id, &written.pictures, &written.text)?;
-            changes.document(id, revision, None);
-            Ok(Some(revision))
-        }
-        (None, Some(_)) => {
-            // The file's note has no document stored, so this one has none.
-            // A note with none reads as an empty one at revision 0.
-            tx.execute("DELETE FROM documents WHERE note_id = ?1", [id])?;
-            follows(tx, id, &[], "")?;
-            changes.document(id, 0, None);
-            Ok(None)
-        }
+    // This Mac's next revision for the note, never the file's: every window
+    // sees it as newer, and the next stamp reads it again.
+    let revision = match stored {
+        // Neither has a document stored.
+        None if own => return Ok(Kept::default()),
+        Some((_, true)) => return Ok(Kept { revision: None, own }),
+        None => 1,
+        Some((revision, false)) => revision + 1,
+    };
+    tx.execute(
+        "INSERT INTO documents (note_id, content, revision) VALUES (?1, ?2, ?3)
+         ON CONFLICT(note_id) DO UPDATE SET content = excluded.content, revision = excluded.revision",
+        params![id, content, revision],
+    )?;
+    match written {
+        Some(written) => follows(tx, id, &written.pictures, &written.text)?,
+        None => follows(tx, id, &[], &empty.plain_text())?,
     }
+    changes.document(id, revision, None);
+    Ok(Kept { revision: Some(revision), own })
 }
 
 /// What follows from a note's document: which pictures it uses, each
@@ -299,10 +337,15 @@ fn announce(tx: &Connection, decision: &Decision, changes: &mut Changes) -> Resu
 /// and hashed as a stamp would, each part taken must hash to the file's
 /// row. Anything else would be counted by the next stamp as a change made
 /// here, and sent to every Mac as one. The join fails instead.
-fn faithful(tx: &Connection, decision: &Decision, theirs: &Row) -> Result<()> {
+///
+/// One thing is meant to be counted so, and what it says is not checked: a
+/// note that keeps an empty document of this Mac's `own` where the file's
+/// has none.
+fn faithful(tx: &Connection, decision: &Decision, theirs: &Row, own: bool) -> Result<()> {
     let stored = parts::thing(tx, decision.kind, &decision.id)?;
+    let says = decision.says == Verdict::Take && !own;
     let agrees = stored.is_some_and(|stored| {
-        (decision.says != Verdict::Take || theirs.says.hash.as_deref() == Some(stored.says.as_str()))
+        (!says || theirs.says.hash.as_deref() == Some(stored.says.as_str()))
             && (decision.sits != Verdict::Take || theirs.sits.hash.as_deref() == Some(stored.sits.as_str()))
     });
     if agrees {
@@ -340,6 +383,7 @@ mod tests {
             here: true,
             says: Verdict::Take,
             sits: Verdict::Take,
+            earlier: None,
             later: None,
         };
         let says_only = Decision { sits: Verdict::Keep, ..whole.clone() };
@@ -348,16 +392,20 @@ mod tests {
         store
             .read(|connection| {
                 let stored = parts::thing(connection, Kind::Note, &whole.id)?.expect("the page is there");
-                assert!(faithful(connection, &whole, &row(&stored.says, &stored.sits)).is_ok());
+                assert!(faithful(connection, &whole, &row(&stored.says, &stored.sits), false).is_ok());
                 // A part that was not taken is this Mac's own, and is not checked.
-                assert!(faithful(connection, &says_only, &row(&stored.says, "another hash")).is_ok());
-                for (decision, file) in [
-                    (&whole, row("another hash", &stored.sits)),
-                    (&whole, row(&stored.says, "another hash")),
-                    (&says_only, row("another hash", &stored.sits)),
-                    (&nowhere, row(&stored.says, &stored.sits)),
+                assert!(faithful(connection, &says_only, &row(&stored.says, "another hash"), false).is_ok());
+                // Nor is what a note says, when it keeps an empty document
+                // of this Mac's own. Where it sits is checked all the same.
+                assert!(faithful(connection, &whole, &row("another hash", &stored.sits), true).is_ok());
+                for (decision, file, own) in [
+                    (&whole, row("another hash", &stored.sits), false),
+                    (&whole, row(&stored.says, "another hash"), false),
+                    (&whole, row(&stored.says, "another hash"), true),
+                    (&says_only, row("another hash", &stored.sits), false),
+                    (&nowhere, row(&stored.says, &stored.sits), false),
                 ] {
-                    let refused = faithful(connection, decision, &file);
+                    let refused = faithful(connection, decision, &file, own);
                     assert!(matches!(refused, Err(CoreError::Join(_))), "{decision:?}: {refused:?}");
                 }
                 Ok(())

@@ -7,20 +7,25 @@ use super::super::query_optional;
 use super::apply::table;
 use super::counts::Counts;
 use super::join::{Decision, Key, Part, Row, Side, Verdict, decide};
-use super::parts::{self, Kind};
+use super::parts::{self, Kind, Times};
 use crate::doc::Document;
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Decide, and read from the file whatever is to be taken, checking each
-/// thing against its row as it is read. The row of what the file does not
-/// account for is left out, and the deciding is done again without it,
-/// until every thing to be taken can be.
-pub(super) fn plan(mine: &Side, theirs: &mut Side, file: &Connection) -> (Vec<Decision>, HashMap<Key, Held>) {
+/// thing against its row as it is read. What cannot be taken is left for
+/// the next file, and the deciding is done again without it, until every
+/// thing to be taken can be.
+///
+/// Every round but the last leaves something that was not left before, so
+/// there are never more rounds than the file has rows, and one. A round
+/// that leaves nothing new, or one round too many, is a fault here, and
+/// fails the join: it must not go round for ever while it holds the store.
+pub(super) fn plan(mine: &Side, theirs: &mut Side, file: &Connection) -> Result<(Vec<Decision>, HashMap<Key, Held>)> {
     let mut held: HashMap<Key, Held> = HashMap::new();
-    loop {
+    for _ in 0..theirs.rows.len() + 1 {
         let decisions = decide(mine, theirs);
         let mut left: HashSet<Key> = HashSet::new();
         for decision in decisions.iter().filter(|decision| decision.takes()) {
@@ -48,13 +53,16 @@ pub(super) fn plan(mine: &Side, theirs: &mut Side, file: &Connection) -> (Vec<De
             }
         }
         if left.is_empty() {
-            return (decisions, held);
+            return Ok((decisions, held));
         }
         for key in &left {
             held.remove(key);
         }
-        theirs.left.extend(left);
+        if !theirs.leave(left) {
+            break;
+        }
     }
+    Err(CoreError::Join("what to take from the file could not be settled".to_string()))
 }
 
 /// What the file holds of a thing, if it is what the file's row says it
@@ -109,9 +117,23 @@ fn row_of(row: &rusqlite::Row<'_>) -> Option<(Key, Row)> {
     (says.hash.is_none() == gone && sits.hash.is_none() == gone).then_some(((kind, id), Row { gone, says, sits }))
 }
 
-/// When each thing a database holds was last changed.
-pub(super) fn times(connection: &Connection) -> Result<HashMap<Key, String>> {
-    Ok(parts::listed(connection)?.into_iter().map(|(kind, id, changed)| ((kind, id), changed)).collect())
+/// When each thing a database holds was made and last changed.
+pub(super) fn times(connection: &Connection) -> Result<HashMap<Key, Times>> {
+    Ok(parts::listed(connection)?.into_iter().map(|(kind, id, times)| ((kind, id), times)).collect())
+}
+
+/// The names a library file has for working copies, by their ids. A row
+/// that is not two texts is passed over.
+pub(super) fn copies(file: &Connection) -> Result<Vec<(String, String)>> {
+    let mut statement = file.prepare("SELECT id, name FROM folder_copies")?;
+    let mut copies = Vec::new();
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        if let (Ok(id), Ok(name)) = (row.get::<_, String>(0), row.get::<_, String>(1)) {
+            copies.push((id, name));
+        }
+    }
+    Ok(copies)
 }
 
 /// A thing as a library file holds it, read whole before anything is

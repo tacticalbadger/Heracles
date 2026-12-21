@@ -33,7 +33,7 @@ pub fn folder_inspect(path: String) -> LibraryFile {
 impl Store {
     /// The library's id, or `None` until it is given a folder.
     pub fn folder_library_id(&self) -> Result<Option<String>> {
-        self.read(|connection| identity::library_id(connection))
+        self.read(identity::library_id)
     }
 
     /// Give the library an id if it has none, and return it. This working
@@ -54,7 +54,7 @@ impl Store {
 
     /// True if the library holds nothing but the notebook it was born with.
     pub fn folder_never_used(&self) -> Result<bool> {
-        self.read(|connection| identity::never_used(connection))
+        self.read(identity::never_used)
     }
 
     /// Count what changed since the last stamp, as this working copy's

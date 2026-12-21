@@ -89,19 +89,27 @@ pub(super) fn thing(connection: &Connection, kind: Kind, id: &str) -> Result<Opt
     Ok(found.into_iter().next())
 }
 
+/// When a thing's row was made, and when it was last changed. They travel
+/// with the thing, and are part of neither of its parts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Times {
+    pub made: String,
+    pub changed: String,
+}
+
 /// Every thing that travels in the database `connection` holds, by kind
-/// and id, with the time its row was last changed. Nothing is hashed and
-/// no document is read, so this is cheap where `things` is not. A row whose
-/// time is not text is left out: it is not a row a library writes.
-pub(super) fn listed(connection: &Connection) -> Result<Vec<(Kind, String, String)>> {
+/// and id, with the times of its row. Nothing is hashed and no document is
+/// read, so this is cheap where `things` is not. A row whose times are not
+/// text is left out: it is not a row a library writes.
+pub(super) fn listed(connection: &Connection) -> Result<Vec<(Kind, String, Times)>> {
     let board = board_id(connection)?;
     let tables = [
-        (Kind::Note, "SELECT id, updated_at FROM notes WHERE id IS NOT ?1"),
-        (Kind::Column, "SELECT id, updated_at FROM task_columns WHERE todo_list_id IS NOT ?1"),
-        (Kind::Task, "SELECT id, updated_at FROM tasks WHERE todo_list_id IS NOT ?1"),
+        (Kind::Note, "SELECT id, created_at, updated_at FROM notes WHERE id IS NOT ?1"),
+        (Kind::Column, "SELECT id, created_at, updated_at FROM task_columns WHERE todo_list_id IS NOT ?1"),
+        (Kind::Task, "SELECT id, created_at, updated_at FROM tasks WHERE todo_list_id IS NOT ?1"),
         (
             Kind::Comment,
-            "SELECT task_comments.id, task_comments.updated_at
+            "SELECT task_comments.id, task_comments.created_at, task_comments.updated_at
              FROM task_comments
              JOIN tasks ON tasks.id = task_comments.task_id
              WHERE tasks.todo_list_id IS NOT ?1",
@@ -112,8 +120,9 @@ pub(super) fn listed(connection: &Connection) -> Result<Vec<(Kind, String, Strin
         let mut statement = connection.prepare(sql)?;
         let mut rows = statement.query([&board])?;
         while let Some(row) = rows.next()? {
-            if let (Ok(id), Ok(changed)) = (row.get::<_, String>(0), row.get::<_, String>(1)) {
-                listed.push((kind, id, changed));
+            let text = |column: usize| row.get::<_, String>(column).ok();
+            if let (Some(id), Some(made), Some(changed)) = (text(0), text(1), text(2)) {
+                listed.push((kind, id, Times { made, changed }));
             }
         }
     }

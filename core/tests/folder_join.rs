@@ -98,6 +98,24 @@ fn database(mac: &Mac) -> Vec<u8> {
     std::fs::read(mac.dir.path().join(DATABASE_FILE)).unwrap()
 }
 
+/// Set one of a row's two times, by SQL.
+fn set_time(mac: &Mac, table: &str, column: &str, id: &str, time: &str) {
+    let changed =
+        raw(mac).execute(&format!("UPDATE {table} SET {column} = ?2 WHERE id = ?1"), params![id, time]).unwrap();
+    assert_eq!(changed, 1);
+}
+
+fn time_of(mac: &Mac, table: &str, column: &str, id: &str) -> String {
+    raw(mac).query_row(&format!("SELECT {column} FROM {table} WHERE id = ?1"), [id], |row| row.get(0)).unwrap()
+}
+
+/// The names a Mac has for working copies, by their ids.
+fn names(mac: &Mac) -> Vec<(String, String)> {
+    let connection = raw(mac);
+    let mut statement = connection.prepare("SELECT id, name FROM folder_copies ORDER BY id").unwrap();
+    statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+}
+
 /// A copy of a library file, for a test to alter by SQL.
 fn copy_of(mac: &Mac, file: &Path) -> PathBuf {
     let copy = mac.dir.path().join(format!("altered-{}.heracles", uuid::Uuid::new_v4()));
@@ -135,6 +153,7 @@ fn a_page_made_on_one_mac_appears_on_the_other() {
     assert_eq!(arrived, garden, "and every field of it");
     assert_eq!(text_of(&kitchen.store, &garden.id), "Beans by the wall");
     assert_eq!(report.taken, 1, "the page and nothing else: {report:?}");
+    assert_eq!((report.left, report.deleted), (0, 0), "{report:?}");
     same(&study, &kitchen);
 
     for words in ["beans", "garden"] {
@@ -424,12 +443,21 @@ fn what_is_taken_is_stored_byte_for_byte() {
         r#""type": "paragraph"}], "type": "doc" }"#
     );
     assert_ne!(Document::from_json(odd).unwrap().to_json(), odd, "this core would not write it so");
-    raw(&study)
+    let connection = raw(&study);
+    connection
         .execute(
             "UPDATE documents SET content = ?2, revision = revision + 1 WHERE note_id = ?1",
             params![garden.id, odd],
         )
         .unwrap();
+    // A core that stored this would have told its search index too.
+    connection
+        .execute(
+            "UPDATE notes_fts SET body = 'Peas by the wall' WHERE rowid = (SELECT key FROM notes WHERE id = ?1)",
+            [&garden.id],
+        )
+        .unwrap();
+    drop(connection);
     assert!(study.store.folder_stamp(study.device.clone()).unwrap());
 
     let first = give(&study, &kitchen);
@@ -447,27 +475,93 @@ fn what_is_taken_is_stored_byte_for_byte() {
 }
 
 #[test]
-fn a_note_with_no_document_in_the_file_has_none_here() {
+fn a_page_with_no_document_in_the_file_keeps_an_empty_one_here() {
     let (study, kitchen) = two_macs();
     let garden = page(&study.store, "Garden plan", "Beans by the wall");
     give(&study, &kitchen);
-    let documents = |mac: &Mac| -> i64 {
-        raw(mac).query_row("SELECT count(*) FROM documents WHERE note_id = ?1", [&garden.id], |row| row.get(0)).unwrap()
-    };
-    assert_eq!(documents(&kitchen), 1);
+    let before = revision(&kitchen, &garden.id);
+    // A file in which the page has no document stored at all, and has seen
+    // more than Kitchen has. No way of using the app makes one.
+    let file = file_of(&study);
+    {
+        let connection = Connection::open(&file).unwrap();
+        let changed = connection.execute("DELETE FROM documents WHERE note_id = ?1", [&garden.id]).unwrap();
+        assert_eq!(changed, 1);
+        let held = things(&connection).unwrap();
+        let thing = held.iter().find(|thing| thing.id == garden.id).unwrap();
+        let counts = format!(r#"{{"{}":2}}"#, copy_id(&study));
+        let changed = connection
+            .execute(
+                "UPDATE folder_things SET says_counts = ?2, says_hash = ?3 WHERE id = ?1",
+                params![garden.id, counts, thing.says],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+    let window = Arc::new(Window::default());
+    kitchen.store.subscribe(window.clone());
 
-    // No way of using the app does this. A file that says it is believed
-    // all the same: what a note says is what its file says, and no more.
-    raw(&study).execute("DELETE FROM documents WHERE note_id = ?1", [&garden.id]).unwrap();
-    let report = give(&study, &kitchen);
+    let report = join(&kitchen, &file).unwrap();
 
+    // Kitchen's document is not deleted: its revisions would begin again.
+    // It becomes the empty document, at Kitchen's next revision.
     assert_eq!(report.taken, 1, "{report:?}");
-    assert_eq!(documents(&kitchen), 0);
-    assert_eq!(text_of(&kitchen.store, &garden.id), "");
+    assert_eq!(stored(&kitchen, &garden.id), Document::empty().to_json());
+    assert_eq!(revision(&kitchen, &garden.id), before + 1);
+    assert!(window.heard().concat().contains(&Change::DocumentChanged {
+        note_id: garden.id.clone(),
+        revision: before + 1,
+        origin: None
+    }));
     assert!(kitchen.store.search_notes("beans", 10).unwrap().is_empty());
     assert_eq!(kitchen.store.search_notes("garden", 10).unwrap().len(), 1, "it is still found by its title");
-    assert!(!kitchen.store.folder_stamp(kitchen.device.clone()).unwrap());
+    let kept: (Option<i64>, Option<i64>, Option<String>) = raw(&kitchen)
+        .query_row(
+            "SELECT seen_revision, taken_revision, taken_from FROM folder_things WHERE kind = 'note' AND id = ?1",
+            [&garden.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, (Some(before + 1), Some(before + 1), Some(copy_id(&study))));
+    // The empty document is a change of Kitchen's own, which the file lacks.
+    assert!(report.ahead, "{report:?}");
+
+    settle(&[&study, &kitchen]);
     same(&study, &kitchen);
+    for mac in [&study, &kitchen] {
+        assert_eq!(stored(mac, &garden.id), Document::empty().to_json(), "{} has the row", mac.device.name);
+    }
+}
+
+#[test]
+fn a_join_takes_the_names_of_working_copies() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    adopt(&study, &kitchen);
+    let (of_study, of_kitchen) = (copy_id(&study), copy_id(&kitchen));
+    assert_eq!(names(&kitchen), [(of_kitchen.clone(), KITCHEN.to_string())]);
+
+    give(&study, &kitchen);
+
+    let mut both = vec![(of_study.clone(), STUDY.to_string()), (of_kitchen.clone(), KITCHEN.to_string())];
+    both.sort();
+    assert_eq!(names(&kitchen), both);
+
+    // A name is recorded once and never changed. A file that names Study
+    // otherwise changes neither Study's name for itself nor Kitchen's for it.
+    let naming_study_otherwise = |from: &Mac| {
+        let file = file_of(from);
+        let changed = Connection::open(&file)
+            .unwrap()
+            .execute("UPDATE folder_copies SET name = 'Loft iMac' WHERE id = ?1", [&of_study])
+            .unwrap();
+        assert_eq!(changed, 1);
+        file
+    };
+    join(&study, &naming_study_otherwise(&kitchen)).unwrap();
+    join(&kitchen, &naming_study_otherwise(&study)).unwrap();
+    assert_eq!(names(&study), both, "Study has Kitchen's name now, and its own as it was");
+    assert_eq!(names(&kitchen), both);
 }
 
 #[test]
@@ -702,15 +796,16 @@ fn a_thing_the_file_does_not_account_for_is_left_for_the_next_file() {
         assert_eq!(kitchen.store.get_note(id).unwrap(), None, "{id} is not taken");
     }
     assert_eq!(recorded(&kitchen, &[&uncounted.id, &miscounted.id, &inside.id, &garbled.id, phantom]), 0);
-    // A row with no page behind it is no page to take, and Kitchen keeps
-    // its own. Kitchen has seen nothing that the file's rows have not, so
-    // none of this makes it ahead.
+    assert_eq!(report.left, 6, "those four, the row with nothing behind it, and the page with only a row: {report:?}");
+    // A row with no page behind it is the file contradicting itself, and
+    // the file counts as not having the page. Kitchen keeps its own, and
+    // holds what the file does not.
     assert_eq!(text_of(&kitchen.store, &compost.id), "Turn it in March");
-    assert!(!report.ahead, "{report:?}");
+    assert!(report.ahead, "{report:?}");
 
     // The next file accounts for them all, and they are taken from it.
     let next = join(&kitchen, &whole).unwrap();
-    assert_eq!((next.taken, next.ahead), (4, false), "{next:?}");
+    assert_eq!((next.taken, next.left, next.ahead), (4, 0, false), "{next:?}");
     assert_eq!(recorded(&kitchen, &[phantom]), 0);
     same(&study, &kitchen);
 }
@@ -736,7 +831,7 @@ fn a_thing_that_cannot_be_taken_does_not_make_the_mac_that_left_it_ahead() {
     // so it is not ahead, however often the file comes.
     for _ in 0..2 {
         let report = join(&kitchen, &altered).unwrap();
-        assert_eq!((report.taken, report.ahead), (0, false), "{report:?}");
+        assert_eq!((report.taken, report.left, report.ahead), (0, 1, false), "{report:?}");
         assert_eq!(text_of(&kitchen.store, &garden.id), "Beans by the wall");
     }
 
@@ -749,7 +844,7 @@ fn a_thing_that_cannot_be_taken_does_not_make_the_mac_that_left_it_ahead() {
 
     // Study's true file accounts for the page, and Kitchen takes it.
     let next = join(&kitchen, &whole).unwrap();
-    assert_eq!((next.taken, next.ahead), (1, false), "{next:?}");
+    assert_eq!((next.taken, next.left, next.ahead), (1, 0, false), "{next:?}");
     assert_eq!(text_of(&kitchen.store, &garden.id), "Peas by the wall");
     same(&study, &kitchen);
 }
@@ -776,6 +871,7 @@ fn a_document_that_cannot_be_read_is_left_for_the_next_file() {
     let report = give(&study, &kitchen);
 
     assert_eq!(report.taken, 1, "the page that can be read, and it alone: {report:?}");
+    assert_eq!(report.left, 2, "the two whose documents cannot be read: {report:?}");
     assert_eq!(text_of(&kitchen.store, &shed.id), "Twine and canes");
     assert_eq!(text_of(&kitchen.store, &garden.id), "Beans by the wall", "Kitchen keeps what it had");
     assert!(!report.ahead, "what Kitchen could not take is the file's to give again, not Kitchen's: {report:?}");
@@ -786,7 +882,7 @@ fn a_document_that_cannot_be_read_is_left_for_the_next_file() {
     study.store.save_document(&garden.id, &paragraph("Peas by the wall"), None).unwrap();
     study.store.save_document(&seeds.id, &paragraph("Runner beans"), None).unwrap();
     let next = give(&study, &kitchen);
-    assert_eq!(next.taken, 2, "{next:?}");
+    assert_eq!((next.taken, next.left), (2, 0), "{next:?}");
     assert_eq!(text_of(&kitchen.store, &garden.id), "Peas by the wall");
     assert_eq!(text_of(&kitchen.store, &seeds.id), "Runner beans");
     same(&study, &kitchen);
@@ -890,14 +986,8 @@ fn times_of_last_change_end_the_same() {
     let column = study.store.list_columns(&trip.id).unwrap().remove(0);
     let ferry = card(&study.store, &trip, &column.id, "Book the ferry");
     settle(&[&study, &kitchen]);
-    let set = |mac: &Mac, table: &str, id: &str, time: &str| {
-        let changed =
-            raw(mac).execute(&format!("UPDATE {table} SET updated_at = ?2 WHERE id = ?1"), params![id, time]).unwrap();
-        assert_eq!(changed, 1);
-    };
-    let time = |mac: &Mac, table: &str, id: &str| -> String {
-        raw(mac).query_row(&format!("SELECT updated_at FROM {table} WHERE id = ?1"), [id], |row| row.get(0)).unwrap()
-    };
+    let set = |mac: &Mac, table: &str, id: &str, time: &str| set_time(mac, table, "updated_at", id, time);
+    let time = |mac: &Mac, table: &str, id: &str| time_of(mac, table, "updated_at", id);
 
     // The page is changed on both Macs, in different parts, Kitchen last.
     study.store.rename_note(&garden.id, "Allotment plan").unwrap();
@@ -920,6 +1010,43 @@ fn times_of_last_change_end_the_same() {
         assert_eq!(time(mac, "tasks", &ferry.id), "2026-12-22T12:00:00.000Z", "{name}");
         let note = mac.store.get_note(&garden.id).unwrap().unwrap();
         assert_eq!((note.title.as_str(), note.favorited), ("Allotment plan", true), "{name}");
+    }
+    same(&study, &kitchen);
+}
+
+#[test]
+fn times_of_creation_end_the_same() {
+    let (study, kitchen) = two_macs();
+    let garden = page(&study.store, "Garden plan", "Beans by the wall");
+    let shed = page(&study.store, "Shed", "Twine and canes");
+    let trip = note(&study.store, NoteKind::TodoList, "Trip", None);
+    let column = study.store.list_columns(&trip.id).unwrap().remove(0);
+    let ferry = card(&study.store, &trip, &column.id, "Book the ferry");
+    settle(&[&study, &kitchen]);
+    let set = |mac: &Mac, table: &str, id: &str, time: &str| set_time(mac, table, "created_at", id, time);
+    let time = |mac: &Mac, table: &str, id: &str| time_of(mac, table, "created_at", id);
+
+    // Each Mac has its own time for when a thing was made, as two Macs
+    // have that each made the same thing. The earlier is Study's for the
+    // page and the task, and Kitchen's for the other page.
+    set(&study, "notes", &garden.id, "2026-12-01T09:00:00.000Z");
+    set(&kitchen, "notes", &garden.id, "2026-12-02T09:00:00.000Z");
+    set(&study, "notes", &shed.id, "2026-12-04T09:00:00.000Z");
+    set(&kitchen, "notes", &shed.id, "2026-12-03T09:00:00.000Z");
+    set(&study, "tasks", &ferry.id, "2026-12-05T09:00:00.000Z");
+    set(&kitchen, "tasks", &ferry.id, "2026-12-06T09:00:00.000Z");
+    // A thing taken for the first time comes with the file's time.
+    let seeds = page(&study.store, "Seed list", "Runner beans");
+    set(&study, "notes", &seeds.id, "2026-12-07T09:00:00.000Z");
+
+    settle(&[&study, &kitchen]);
+
+    for mac in [&study, &kitchen] {
+        let name = &mac.device.name;
+        assert_eq!(time(mac, "notes", &garden.id), "2026-12-01T09:00:00.000Z", "{name}");
+        assert_eq!(time(mac, "notes", &shed.id), "2026-12-03T09:00:00.000Z", "{name}");
+        assert_eq!(time(mac, "tasks", &ferry.id), "2026-12-05T09:00:00.000Z", "{name}");
+        assert_eq!(time(mac, "notes", &seeds.id), "2026-12-07T09:00:00.000Z", "{name}");
     }
     same(&study, &kitchen);
 }

@@ -110,12 +110,16 @@ pub fn settle(macs: &[&Mac]) {
     panic!("after twelve rounds a Mac still holds what another's file lacks");
 }
 
-/// What travels, table by table: how many of its leading columns name a
-/// row, and the columns two Macs of one library must agree on. Left out are
+/// What two Macs of one library must agree on, table by table: how many of
+/// its leading columns name a row, and the columns compared. Left out are
 /// the GitHub board and all that is in it, a note's key and a document's
 /// revision, which are each Mac's own, and the three columns of
 /// `folder_things` that are a working copy's own bookkeeping.
-const TRAVELLING: [(&str, usize, &str); 10] = [
+///
+/// After what travels come what each Mac makes of it and must make the
+/// same: the records of the files and pictures its notes use, the search
+/// index, and the names of the working copies.
+const TRAVELLING: [(&str, usize, &str); 14] = [
     (
         "notes",
         1,
@@ -151,6 +155,16 @@ const TRAVELLING: [(&str, usize, &str); 10] = [
         2,
         "SELECT kind, id, gone, says_counts, says_hash, says_at, sits_counts, sits_hash, sits_at FROM folder_things",
     ),
+    ("files", 1, "SELECT hash, mime, byte_count FROM files WHERE hash IN (SELECT hash FROM note_files)"),
+    ("images", 1, "SELECT hash, mime, byte_count FROM images WHERE hash IN (SELECT hash FROM document_images)"),
+    (
+        "the search index",
+        1,
+        "SELECT notes.id, notes_fts.title, notes_fts.body
+         FROM notes JOIN notes_fts ON notes_fts.rowid = notes.key
+         WHERE notes.id NOT IN (SELECT note_id FROM github_board)",
+    ),
+    ("folder_copies", 1, "SELECT id, name FROM folder_copies"),
 ];
 
 /// The rows `sql` finds in a Mac's database, each by its key: every cell as

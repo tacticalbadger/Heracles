@@ -30,14 +30,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// The tag of the derived id of the notebook made when none is left.
 const TAG: &str = "heracles-notebook";
 
-/// Put right what the join left, in the order the design gives: a library
-/// with no notebook out of the trash is given one, a note in the trash's
-/// keeping comes out, a loop is broken, the GitHub board comes out of a
-/// notebook in the trash, and siblings that share a position are given
-/// places of their own. Each note or list touched is announced.
+/// Put right what the join left, in this order: a library with no notebook
+/// the sidebar shows is given one, a note in the trash's keeping comes out,
+/// a loop is broken, the GitHub board comes out of a notebook in the trash,
+/// and siblings that share a position are given places of their own. Each
+/// note or list touched is announced.
 ///
 /// The notebook comes first, so that what comes out of the trash or out of
-/// a loop always has a notebook to go to that is shown.
+/// a loop always has a notebook to go to that is shown. The design lists it
+/// later; the order here is the one settled after it.
 pub(super) fn put_right(tx: &Connection, changes: &mut Changes, library: &str) -> Result<()> {
     let board = board_id(tx)?;
     let board = board.as_deref();
@@ -55,11 +56,12 @@ pub(super) fn put_right(tx: &Connection, changes: &mut Changes, library: &str) -
     places_of_their_own(tx, changes, board)
 }
 
-/// Before a join deletes, see that a notebook not in the trash stays:
-/// there is always one. If what it deletes would leave none, the notebook
-/// made when none is left is made first, or brought out of the trash, so
-/// that the GitHub board has one to go to; it is the same notebook
-/// `put_right` would give the library afterwards. If that notebook is
+/// Before a join deletes, see that a notebook the sidebar shows (one
+/// neither in the trash nor archived) stays: there is always one. If what
+/// it deletes would leave none, the notebook made when none is left is
+/// made first, or brought out of the trash or the archive, so that the
+/// GitHub board has one to go to; it is the same notebook `put_right`
+/// would give the library afterwards. If that notebook is
 /// itself among what is to be deleted, it is taken out and stays, as a
 /// thing staying against a mark does (`apply::stays`), so that its staying
 /// outranks the mark on every Mac.
@@ -75,7 +77,7 @@ pub(super) fn before_deleting(
     changes: &mut Changes,
 ) -> Result<BTreeSet<Key>> {
     let mut doomed = doomed.clone();
-    let notebooks = query_ids(tx, "SELECT id FROM notes WHERE kind = 'notebook' AND trashed = 0", [])?;
+    let notebooks = query_ids(tx, "SELECT id FROM notes WHERE kind = 'notebook' AND trashed = 0 AND archived = 0", [])?;
     if notebooks.into_iter().any(|id| !doomed.contains(&(Kind::Note, id))) {
         return Ok(doomed);
     }
@@ -96,14 +98,18 @@ fn notebook_id(library: &str) -> String {
 }
 
 /// Give the library the notebook made when none is left, and return its
-/// id. It is made, titled `Notebook`, first at the top; if its id is marked
-/// gone here, the closing stamp finds it there again and clears the mark.
-/// If it is there already and in the trash, it alone is brought out: what
-/// was put in the trash with it stays there, and is shown there.
+/// id. It is made, titled `Notebook`, at the top one place after the last
+/// note there, in the trash or not, the GitHub board not counted: no note
+/// at the top shares its place, so none is renumbered on its account. If
+/// its id is marked gone here, the closing stamp finds it there again and
+/// clears the mark. If it is there already and in the trash or archived,
+/// it alone is brought out where it is: what was put in the trash with it
+/// stays there, and is shown there.
 fn notebook(tx: &Connection, library: &str, changes: &mut Changes) -> Result<String> {
     let id = notebook_id(library);
-    let trashed: Option<bool> = query_optional(tx, "SELECT trashed FROM notes WHERE id = ?1", [&id], |row| row.get(0))?;
-    match trashed {
+    let sql = "SELECT trashed OR archived FROM notes WHERE id = ?1";
+    let hidden: Option<bool> = query_optional(tx, sql, [&id], |row| row.get(0))?;
+    match hidden {
         Some(false) => return Ok(id),
         Some(true) => {
             tx.execute("UPDATE notes SET trashed = 0, archived = 0 WHERE id = ?1", [&id])?;
@@ -116,7 +122,7 @@ fn notebook(tx: &Connection, library: &str, changes: &mut Changes) -> Result<Str
                 parent_id: None,
                 title: "Notebook",
                 icon: None,
-                position: 0,
+                position: after_the_top(tx)?,
                 now: &now(),
             },
         )?,
@@ -125,10 +131,20 @@ fn notebook(tx: &Connection, library: &str, changes: &mut Changes) -> Result<Str
     Ok(id)
 }
 
-/// The first notebook not in the trash: by position, then id.
+/// The first notebook the sidebar shows, neither in the trash nor
+/// archived: by position, then id.
 fn first_notebook(tx: &Connection) -> Result<Option<String>> {
-    let sql = "SELECT id FROM notes WHERE kind = 'notebook' AND trashed = 0 ORDER BY position, id LIMIT 1";
+    let sql = "SELECT id FROM notes WHERE kind = 'notebook' AND trashed = 0 AND archived = 0
+               ORDER BY position, id LIMIT 1";
     query_optional(tx, sql, [], |row| row.get(0))
+}
+
+/// The position after the last note at the top, in the trash or not, the
+/// GitHub board not counted (where it sits is this Mac's alone).
+fn after_the_top(tx: &Connection) -> Result<i64> {
+    let board = board_id(tx)?;
+    let sql = "SELECT COALESCE(MAX(position) + 1, 0) FROM notes WHERE parent_id IS NULL AND id IS NOT ?1";
+    Ok(tx.query_row(sql, [board], |row| row.get(0))?)
 }
 
 /// The position after the last of `parent`'s notes, the GitHub board not
@@ -148,9 +164,9 @@ fn move_note(tx: &Connection, changes: &mut Changes, id: &str, home: &str, board
 
 /// A note not in the trash whose parent is (a page added on one Mac to a
 /// section trashed on the other) is moved up to the nearest note above it
-/// that is not, or else to the first notebook that is not, as bringing a
-/// note back from the trash does. There is always such a notebook: it is
-/// made first if there is none.
+/// that is not, or else to the first notebook the sidebar shows (neither
+/// in the trash nor archived), as bringing a note back from the trash does.
+/// There is always such a notebook: it is made first if there is none.
 fn out_of_the_trash(tx: &Connection, changes: &mut Changes, board: Option<&str>) -> Result<()> {
     let hidden = query_ids(
         tx,
@@ -193,13 +209,13 @@ fn parent_of(tx: &Connection, id: &str) -> Result<Option<String>> {
 
 /// A note that cannot be reached from a notebook, because it is in a loop
 /// of notes each inside the next (two Macs each moved one of a pair into
-/// the other), is moved to the end of the first notebook not in the trash.
+/// the other), is moved to the end of the first notebook the sidebar shows.
 /// Each note in the loop is moved; what hangs below the loop stays inside
 /// what it is in. True if any note was moved.
 fn notes_in_loops(tx: &Connection, changes: &mut Changes, board: Option<&str>) -> Result<bool> {
     let parents = parents(tx, "SELECT id, parent_id FROM notes WHERE id IS NOT ?1", board)?;
     let looped = in_loops(&parents);
-    // There is always a notebook not in the trash: it was made first.
+    // There is always a notebook the sidebar shows: it was made first.
     let Some(home) = first_notebook(tx)?.filter(|_| !looped.is_empty()) else { return Ok(false) };
     let order = in_order(tx, "notes", &looped)?;
     for id in order {
@@ -233,7 +249,7 @@ fn tasks_in_loops(tx: &Connection, changes: &mut Changes, board: Option<&str>) -
 
 /// The GitHub board, not in the trash itself, in a notebook that is (one
 /// trashed on another Mac), or in none, is moved to the end of the first
-/// notebook not in the trash, so that it is shown, and is not emptied with
+/// notebook the sidebar shows, so that it is shown, and is not emptied with
 /// the trash. It is not stamped and does not travel: the move is this
 /// Mac's alone.
 fn board_out_of_the_trash(tx: &Connection, changes: &mut Changes, board: Option<&str>) -> Result<()> {

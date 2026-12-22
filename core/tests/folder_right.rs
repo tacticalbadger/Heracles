@@ -290,7 +290,10 @@ fn with_every_notebook_in_the_trash_a_page_added_elsewhere_gets_a_notebook() {
             assert!(visible(mac, &seeds.id), "{case}: the page is shown on {name}");
             assert_eq!(parent_of(mac, &seeds.id), Some(notebook_id(&library)), "{case}: {name}");
             let made = get(mac, &notebook_id(&library));
-            assert_eq!((made.title.as_str(), made.position, made.trashed), ("Notebook", 0, false), "{case}: {name}");
+            assert_eq!((made.title.as_str(), made.trashed), ("Notebook", false), "{case}: {name}");
+            let others: Vec<(String, i64, String)> =
+                at_the_top(mac).into_iter().filter(|(id, ..)| id != &made.id).collect();
+            assert!(others.iter().all(|(_, at, _)| *at < made.position), "{case}: it sits after the rest on {name}");
             assert!(get(mac, &first.id).trashed, "{case}: N1 stays in the trash on {name}");
         }
 
@@ -463,7 +466,8 @@ fn with_no_notebook_left_one_is_made_and_it_is_the_same_one() {
         let made = notebooks(mac);
         assert_eq!(made.len(), 1, "{name}: {made:?}");
         assert_eq!(made[0].id, notebook_id(&library), "{name}");
-        assert_eq!((made[0].title.as_str(), made[0].position), ("Notebook", 0), "{name}");
+        assert_eq!(made[0].title, "Notebook", "{name}");
+        assert!(made[0].position > first.position, "it sits after the notebooks there when it was made on {name}");
     }
     same(&study, &kitchen);
     quiet(&study, &kitchen);
@@ -864,6 +868,181 @@ fn the_notebook_that_would_be_made_stays_when_it_is_to_be_deleted() {
     }
     assert_eq!(parent_of(&kitchen, &board.id), Some(made));
     assert!(support::card(&kitchen.store, &ALMANAC, 1).is_some(), "its card is still on it");
+    same(&study, &kitchen);
+    quiet(&study, &kitchen);
+}
+
+const YESTERDAY: &str = "2026-12-20T10:00:00.000Z";
+
+/// The notes at the top of the library on a Mac, first first: each as its
+/// id, its position and where it sits, as counted.
+fn at_the_top(mac: &Mac) -> Vec<(String, i64, String)> {
+    let mut notes = mac.store.list_notes().unwrap();
+    notes.retain(|note| note.parent_id.is_none());
+    notes.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
+    notes.into_iter().map(|note| (note.id.clone(), note.position, sits_counts(mac, "note", &note.id))).collect()
+}
+
+/// Two Macs with the notebooks they began with, one at position 0 and one
+/// at 1, as a real library has them.
+fn as_begun() -> (Mac, Mac, Vec<Note>) {
+    let (study, kitchen) = two_macs();
+    let olds = notebooks(&study);
+    let positions: Vec<i64> = olds.iter().map(|notebook| notebook.position).collect();
+    assert_eq!(positions, [0, 1]);
+    (study, kitchen, olds)
+}
+
+#[test]
+fn an_empty_trash_elsewhere_is_not_undone_by_the_notebook_that_is_made() {
+    let (study, kitchen, olds) = as_begun();
+    for notebook in &olds {
+        study.store.trash_note(&notebook.id).unwrap();
+    }
+    let seeds = page_in(&kitchen.store, &olds[0], "Seed list", "Runner beans");
+    // Kitchen takes the trashings and has no notebook out of the trash;
+    // Study empties the trash having seen nothing of Kitchen's.
+    give(&study, &kitchen);
+    study.store.empty_trash().unwrap();
+    settle(&[&study, &kitchen]);
+
+    same(&study, &kitchen);
+    for mac in [&study, &kitchen] {
+        let name = &mac.device.name;
+        assert_eq!(mac.store.get_note(&olds[1].id).unwrap(), None, "the notebook that held nothing is gone on {name}");
+        assert_eq!(text_of(&mac.store, &seeds.id), "Runner beans", "{name}");
+        assert!(visible(mac, &seeds.id), "the page is shown on {name}");
+    }
+    quiet(&study, &kitchen);
+}
+
+#[test]
+fn notebooks_put_back_elsewhere_stay_put_back() {
+    let (study, kitchen, olds) = as_begun();
+    let tools = page_in(&study.store, &olds[1], "Tools", "Twine and canes");
+    settle(&[&study, &kitchen]);
+    for notebook in &olds {
+        study.store.trash_note(&notebook.id).unwrap();
+    }
+    assert!(stamp_at(&study, YESTERDAY));
+    let trashed = support::folder::file_of(&study);
+    // The person puts them back at once; Kitchen takes the file with the
+    // trashings, delivered after that.
+    for notebook in &olds {
+        study.store.restore_note(&notebook.id).unwrap();
+    }
+    assert!(stamp_at(&study, TEN));
+    support::folder::join(&kitchen, &trashed).unwrap();
+    settle(&[&study, &kitchen]);
+
+    same(&study, &kitchen);
+    let library = study.store.folder_library_id().unwrap().expect("the library has an id");
+    for mac in [&study, &kitchen] {
+        let name = &mac.device.name;
+        for notebook in &olds {
+            assert!(!get(mac, &notebook.id).trashed, "a notebook put back stays put back on {name}");
+        }
+        assert_eq!(parent_of(mac, &tools.id).as_deref(), Some(olds[1].id.as_str()), "{name}");
+        assert!(visible(mac, &tools.id), "{name}");
+        assert!(inside(mac, &notebook_id(&library)).is_empty(), "no made notebook holds their pages on {name}");
+    }
+    quiet(&study, &kitchen);
+}
+
+#[test]
+fn the_made_notebook_sits_after_everything_at_the_top_and_moves_nothing() {
+    let (study, kitchen, olds) = as_begun();
+    let library = study.store.folder_library_id().unwrap().expect("the library has an id");
+    for notebook in &olds {
+        study.store.trash_note(&notebook.id).unwrap();
+    }
+    give(&study, &kitchen);
+    // What Study sent, as Study holds it once the file is made.
+    let sent = at_the_top(&study);
+
+    let made = get(&kitchen, &notebook_id(&library));
+    assert_eq!((made.title.as_str(), made.position, made.trashed), ("Notebook", 2, false));
+    let mut left = at_the_top(&kitchen);
+    left.retain(|(id, ..)| id != &made.id);
+    assert_eq!(left, sent, "no other note at the top is moved, and nothing is counted for one");
+    settle(&[&study, &kitchen]);
+    same(&study, &kitchen);
+    assert_eq!(get(&study, &made.id).position, 2);
+    quiet(&study, &kitchen);
+}
+
+/// True if a note's notebook is shown in the sidebar: it is neither in the
+/// trash nor archived.
+fn in_a_shown_notebook(mac: &Mac, id: &str) -> bool {
+    let mut at = get(mac, id);
+    while let Some(parent) = at.parent_id.clone() {
+        at = get(mac, &parent);
+    }
+    at.kind == NoteKind::Notebook && !at.trashed && !at.archived
+}
+
+#[test]
+fn with_only_an_archived_notebook_a_hidden_page_gets_a_notebook_that_is_shown() {
+    let (study, kitchen, first, second) = two_notebooks();
+    let library = study.store.folder_library_id().unwrap().expect("the library has an id");
+    let made = notebook_id(&library);
+    study.store.set_note_archived(&second.id, true).unwrap();
+    settle(&[&study, &kitchen]);
+    let archived = sits_counts(&study, "note", &second.id);
+
+    study.store.trash_note(&first.id).unwrap();
+    let seeds = page_in(&kitchen.store, &first, "Seed list", "Runner beans");
+    settle(&[&study, &kitchen]);
+
+    for mac in [&study, &kitchen] {
+        let name = &mac.device.name;
+        assert_eq!(parent_of(mac, &seeds.id), Some(made.clone()), "{name}");
+        assert!(visible(mac, &seeds.id) && in_a_shown_notebook(mac, &seeds.id), "the page is shown on {name}");
+        let left = get(mac, &second.id);
+        assert!(left.archived && !left.trashed, "the archived notebook is left as it is on {name}");
+        assert_eq!(sits_counts(mac, "note", &second.id), archived, "{name}");
+    }
+    same(&study, &kitchen);
+    quiet(&study, &kitchen);
+
+    // The made notebook archived on one Mac, with no other shown: it comes
+    // out again, and the other archived notebook stays as it is.
+    study.store.set_note_archived(&made, true).unwrap();
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        let name = &mac.device.name;
+        assert!(!get(mac, &made).archived, "{name}");
+        assert!(in_a_shown_notebook(mac, &seeds.id), "{name}");
+        assert!(get(mac, &second.id).archived, "{name}");
+    }
+    same(&study, &kitchen);
+    quiet(&study, &kitchen);
+}
+
+#[test]
+fn the_board_is_not_left_in_an_archived_notebook_when_its_own_is_trashed_elsewhere() {
+    let (study, kitchen, first, second) = two_notebooks();
+    let library = study.store.folder_library_id().unwrap().expect("the library has an id");
+    let board = board_with(&kitchen.store, &[ALMANAC]);
+    first_look(&kitchen.store, &ALMANAC, &[Issue::open(1).titled("Beans need staking")], &[]);
+    assert_eq!(parent_of(&kitchen, &board.id).as_deref(), Some(first.id.as_str()));
+    study.store.set_note_archived(&second.id, true).unwrap();
+    settle(&[&study, &kitchen]);
+
+    study.store.trash_note(&first.id).unwrap();
+    settle(&[&study, &kitchen]);
+
+    assert_eq!(parent_of(&kitchen, &board.id), Some(notebook_id(&library)), "not the archived notebook");
+    assert!(visible(&kitchen, &board.id) && in_a_shown_notebook(&kitchen, &board.id));
+    for mac in [&study, &kitchen] {
+        assert!(get(mac, &second.id).archived, "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+    quiet(&study, &kitchen);
+
+    kitchen.store.empty_trash().unwrap();
+    settle(&[&study, &kitchen]);
+    assert!(support::card(&kitchen.store, &ALMANAC, 1).is_some(), "the board and its card are still there");
     same(&study, &kitchen);
     quiet(&study, &kitchen);
 }

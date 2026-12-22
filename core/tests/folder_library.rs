@@ -533,6 +533,29 @@ fn using_that_library_keeps_this_macs_github_board() {
 }
 
 #[test]
+fn using_that_library_never_puts_the_github_board_in_a_notebook_in_the_trash() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    page(&study.store, "Garden plan", "Beans by the wall");
+    let allotment = note(&study.store, NoteKind::Notebook, "Allotment");
+    // The first notebook by position is in the Trash.
+    let mut notebooks: Vec<Note> =
+        study.store.list_notes().unwrap().into_iter().filter(|note| note.kind == NoteKind::Notebook).collect();
+    notebooks.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
+    assert_ne!(notebooks[0].id, allotment.id);
+    study.store.trash_note(&notebooks[0].id).unwrap();
+    let board = board_with(&kitchen.store, &[ALMANAC]);
+    first_look(&kitchen.store, &ALMANAC, &[Issue::open(1).titled("Beans need staking")], &[]);
+    kitchen.store.folder_begin(kitchen.device.clone()).unwrap();
+
+    use_that(&kitchen, &file_of(&study)).unwrap();
+
+    let kept = kitchen.store.get_note(&board.id).unwrap().expect("the board is there");
+    assert_eq!(kept.parent_id.as_deref(), Some(allotment.id.as_str()), "in the first notebook not in the Trash");
+    assert!(!kept.trashed);
+}
+
+#[test]
 fn a_working_copy_put_back_from_a_backup_overrules_nothing() {
     let (study, kitchen) = two_macs();
     let p = page(&study.store, "P", "first");

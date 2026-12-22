@@ -130,12 +130,12 @@ fn take_id(tx: &Connection, file: &File) -> Result<()> {
     set_meta(tx, "library", theirs)
 }
 
-/// Put the GitHub board at the end of the first notebook the library has,
-/// by position, then id.
+/// Put the GitHub board at the end of the first notebook the library has:
+/// one not in the Trash before one that is, then by position, then id.
 fn rehouse_board(tx: &Connection, board: &str) -> Result<()> {
     let home: Option<String> = query_optional(
         tx,
-        "SELECT id FROM notes WHERE kind = 'notebook' AND id IS NOT ?1 ORDER BY position, id LIMIT 1",
+        "SELECT id FROM notes WHERE kind = 'notebook' AND id IS NOT ?1 ORDER BY trashed, position, id LIMIT 1",
         [board],
         |row| row.get(0),
     )?;

@@ -110,20 +110,31 @@ that follows the front window is greyed in it. The copy's windows show on
 the screen for a few seconds. It does not take the keyboard, and the app refuses
 `--window-check` anywhere but in such a copy.
 
-`macos/folder-check.sh` is two Macs on one machine. It starts two copies
-of `build/Heracles.app`, each with a library of its own and both pointed
-at one library folder, all under `build/folder-check/`, and named as two
-Macs with `HERACLES_DEVICE`. The copies take turns through files in that
-folder: a page made on one reaches the other, then an edit made on the
-other comes back; a page changed on both at once is kept twice; two tasks
-of one list ticked one on each; a section deleted on one while a page in
-it is edited on the other comes back holding it; a picture travels; and a
-page made just before one copy quits reaches the other. Each copy then
-checks its own database is whole. It prints `FOLDER CHECK PASSED` and
-exits 0, or says what failed. Neither copy is brought to the front, and
-the app refuses `--folder-check` without `HERACLES_DATA_DIR`. It uses no
-folder outside `build/folder-check/`, and no service: an ordinary folder
-is what it tries.
+`macos/folder-check.sh` is two Macs on one machine. It copies
+`build/Heracles.app` into its work folder with a bundle identifier of its
+own, signs the copy, and starts it twice, each with a library of its own
+and both pointed at one library folder, named as two Macs with
+`HERACLES_DEVICE` ("Study MacBook" and "Kitchen MacBook"). The first
+writes its library to the folder; the second, whose library was never
+used, starts once the file is there and takes it. Then they take turns
+through files in the work folder, each step within a minute: a page made
+on one reaches the other; an edit made on the other comes back; a page
+changed on both within a second is kept twice; two tasks of one list are
+ticked one on each; a section deleted for good on one while a page in it
+is edited on the other comes back holding it; a picture travels; and a
+page made as the second copy quits reaches the first. The first then
+checks its database with SQLite's integrity and foreign key checks, and a
+third start, on the second's library with no folder, finds the page it
+made as it quit and checks that database too. It prints
+`FOLDER CHECK PASSED` and exits 0; on a failure it prints what each copy said and
+exits 1. The work folder is `build/folder-check/`, or one named as the
+argument, which must be inside `build/`. A run that passes removes it
+(`KEEP=1` keeps it), one that fails keeps it for reading, and either way
+what the copy kept under its own identifier in `~/Library` is removed.
+Neither copy takes the keyboard, and the app refuses `--folder-check`
+without `HERACLES_DATA_DIR`, in a copy without an identifier of its own,
+or with folders outside the work folder. It uses no service: an ordinary
+folder is what it tries.
 
 The core's tests of the library folder are `core/tests/folder_*.rs`, and
 the app's are the `LibraryFolder…Tests` suites. Each works in throwaway

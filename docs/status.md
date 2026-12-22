@@ -1358,9 +1358,25 @@ What was settled while it was built is at the end of the design, under
   revision it was made from, and the core keeps a version from the folder
   stored since as a copy beside the note before it saves. A note's title,
   a task's title, notes and location, a column's name and Rename in the
-  sidebar write only what was typed in them. A page's editor shows a
-  picture that arrives late, and a PDF's pane says "This PDF hasn't
+  sidebar write only what was typed in them. A page, a whiteboard's card
+  and a mind map's topic show a picture that arrives late without the
+  note being opened again, and a PDF's pane says "This PDF hasn't
   arrived from the folder yet." until its file comes.
+- **A working copy knows which file it lives in.** It records the number
+  of its database file on the disk, and the moment it finds itself in
+  another (a restore from a backup, a data folder copied to make a second
+  one, a safety copy put back by hand) it takes a fresh identity before it
+  counts anything. What it then changes is kept beside what the other
+  Macs hold; what it did not change catches up. A restore that writes
+  over the same file in place, or rolls a whole disk back, is noticed
+  only when the folder's file shows it, by the earlier and weaker check,
+  which stays. On Windows only that weaker check exists.
+- **The round, at its edges.** After a round that joined, the exact stamp
+  is made once more, so a change saved in the background just as the
+  join ended still starts a round. Two copies writing the folder's file
+  at the same moment no longer leave one taking the other's file for its
+  own. A file put where none was expected never replaces one that came
+  first.
 
 Tests: the core has
 [[MEASURE: the final count of tests in the core]]
@@ -1383,13 +1399,24 @@ tries the joining by hand. What stands in its place:
   libraries the same, table by table, and with one more exchange that
   takes nothing.
 - The joining (deletes, kept twice, adding to a library, Use That
-  Library, the safety copy) was reviewed as a whole by a reader who wrote
-  and ran sixteen scenarios of its own. The ordinary delete, kept-twice
-  and later-wins rules held in every one. It found five faults, all
-  fixed, each with a test made from the scenario that showed it:
+  Library, the safety copy) was reviewed once as a whole, and its fixes
+  checked again. "Putting things right" was reviewed, and its fixes
+  checked again twice. Each time the reviewer wrote and ran scenarios of
+  its own in a scratch copy. In the first review the ordinary delete,
+  kept-twice and later-wins rules held in every one. What they found,
+  each fixed with a test made from the scenario that showed it, and each
+  fix checked again:
   - A working copy put back from a backup that wrote its file before it
     next took one in lost what was typed after the restore, on every
     Mac. It is now kept.
+  - The mirror of it: a restored copy that changed a page more times
+    than the restore lost replaced what the other Macs held. And a data
+    folder copied to make a second one had the first's identity, so what
+    the twin typed was lost. Both led to a working copy that knows which
+    file it lives in (above).
+  - With every notebook in the Trash, a page added on another Mac was
+    hidden, and then lost at Empty Trash; the GitHub board could go the
+    same way. There is now always a notebook the sidebar shows.
   - After **Use That Library**, a late file of the library set aside was
     taken back in, undoing the answer. It is now refused for good.
   - **Use That Library** restarted the revisions of a note both
@@ -1399,13 +1426,32 @@ tries the joining by hand. What stands in its place:
     Copies kept for safety now keep them beside them.
   - Joining the same file again counted a thing's staying against a
     delete again each time. It now counts once.
+  - Renumbering made every later page in a notebook this Mac's change,
+    so a delete or a trashing made elsewhere was undone. It now moves as
+    few as it can; what is left of it is a known limit below.
+  - The notebook made when none is shown took the first place, which
+    pushed every notebook along and brought trashed ones back to the
+    Trash. It now sits after everything at the top.
+  - Smaller ones: a same-day safety copy could be deleted on a passing
+    error, or left without its pictures; two Macs making the same copy
+    kept two times for it; a copy could take its original's place.
 - The builder of "putting things right" found that its renumbering made
   a kept-twice copy the person had deleted come back on a third Mac, and
   stopped. A copy no one has moved now keeps its fixed counts in its new
   place, and the test that caught it passes unchanged.
-- The fixes, and the putting right, were each given to a further reader
-  with a scratch copy to run scenarios in. What those two readings found
-  had not been recorded when this was written.
+- One reviewer, of its own accord, wrote a rough random check of three
+  Macs that compares every table after they settle. By the last round
+  875 random histories had ended the same, with nothing hidden or lost.
+  That check was scratch, in a review folder, and is not in the
+  repository: the owner dropped that test and tries the joining by hand.
+- The app's side was reviewed the same way, and its fixes checked again:
+  a folder that could not be looked at was still used; this Mac's notes
+  could be replaced after a page was made during the choice; **Stop
+  Using This Folder** did not stop a round under way; a failed answer
+  left a false line; a trial run could choose a real folder; the
+  question could trap the person; a late picture showed only in a page;
+  a failed save could take a revision its editor never showed. Each is
+  fixed (see the choices below).
 
 **Measured** in a release build, on a library of 2,000 pages of about
 2 KB each in 20 sections, and 10 lists of 20 tasks, by
@@ -1414,18 +1460,22 @@ are in `BUILDING.md`):
 
 | What | Measured | The design's limit |
 |---|---|---|
-| Take in a library file in which 20 of the 2,000 pages changed (stamp and join) | [[MEASURE: the time to take in a library file in which 20 of 2,000 pages changed]] | 50 ms |
-| Write the library file | [[MEASURE: the time to write the library file]] | 250 ms |
+| Take in a library file in which 20 of the 2,000 pages changed (stamp and join) | 42 to 43 ms in three runs | 50 ms |
+| Write the library file | 38 to 46 ms in three runs | 250 ms |
 | The main thread held by a round with nothing to do | [[MEASURE: the main-thread time of a round with nothing to do]] | 20 ms |
 | The library file | 17.7 MB, of which the search index is about 7 MB | none |
 
-The first measurement of taking in 20 changed pages was about 91 ms,
-against 50. Most of it was three stamps, each reading every document's
-revision past its 2 KB of content, and the join checking whole a private
-copy the look had just checked. The sixth schema gained an index so that
-a stamp reads revisions alone, and the join no longer checks again a
-copy this run has just found good. Every check of each thing in it still
-runs.
+The two core figures are the best of five in each of three runs, made
+while the machine was busy with other builds, so a quiet machine may do
+better; the margin under 50 ms is 7 to 8 ms. The first measurement of
+taking in 20 changed pages was about 91 ms, against 50. Most of it was
+three stamps, each reading every document's revision past its 2 KB of
+content, and the join checking whole a private copy the look had just
+checked. The sixth schema gained one index,
+`documents(note_id, revision)`, so that a stamp reads revisions alone,
+and the join no
+longer checks whole a private copy this process checked a moment ago.
+Every check of each thing in it still runs.
 
 **The calls that are the owner's to overturn.** The design's list:
 
@@ -1462,20 +1512,38 @@ And made while it was built:
 - A file Heracles set aside as unreadable is never read again.
 - Copies kept for safety keep their pictures and PDFs beside them, as
   links to the same bytes where the disk allows, copies where it does
-  not.
+  not. A same-day copy is never deleted on a doubt: one found damaged is
+  renamed aside with `.incomplete` added and made again, and any other
+  error in checking it stops the join. Checking one leaves nothing
+  beside it.
 - The sixth schema gained one index.
+- A working copy records the number of the file it lives in, and takes a
+  fresh identity when it finds itself in another. The file's number
+  alone: a Mac numbers its disks afresh at start-up.
+- With no notebook the sidebar shows (not in the Trash and not
+  archived), one titled `Notebook` is made, or brought back out, and sits
+  after everything at the top. Someone who archives or trashes every
+  notebook will find a `Notebook` there after the next join.
+- Renumbering moves only what shares a place or is pushed, and what it
+  moves is this Mac's change. That leaves the trait under Known limits.
 - A folder that cannot be looked at when it is chosen is not used, and
-  the folder in use before carries on.
+  the folder in use before carries on, owed this Mac's changes. So is
+  every choice or answer that comes to nothing.
+- "Never used" is checked again at the last moment before this Mac's
+  notes are replaced. **Stop Using This Folder** ends a round under way.
+  A failed answer leaves the question waiting and says so.
 - Closing the sheet while a choice is looked into forgets a question that
-  comes of it, as Cancel does.
+  comes of it, as Cancel does. The question always has **Done**, so it
+  can be put away while an answer runs, and the answer goes on.
 - A trial run uses only the folder `HERACLES_LIBRARY_FOLDER` names,
   applies the choosing table to it at launch, and can choose no other.
 - A change a service's conflict copy brought in makes this Mac write the
-  folder's file again.
+  folder's file again. Stray files an answer joined go to the Trash only
+  once the folder's file holds them.
 - iCloud's hidden versions are marked resolved only when every one of
   them was joined. Otherwise none is.
-- After a restore, where a Mac cannot tell its own older text from a
-  newer one, it keeps both.
+- After a restore into the same file, which only the join notices, where
+  a Mac cannot tell its own older text from a newer one, it keeps both.
 - The time a note was made becomes the earlier of the two Macs'.
 - A copy of a task takes its list from the version that lost, and its
   column from its original's place.
@@ -1500,7 +1568,13 @@ And made while it was built:
 - Two Macs on one disk both writing to an empty folder at once. The file
   is placed by a link that refuses a file already there, and that
   refusal is tested, but not the race itself.
-- Random orders of exchange between three Macs (above).
+- Random orders of exchange between three Macs, other than the
+  reviewer's scratch check (above).
+- The steps for going back to a safety copy by hand (below). They were
+  written and not tried.
+- A hard link made in a real OneDrive or iCloud Drive folder, which is
+  how the library file is put where none was expected, refusing one
+  that is already there.
 
 **Known limits:**
 
@@ -1516,22 +1590,30 @@ And made while it was built:
   a Mac that holds the whole file. The other Macs wait for it.
 - A picture or PDF that arrives inside an existing two-letter subfolder
   of `images/` or `files/` is noticed within a minute, not at once.
-- Only a page's editor shows a picture that arrives late. Whiteboard
-  cards and mind map pictures show when the note is opened again. A PDF
-  that arrives late opens at its first page, and Make a Page of Its Text
-  is offered once it is opened again.
+- A page deleted or put in the Trash on one Mac can come back if the
+  other Mac added or reordered pages in the same notebook before the two
+  had synced. Nothing is lost, and deleting it again settles it. It
+  follows from the design's own rule that a delete holds only where the
+  deleter had seen the page's latest place: the other Mac's join gave the
+  page a place the deleter had not seen. A join now moves as few pages as
+  it can, which makes this rarer. Ending it would take a count that tells
+  a join's move from a person's, a change to the rules too late to prove.
+- A PDF that arrives late opens at its first page.
 - Two windows of one Mac and a version from the folder: if a second
   window opened after the version arrived saves first, the first
   window's older save then makes no copy. The later save of this Mac
   wins, as between two windows before.
-- After a restore from a backup, a spare copy of an old version may be
-  kept: where both the restored Mac, before the restore, and another Mac
-  changed the same page, the Mac cannot tell which is newer.
+- A restore that writes over the same file in place, or rolls a whole
+  disk back, is noticed only when the folder's file shows it. There,
+  where both the restored Mac, before the restore, and another Mac
+  changed the same page, the Mac cannot tell which is newer, and a spare
+  copy of an old version may be kept. On Windows that is the only check.
 - A folder moved to the Trash is treated as one that cannot be reached.
-- With every notebook in the Trash, a page that arrives in one of them
-  is left where it is, as restoring a note leaves it today. Subtasks
-  that two Macs moved under each other, in a list with no column, are
-  left as they are.
+- Subtasks that two Macs moved under each other, in a list with no
+  column, are left as they are.
+- Two copies on one disk writing the folder's file at the same moment
+  can replace each other's file for a moment. The Mac whose file was
+  lost still holds its changes and writes them again at once.
 - Times of making and of last change can differ between Macs until the
   next real change: they never make a Mac write its file by themselves.
 - With three Macs, the Mac named in a kept-twice copy's title can depend
@@ -1542,6 +1624,18 @@ And made while it was built:
   wait for the next minute's tick.
 - Each **Use That Library** that fails after its copy was made leaves a
   set-aside copy, which is never removed.
+
+**Trying it by hand.** Start the second Mac's data empty, and point it at
+the folder: a library never used takes the folder's without a question.
+Never copy the data folder to make the second Mac (a copy now takes a
+fresh identity anyway, but there is no need). Try it first on throwaway
+notes, with a trial data folder and a trial library folder on each Mac
+(`HERACLES_DATA_DIR` and `HERACLES_LIBRARY_FOLDER`, as `BUILDING.md`
+shows), before the real library. Day to day nothing should show: the line at the foot of the
+sidebar appears only when something is wrong. A page changed on both
+Macs before either saw the other's change shows as two notes, one titled
+`… (from <Mac's name>)`. A page deleted on one Mac may come back, as
+above; delete it again.
 
 **Going back to a safety copy, by hand.** A mistake in the joining would
 be carried to every Mac, so a copy of the library is kept before the
@@ -1557,6 +1651,8 @@ tried.
 3. Open `~/Library/Application Support/Heracles/backups/`. Each copy is a
    database, `before-folder-YYYY-MM-DD.db`, and beside it a folder of the
    same name holding `files/` and `images/`. Pick the day to go back to.
+   A file ending in `.incomplete` is a damaged copy set aside: do not
+   pick it.
 4. In `~/Library/Application Support/Heracles/`, move `heracles.db`,
    `heracles.db-wal` and `heracles.db-shm` somewhere outside the folder.
    Keep them until all is well. A log left beside the copy would be
@@ -1564,14 +1660,16 @@ tried.
 5. Copy the chosen `before-folder-YYYY-MM-DD.db` into
    `~/Library/Application Support/Heracles/` and rename the copy
    `heracles.db`.
-6. Copy what is inside the folder beside it, `files/` and `images/`, into
-   the data folder's own `files/` and `images/`, skipping any file that
-   is already there (a file's name is its content, so one already there
-   is the same).
+6. Put back its pictures and PDFs too: copy what is inside the folder
+   beside it, `files/` and `images/`, into the data folder's own `files/`
+   and `images/`, skipping any file that is already there (a file's name
+   is its content, so one already there is the same).
 7. Give the library a new id, so that no Mac joins it as the library it
    was: in Terminal, in that folder, run
    `sqlite3 heracles.db "DELETE FROM folder_meta WHERE key IN ('library', 'former')"`.
 8. Open Heracles. The library is as it was that day, on this Mac only.
+   Being a new file, it takes a fresh working copy identity before it
+   counts anything.
 9. To share it again, choose a new, empty folder in **File ▸ Library
    Location…**. On each other Mac, choose that folder too: each is asked,
    and the answer is **Use That Library**. Its own library is set aside

@@ -40,20 +40,33 @@ second Mac.
   in the note, the earlier beside it, titled with the Mac it came from.
   Anything else changed on both goes to the later change. A delete
   reaches another Mac only if the Mac that deleted had seen everything
-  done to that thing there.
+  done to that thing there. So a page deleted or put in the Trash on one
+  Mac can come back if the other added or reordered pages in the same
+  notebook before the two had synced. Deleting it again settles it.
+- **A working copy put back from a backup, or copied to make a second
+  one,** notices that it is in another file and becomes a new working
+  copy before it counts anything. What it then changes is kept beside
+  what the other Macs hold, and what it did not change catches up.
+- **A page that arrives from another Mac is never hidden.** There is
+  always a notebook the sidebar shows to put it in, and the GitHub board
+  too: with every notebook in the Trash or archived, one titled
+  `Notebook` is made, or brought back out.
+- **A picture that arrives after its note** shows by itself, in a page,
+  on a whiteboard and in a mind map.
 - **One line of state** in the sheet, and at the foot of the sidebar when
   something is wrong: the folder cannot be reached, its library was
   written by a newer version, cannot be read, or could not be taken in.
 - **A copy kept for safety.** Before the first change taken in from the
   folder each day, the library is copied into `backups/`, with its
-  pictures and PDFs beside it. The newest five are kept. The library set
-  aside by **Use That Library** is kept the same way, and never removed.
+  pictures and PDFs beside it. The newest five are kept. A copy found
+  damaged is renamed aside, never deleted. The library set aside by
+  **Use That Library** is kept the same way, and never removed.
 - **Conflict copies a service makes** of the library file are taken in
   and moved to the Trash. iCloud's hidden versions of it are taken in,
   and marked resolved once every one of them has been. A file that is
   another library's is left alone.
-- `macos/folder-check.sh` runs two copies of the app on one folder and
-  checks that they end the same.
+- `macos/folder-check.sh` runs two copies of the app on one folder, takes
+  them through seven steps in turn, and checks both databases are whole.
 
 ### Changed
 

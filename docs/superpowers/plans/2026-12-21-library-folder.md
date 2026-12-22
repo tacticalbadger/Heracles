@@ -38,7 +38,7 @@ CREATE TABLE folder_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROW
 CREATE TABLE folder_let_go (hash TEXT PRIMARY KEY) WITHOUT ROWID;
 ```
 
-- `folder_meta` keys: `library` (the library's id, a v4 uuid), `copy` (this working copy's id), `file` (the id of the library file last made from this database, a v4 uuid), `former` (a JSON array of library ids this working copy had before), `tidied` (`1` once positions were made unique), `safety` (the date of the last safety copy, `YYYY-MM-DD`).
+- `folder_meta` keys: `library` (the library's id, a v4 uuid), `copy` (this working copy's id), `file` (the id of the library file last made from this database, a v4 uuid), `former` (a JSON array of library ids this working copy had before), `tidied` (`1` once positions were made unique), `safety` (the date of the last safety copy, `YYYY-MM-DD`), `home` (the number of the database file on its disk; a working copy that finds itself in another file takes a fresh id).
 - **A working copy's id** is `<h>-<r>`: `h` is the first 8 hex characters of the SHA-256 of the UTF-8 bytes of `Device.hardware`; `r` is the first 8 hex characters of a v4 uuid. Lowercase. The counts key `kept` is reserved and belongs to no working copy.
 - **Counts** are a JSON object of working copy id to a positive integer, keys in sorted order, no spaces: `{"1a2b3c4d-9f8e7d6c":3}`. A missing key is 0. `{}` is allowed.
 - **The hash of a part** is SHA-256, lowercase hex, over its fields in the order given. Each field is: its name, the byte `0x1F`, then for NULL the byte `N`, for a value the byte `V`, the value's length in bytes in decimal, `0x1F`, the value's bytes; then the byte `0x1E`. Integers and flags are their decimal text.

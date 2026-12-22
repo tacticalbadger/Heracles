@@ -234,6 +234,34 @@ fn restore(mac: Mac, saved: &Path) -> Mac {
     Mac { dir, store, device }
 }
 
+/// As `restore`, but the backup's bytes are written into the files that are
+/// there, so that the database is still the same file: a volume rolled back
+/// whole, or a copy made over the file in place.
+#[cfg(unix)]
+fn restore_in_place(mac: Mac, saved: &Path) -> Mac {
+    use std::os::unix::fs::MetadataExt;
+    let Mac { dir, store, device } = mac;
+    drop(store);
+    let database = dir.path().join(DATABASE_FILE);
+    let before = std::fs::metadata(&database).unwrap().ino();
+    for entry in std::fs::read_dir(dir.path()).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.starts_with(&format!("{DATABASE_FILE}-")) && !saved.join(&name).exists() {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    for entry in std::fs::read_dir(saved).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::write(dir.path().join(entry.file_name()), std::fs::read(entry.path()).unwrap()).unwrap();
+        }
+    }
+    assert_eq!(std::fs::metadata(&database).unwrap().ino(), before, "the database is still the same file");
+    let store = Store::open(dir.path()).unwrap();
+    Mac { dir, store, device }
+}
+
 #[test]
 fn adding_this_macs_notes_gives_one_library_with_both() {
     let study = mac(STUDY);
@@ -866,6 +894,290 @@ fn a_page_deleted_before_a_restore_and_untouched_after_it_goes_again() {
         assert_eq!(mac.store.get_note(&p.id).unwrap(), None, "{}", mac.device.name);
     }
     same(&study, &kitchen);
+}
+
+/// After a settle: no Mac has anything left to count, and one more file
+/// given each way takes, deletes and copies nothing.
+fn nothing_left(macs: &[&Mac]) {
+    for mac in macs {
+        assert!(!mac.store.folder_stamp(mac.device.clone()).unwrap(), "{} still had something to count", mac.device.name);
+    }
+    for from in macs {
+        for to in macs {
+            if from.device.name != to.device.name {
+                let report = give(from, to);
+                assert!(
+                    !report.ahead && report.taken == 0 && report.deleted == 0 && report.kept_twice.is_empty(),
+                    "{} from {}: {report:?}",
+                    to.device.name,
+                    from.device.name
+                );
+            }
+        }
+    }
+}
+
+/// The titles of the notes a Mac holds that are copies kept twice.
+fn copies_kept(mac: &Mac) -> Vec<String> {
+    titles(&mac.store).into_iter().filter(|title| title.contains(" (from ")).collect()
+}
+
+#[test]
+#[cfg(unix)]
+fn a_restored_copy_that_stamps_more_often_than_it_lost_replaces_nothing() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+
+    study.store.save_document(&p.id, &paragraph("newer, typed before the restore"), None).unwrap();
+    give(&study, &kitchen);
+
+    // Once lost, and counted twice after the restore: two pauses in the
+    // typing, each stamped by a round that could not read the folder.
+    let study = restore(study, saved.path());
+    study.store.save_document(&p.id, &paragraph("after the restore"), None).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+    study.store.save_document(&p.id, &paragraph("after the restore, and more"), None).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+    let report = give(&kitchen, &study);
+
+    assert_eq!(report.kept_twice.len(), 1, "{report:?}");
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(texts(mac), ["after the restore, and more", "newer, typed before the restore"], "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+    nothing_left(&[&study, &kitchen]);
+}
+
+#[test]
+#[cfg(unix)]
+fn it_replaces_nothing_when_another_page_shows_in_the_same_join_that_it_went_back() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    let q = page(&study.store, "Q", "q first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+
+    study.store.save_document(&p.id, &paragraph("newer, typed before the restore"), None).unwrap();
+    study.store.save_document(&q.id, &paragraph("q newer"), None).unwrap();
+    give(&study, &kitchen);
+
+    let study = restore(study, saved.path());
+    study.store.save_document(&p.id, &paragraph("after the restore"), None).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+    study.store.save_document(&p.id, &paragraph("after the restore, and more"), None).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+    let report = give(&kitchen, &study);
+
+    assert_eq!(report.kept_twice.len(), 1, "only P is kept twice: {report:?}");
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(
+            texts(mac),
+            ["after the restore, and more", "newer, typed before the restore", "q newer"],
+            "{}",
+            mac.device.name
+        );
+        assert_eq!(text_of(&mac.store, &q.id), "q newer", "Q, untouched since the restore, caught up");
+    }
+    same(&study, &kitchen);
+    nothing_left(&[&study, &kitchen]);
+}
+
+#[test]
+#[cfg(unix)]
+fn another_macs_fast_clock_loses_nothing_after_a_restore() {
+    let (study, kitchen, loft) = three_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen, &loft]);
+    let saved = back_up(&study);
+
+    // Lost to the restore, and seen by Loft alone.
+    study.store.save_document(&p.id, &paragraph("newer"), None).unwrap();
+    give(&study, &loft);
+    study.store.save_document(&p.id, &paragraph("newest"), None).unwrap();
+    give(&study, &loft);
+    // Kitchen, whose clock is years fast, changes the page from "first",
+    // and Loft joins the two: Kitchen's is the later, by its clock.
+    kitchen.store.save_document(&p.id, &paragraph("the kitchen's"), None).unwrap();
+    assert!(kitchen.store.folder_stamp_at(kitchen.device.clone(), "2031-01-01T10:00:00.000Z".to_string()).unwrap());
+    let old = file_of(&kitchen);
+    join(&loft, &old).unwrap();
+
+    // Restored, Study takes Kitchen's file, which shows nothing lost, then
+    // types, and stamps, before it takes Loft's.
+    let study = restore(study, saved.path());
+    join(&study, &old).unwrap();
+    assert_eq!(text_of(&study.store, &p.id), "the kitchen's");
+    study.store.save_document(&p.id, &paragraph("the kitchen's, and typed after the restore"), None).unwrap();
+    file_of(&study);
+    give(&loft, &study);
+
+    settle(&[&study, &kitchen, &loft]);
+    for mac in [&study, &kitchen, &loft] {
+        assert_eq!(
+            texts(mac),
+            ["newest", "the kitchen's", "the kitchen's, and typed after the restore"],
+            "{}",
+            mac.device.name
+        );
+    }
+    same(&study, &kitchen);
+    same(&study, &loft);
+    nothing_left(&[&study, &kitchen, &loft]);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_page_moved_after_a_restore_is_not_deleted_by_an_older_delete() {
+    let (study, kitchen) = two_macs();
+    let a = note(&study.store, NoteKind::Section, "A");
+    let c = note(&study.store, NoteKind::Section, "C");
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+
+    // Moved and then deleted, both seen by Kitchen.
+    study.store.move_note(&p.id, Some(&a.id), None).unwrap();
+    give(&study, &kitchen);
+    study.store.delete_note(&p.id).unwrap();
+    give(&study, &kitchen);
+    assert_eq!(kitchen.store.get_note(&p.id).unwrap(), None);
+
+    // Restored, and moved elsewhere: a change the delete had not seen.
+    let study = restore(study, saved.path());
+    study.store.move_note(&p.id, Some(&c.id), None).unwrap();
+    file_of(&study);
+    give(&kitchen, &study);
+
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        let held = mac.store.get_note(&p.id).unwrap().unwrap_or_else(|| panic!("{} deleted P", mac.device.name));
+        assert_eq!(held.parent_id.as_deref(), Some(c.id.as_str()), "{}", mac.device.name);
+        assert_eq!(text_of(&mac.store, &p.id), "first", "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+    nothing_left(&[&study, &kitchen]);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_second_data_folder_made_by_copying_the_first_loses_nothing_typed_in_either() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+
+    // The data folder copied, as a trial on one machine might, and opened
+    // as another working copy on the same hardware.
+    let saved = back_up(&study);
+    let twin_dir = tempfile::tempdir().unwrap();
+    copy_folder(saved.path(), twin_dir.path());
+    let twin = Mac { store: Store::open(twin_dir.path()).unwrap(), dir: twin_dir, device: study.device.clone() };
+    let studys = copy_id(&study);
+    let twins = copy_id(&twin);
+    assert_ne!(twins, studys, "the copy is a new working copy");
+    assert_eq!(twins.split_once('-').unwrap().0, studys.split_once('-').unwrap().0, "on the same Mac");
+
+    // The twin types first and stamps; then Study types twice.
+    twin.store.save_document(&p.id, &paragraph("the twin's"), None).unwrap();
+    file_of(&twin);
+    study.store.save_document(&p.id, &paragraph("study's"), None).unwrap();
+    file_of(&study);
+    study.store.save_document(&p.id, &paragraph("study's, and more"), None).unwrap();
+    let report = give(&study, &twin);
+
+    assert_eq!(report.kept_twice.len(), 1, "{report:?}");
+    assert_eq!(texts(&twin), ["study's, and more", "the twin's"]);
+    settle(&[&study, &twin, &kitchen]);
+    for mac in [&study, &twin, &kitchen] {
+        assert_eq!(texts(mac), ["study's, and more", "the twin's"], "{}", mac.device.name);
+    }
+    same(&study, &twin);
+    same(&study, &kitchen);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_page_untouched_after_a_restore_that_the_other_mac_also_changed_catches_up_with_no_copy() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+
+    study.store.save_document(&p.id, &paragraph("newer"), None).unwrap();
+    give(&study, &kitchen);
+    kitchen.store.save_document(&p.id, &paragraph("newer, and the kitchen's"), None).unwrap();
+
+    let study = restore(study, saved.path());
+    let report = give(&kitchen, &study);
+
+    assert!(report.kept_twice.is_empty(), "{report:?}");
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(texts(mac), ["newer, and the kitchen's"], "{}", mac.device.name);
+        assert_eq!(copies_kept(mac), Vec::<String>::new(), "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+    nothing_left(&[&study, &kitchen]);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_page_deleted_before_a_restore_after_the_other_mac_changed_it_goes_again() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+
+    // Kitchen changes the page, Study sees it, and deletes the page.
+    kitchen.store.save_document(&p.id, &paragraph("the kitchen's"), None).unwrap();
+    give(&kitchen, &study);
+    study.store.delete_note(&p.id).unwrap();
+    give(&study, &kitchen);
+    assert_eq!(kitchen.store.get_note(&p.id).unwrap(), None);
+
+    let study = restore(study, saved.path());
+    give(&kitchen, &study);
+
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(mac.store.get_note(&p.id).unwrap(), None, "{}", mac.device.name);
+        assert_eq!(copies_kept(mac), Vec::<String>::new(), "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+    nothing_left(&[&study, &kitchen]);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_restore_that_keeps_the_same_file_is_still_caught_by_the_join() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+    let before = copy_id(&study);
+
+    study.store.save_document(&p.id, &paragraph("newer"), None).unwrap();
+    give(&study, &kitchen);
+    study.store.save_document(&p.id, &paragraph("newest"), None).unwrap();
+    give(&study, &kitchen);
+
+    let study = restore_in_place(study, saved.path());
+    study.store.save_document(&p.id, &paragraph("after the restore"), None).unwrap();
+    file_of(&study);
+    assert_eq!(copy_id(&study), before, "the same file: nothing to see before the join");
+    let report = give(&kitchen, &study);
+
+    assert_ne!(copy_id(&study), before, "the join sees it went back");
+    assert_eq!(report.kept_twice.len(), 1, "{report:?}");
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(texts(mac), ["after the restore", "newest"], "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+    nothing_left(&[&study, &kitchen]);
 }
 
 #[test]

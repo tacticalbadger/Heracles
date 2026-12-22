@@ -22,15 +22,53 @@ pub(super) fn begin(tx: &Connection) -> Result<String> {
 }
 
 /// This working copy's id: the one recorded, if it was made for this
-/// hardware, and otherwise a new one.
+/// hardware and the database is still the file it was made in, and
+/// otherwise a new one. Everything that counts a change reads the id here,
+/// in the write that counts it, so a new one is taken before anything is
+/// counted, and is undone with that write.
+///
+/// A database that finds itself in another file than the one recorded as
+/// its home was put back from a backup or copied: it may have forgotten
+/// counts it has already used, and would use them again for other changes.
+/// Under a new id, nothing it changes from here on can be taken for what it
+/// sent before. A library from before the home was recorded records it,
+/// and keeps its id.
 pub(super) fn copy_id(tx: &Connection, device: &Device) -> Result<String> {
-    if let Some(id) = meta(tx, "copy")?
-        && id.split_once('-').is_some_and(|(hardware, _)| hardware == hardware_part(device))
+    let here = home(tx);
+    let was = meta(tx, "home")?;
+    let moved = matches!((&here, &was), (Some(here), Some(was)) if here != was);
+    let recorded = meta(tx, "copy")?
+        .filter(|id| id.split_once('-').is_some_and(|(hardware, _)| hardware == hardware_part(device)));
+    let id = match recorded {
+        Some(id) if !moved => {
+            remember(tx, &id, &device.name)?;
+            id
+        }
+        _ => fresh_copy_id(tx, device)?,
+    };
+    if let Some(here) = here
+        && was.as_deref() != Some(here.as_str())
     {
-        remember(tx, &id, &device.name)?;
-        return Ok(id);
+        set_meta(tx, "home", &here)?;
     }
-    fresh_copy_id(tx, device)
+    Ok(id)
+}
+
+/// Where the database file is: the number of the disk it is on and its
+/// file number on that disk, as `<disk>:<file>`. `None` for a database
+/// with no file, or one that cannot be looked at just now, and on systems
+/// that have no such numbers: nothing is then recorded or compared.
+#[cfg(unix)]
+fn home(connection: &Connection) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let path = connection.path().filter(|path| !path.is_empty())?;
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(format!("{}:{}", metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(unix))]
+fn home(_connection: &Connection) -> Option<String> {
+    None
 }
 
 /// A new id for this working copy, whatever it had.
@@ -108,5 +146,17 @@ mod tests {
         let derived = derived_id("heracles-kept-twice", "a", "b");
         assert_eq!(derived, expected);
         assert_eq!(derived.len(), 36);
+    }
+
+    #[test]
+    fn a_database_with_no_file_is_never_checked_for_where_it_lives() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        super::super::super::schema::prepare(&mut connection).unwrap();
+        let device = Device { hardware: "Study MacBook".to_string(), name: "Study MacBook".to_string() };
+
+        let id = copy_id(&connection, &device).unwrap();
+        assert_eq!(home(&connection), None);
+        assert_eq!(meta(&connection, "home").unwrap(), None, "nothing is recorded");
+        assert_eq!(copy_id(&connection, &device).unwrap(), id);
     }
 }

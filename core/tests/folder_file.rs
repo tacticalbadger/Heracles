@@ -2,7 +2,7 @@
 
 mod support;
 
-use heracles_core::store::folder_internals::{things, whole_checks};
+use heracles_core::store::folder_internals::{remembers, things, whole_checks};
 use heracles_core::{CoreError, LibraryFileState, NewNote, NewTask, NoteKind, Store, folder_inspect, folder_look};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::json;
@@ -382,4 +382,58 @@ fn a_file_never_looked_at_is_checked_whole_by_the_join() {
     kitchen.store.folder_join(text(&copy), kitchen.device.clone()).unwrap();
     assert_eq!(whole_checks(), checks + 1);
     assert_eq!(text_of(&kitchen.store, &news), "Beans, peas and chard");
+}
+
+#[test]
+fn a_copy_swept_away_by_the_next_look_is_forgotten() {
+    let (_study, kitchen, made, _news) = a_file_with_news("Beans, peas and chard");
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::copy(&made, folder.path().join("library.heracles")).unwrap();
+    let private = kitchen.dir.path().join("folder");
+
+    let first = folder_look(text(folder.path()), text(&private), None, true).unwrap().copy.unwrap();
+    assert!(remembers(&first), "a copy found good is remembered");
+    let looked = folder_look(text(folder.path()), text(&private), None, true).unwrap();
+    let second = looked.copy.unwrap();
+    assert!(!Path::new(&first).exists(), "the look swept the first copy away");
+    assert!(!remembers(&first), "a copy swept away is forgotten");
+    assert!(remembers(&second));
+
+    // Removed by anything else, it is forgotten at the next look all the
+    // same, even one that copies nothing.
+    std::fs::remove_file(&second).unwrap();
+    let again = folder_look(text(folder.path()), text(&private), looked.mark, false).unwrap();
+    assert!(again.copy.is_none(), "the file had not changed, and was not copied");
+    assert!(!remembers(&second));
+}
+
+#[test]
+fn a_copy_rewritten_with_its_time_of_writing_set_back_is_checked_whole() {
+    let (_study, kitchen, made, news) = a_file_with_news("Beans, peas and chard");
+    let copy = private_copy(&kitchen, &made);
+    assert_eq!(state(&copy), LibraryFileState::Good);
+    let written = std::fs::metadata(&copy).unwrap().modified().unwrap();
+
+    // Bytes of the same length in which a page sits in a note the file
+    // does not hold, written over the copy in place, and its time of
+    // writing set back to what it was: size, time and number all agree.
+    let broken = private_copy(&kitchen, &made);
+    {
+        let connection = Connection::open(&broken).unwrap();
+        connection.pragma_update(None, "foreign_keys", false).unwrap();
+        connection
+            .execute("UPDATE notes SET parent_id = '00000000-0000-4000-8000-000000000000' WHERE id = ?1", [&news])
+            .unwrap();
+    }
+    let bytes = std::fs::read(&broken).unwrap();
+    assert_eq!(bytes.len() as u64, std::fs::metadata(&copy).unwrap().len(), "the same length");
+    std::fs::write(&copy, &bytes).unwrap();
+    std::fs::File::options().write(true).open(&copy).unwrap().set_modified(written).unwrap();
+    assert_eq!(std::fs::metadata(&copy).unwrap().modified().unwrap(), written);
+
+    let checks = whole_checks();
+    let refused = kitchen.store.folder_join(text(&copy), kitchen.device.clone());
+    assert!(matches!(refused, Err(CoreError::Invalid(_))), "{refused:?}");
+    assert_eq!(whole_checks(), checks + 1, "the copy was checked whole");
+    assert!(kitchen.store.get_note(&news).unwrap().is_none(), "a file that is not what it says was joined");
 }

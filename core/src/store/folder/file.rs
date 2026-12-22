@@ -55,6 +55,7 @@ pub(super) fn write(store: &Store, path: &str, device: &Device, now: &str) -> Re
 /// A copy found good is remembered, by its path and its mark, so that a
 /// join of it a moment later need not check it whole again.
 pub(crate) fn inspect(path: &str) -> LibraryFile {
+    forget_gone();
     let before = mark(path);
     let file = described(look(path, true));
     if file.state == LibraryFileState::Good
@@ -90,16 +91,33 @@ fn described(found: Result<Option<LibraryFile>>) -> LibraryFile {
 
 /// The private copies this process has checked whole and found good, by
 /// path, each with its mark as it was checked. A copy is remembered only in
-/// this process, and is forgotten when it is joined.
+/// this process, and is forgotten when it is joined, or once it is no
+/// longer there.
 static CHECKED: LazyLock<Mutex<HashMap<String, Mark>>> = LazyLock::new(Mutex::default);
 
+/// Forget the copies that are no longer there: swept away by a look, or
+/// removed by anything else. What is remembered cannot grow without end.
+pub(super) fn forget_gone() {
+    lock(&CHECKED).retain(|path, _| std::path::Path::new(path).exists());
+}
+
+/// True if this process remembers the copy at `path` as checked whole and
+/// found good, for the core's tests.
+#[doc(hidden)]
+pub fn remembers(path: &str) -> bool {
+    lock(&CHECKED).contains_key(path)
+}
+
 /// What tells one state of a file from another without reading it: its
-/// size, when it was last written to the nanosecond, and its number and its
-/// disk's.
+/// size, when it was last written to the nanosecond, when anything about
+/// it last changed to the nanosecond, and its number and its disk's. The
+/// last change time is set by the system alone: a program can set a file's
+/// time of writing back, and not that one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Mark {
     size: u64,
     modified: (i64, i64),
+    changed: (i64, i64),
     number: (u64, u64),
 }
 
@@ -111,6 +129,7 @@ fn mark(path: &str) -> Option<Mark> {
     Some(Mark {
         size: metadata.size(),
         modified: (metadata.mtime(), metadata.mtime_nsec()),
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
         number: (metadata.dev(), metadata.ino()),
     })
 }

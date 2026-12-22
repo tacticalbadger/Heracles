@@ -20,7 +20,7 @@ mod carry;
 #[doc(hidden)]
 pub mod internals {
     pub use super::counts::{Counts, Order};
-    pub use super::file::whole_checks;
+    pub use super::file::{remembers, whole_checks};
     pub use super::parts::{Kind, Thing, hash, things};
 }
 

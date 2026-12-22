@@ -20,7 +20,7 @@ mod carry;
 #[doc(hidden)]
 pub mod internals {
     pub use super::counts::{Counts, Order};
-    pub use super::file::whole_checks;
+    pub use super::file::{remembers, whole_checks};
     pub use super::parts::{Kind, Thing, hash, things};
 }
 
@@ -54,7 +54,9 @@ impl Store {
     }
 
     /// This working copy's id, made on first asking. It is a new one when
-    /// the database has been carried to another Mac.
+    /// the database has been carried to another Mac, or finds itself in
+    /// another file than the one it was in: put back from a backup, or
+    /// copied.
     pub fn folder_copy_id(&self, device: Device) -> Result<String> {
         self.write(|tx, _| identity::copy_id(tx, &device))
     }

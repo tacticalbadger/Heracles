@@ -10,85 +10,82 @@
 //! it in the same place. What is put right is this Mac's own change: the
 //! join's closing stamp counts it, and it travels in this Mac's next file.
 //!
-//! Only what is wrong is touched, and the GitHub board is never moved or
-//! counted among its siblings here: it is not stamped, and does not travel.
+//! Only what is wrong is touched, and the GitHub board is never counted
+//! among its siblings here: it is not stamped, and does not travel. It is
+//! moved only out of a notebook in the trash, on this Mac alone.
 
 use super::super::notes::{NoteRow, insert_note};
 use super::super::{Changes, now, query_ids, query_optional};
+use super::apply;
 use super::counts::Counts;
-use super::identity::{board_id, derived_id, library_id, meta};
+use super::identity::{board_id, derived_id, library_id};
 use super::join::{Key, Side};
 use super::parts::{self, Kind};
 use crate::error::Result;
 use crate::model::NoteKind;
 use rusqlite::{Connection, params};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The tag of the derived id of the notebook made when none is left.
 const TAG: &str = "heracles-notebook";
 
-/// Put right what the join left, in the order the design gives: a note in
-/// the trash's keeping comes out, a loop is broken, a library with no
-/// notebook is given one, and siblings that share a position are given
+/// Put right what the join left, in the order the design gives: a library
+/// with no notebook out of the trash is given one, a note in the trash's
+/// keeping comes out, a loop is broken, the GitHub board comes out of a
+/// notebook in the trash, and siblings that share a position are given
 /// places of their own. Each note or list touched is announced.
+///
+/// The notebook comes first, so that what comes out of the trash or out of
+/// a loop always has a notebook to go to that is shown.
 pub(super) fn put_right(tx: &Connection, changes: &mut Changes, library: &str) -> Result<()> {
     let board = board_id(tx)?;
     let board = board.as_deref();
+    if first_notebook(tx)?.is_none() {
+        notebook(tx, library, changes)?;
+    }
     out_of_the_trash(tx, changes, board)?;
-    if notes_in_loops(tx, changes, library, board)? {
+    if notes_in_loops(tx, changes, board)? {
         // A note that hung below a loop of notes in the trash now has a
         // notebook above it, and is brought out as any other.
         out_of_the_trash(tx, changes, board)?;
     }
     tasks_in_loops(tx, changes, board)?;
-    if first_notebook(tx)?.is_none() {
-        notebook(tx, library, changes)?;
-    }
+    board_out_of_the_trash(tx, changes, board)?;
     places_of_their_own(tx, changes, board)
 }
 
-/// Before a join deletes, see that a notebook stays: there is always one.
-/// If what it deletes would leave none, the notebook made when none is left
-/// is made first, so that the GitHub board has one to go to; it is the same
-/// notebook `put_right` would make afterwards. If that notebook is itself
-/// among what is to be deleted, it is taken out and stays, as a thing
-/// staying against a mark does: what it says is counted as the greater of
-/// the two sides' counts and one more change of this working copy's, so
-/// that its staying outranks the mark on every Mac.
+/// Before a join deletes, see that a notebook not in the trash stays:
+/// there is always one. If what it deletes would leave none, the notebook
+/// made when none is left is made first, or brought out of the trash, so
+/// that the GitHub board has one to go to; it is the same notebook
+/// `put_right` would give the library afterwards. If that notebook is
+/// itself among what is to be deleted, it is taken out and stays, as a
+/// thing staying against a mark does (`apply::stays`), so that its staying
+/// outranks the mark on every Mac.
 ///
 /// Returns what is to be deleted.
 pub(super) fn before_deleting(
     tx: &Connection,
     doomed: &BTreeSet<Key>,
+    mine: &Side,
     theirs: &Side,
+    copy: &str,
+    now: &str,
     changes: &mut Changes,
 ) -> Result<BTreeSet<Key>> {
     let mut doomed = doomed.clone();
-    let notebooks = query_ids(tx, "SELECT id FROM notes WHERE kind = 'notebook'", [])?;
+    let notebooks = query_ids(tx, "SELECT id FROM notes WHERE kind = 'notebook' AND trashed = 0", [])?;
     if notebooks.into_iter().any(|id| !doomed.contains(&(Kind::Note, id))) {
         return Ok(doomed);
     }
     let library = library_id(tx)?.unwrap_or_default();
     let key = (Kind::Note, notebook_id(&library));
-    if !doomed.remove(&key) {
-        notebook(tx, &library, changes)?;
-        return Ok(doomed);
+    if doomed.remove(&key) {
+        apply::stays(tx, &key, mine, theirs, copy, now)?;
+        changes.note(&key.1);
     }
-    let recorded: String = tx.query_row(
-        "SELECT says_counts FROM folder_things WHERE kind = 'note' AND id = ?1",
-        [&key.1],
-        |row| row.get(0),
-    )?;
-    let mut counts = Counts::parse(&recorded)?;
-    if let Some(mark) = theirs.row(&key) {
-        counts = counts.greater(&mark.says.counts);
-    }
-    counts.bump(&meta(tx, "copy")?.unwrap_or_default());
-    tx.execute(
-        "UPDATE folder_things SET gone = 0, says_counts = ?2, says_at = ?3 WHERE kind = 'note' AND id = ?1",
-        params![key.1, counts.to_json(), now()],
-    )?;
-    changes.note(&key.1);
+    notebook(tx, &library, changes)?;
     Ok(doomed)
 }
 
@@ -98,30 +95,39 @@ fn notebook_id(library: &str) -> String {
     derived_id(TAG, library, "")
 }
 
-/// Make the notebook made when none is left: titled `Notebook`, first at
-/// the top. If its id is marked gone here, the closing stamp finds it there
-/// again and clears the mark.
+/// Give the library the notebook made when none is left, and return its
+/// id. It is made, titled `Notebook`, first at the top; if its id is marked
+/// gone here, the closing stamp finds it there again and clears the mark.
+/// If it is there already and in the trash, it alone is brought out: what
+/// was put in the trash with it stays there, and is shown there.
 fn notebook(tx: &Connection, library: &str, changes: &mut Changes) -> Result<String> {
     let id = notebook_id(library);
-    insert_note(
-        tx,
-        NoteRow {
-            id: &id,
-            kind: NoteKind::Notebook,
-            parent_id: None,
-            title: "Notebook",
-            icon: None,
-            position: 0,
-            now: &now(),
-        },
-    )?;
+    let trashed: Option<bool> = query_optional(tx, "SELECT trashed FROM notes WHERE id = ?1", [&id], |row| row.get(0))?;
+    match trashed {
+        Some(false) => return Ok(id),
+        Some(true) => {
+            tx.execute("UPDATE notes SET trashed = 0, archived = 0 WHERE id = ?1", [&id])?;
+        }
+        None => insert_note(
+            tx,
+            NoteRow {
+                id: &id,
+                kind: NoteKind::Notebook,
+                parent_id: None,
+                title: "Notebook",
+                icon: None,
+                position: 0,
+                now: &now(),
+            },
+        )?,
+    }
     changes.note(&id);
     Ok(id)
 }
 
-/// The first notebook, one not in the trash before one that is.
+/// The first notebook not in the trash: by position, then id.
 fn first_notebook(tx: &Connection) -> Result<Option<String>> {
-    let sql = "SELECT id FROM notes WHERE kind = 'notebook' ORDER BY trashed, position, id LIMIT 1";
+    let sql = "SELECT id FROM notes WHERE kind = 'notebook' AND trashed = 0 ORDER BY position, id LIMIT 1";
     query_optional(tx, sql, [], |row| row.get(0))
 }
 
@@ -143,8 +149,8 @@ fn move_note(tx: &Connection, changes: &mut Changes, id: &str, home: &str, board
 /// A note not in the trash whose parent is (a page added on one Mac to a
 /// section trashed on the other) is moved up to the nearest note above it
 /// that is not, or else to the first notebook that is not, as bringing a
-/// note back from the trash does. With no notebook out of the trash, it is
-/// left where it is, as bringing it back would leave it.
+/// note back from the trash does. There is always such a notebook: it is
+/// made first if there is none.
 fn out_of_the_trash(tx: &Connection, changes: &mut Changes, board: Option<&str>) -> Result<()> {
     let hidden = query_ids(
         tx,
@@ -172,8 +178,7 @@ fn out_of_the_trash(tx: &Connection, changes: &mut Changes, board: Option<&str>)
             above = parent;
         }
         if home.is_none() {
-            let sql = "SELECT id FROM notes WHERE kind = 'notebook' AND trashed = 0 ORDER BY position, id LIMIT 1";
-            home = query_optional(tx, sql, [], |row| row.get(0))?;
+            home = first_notebook(tx)?;
         }
         if let Some(home) = home {
             move_note(tx, changes, &id, &home, board)?;
@@ -188,19 +193,14 @@ fn parent_of(tx: &Connection, id: &str) -> Result<Option<String>> {
 
 /// A note that cannot be reached from a notebook, because it is in a loop
 /// of notes each inside the next (two Macs each moved one of a pair into
-/// the other), is moved to the end of the first notebook. Each note in the
-/// loop is moved; what hangs below the loop stays inside what it is in.
-/// True if any note was moved.
-fn notes_in_loops(tx: &Connection, changes: &mut Changes, library: &str, board: Option<&str>) -> Result<bool> {
+/// the other), is moved to the end of the first notebook not in the trash.
+/// Each note in the loop is moved; what hangs below the loop stays inside
+/// what it is in. True if any note was moved.
+fn notes_in_loops(tx: &Connection, changes: &mut Changes, board: Option<&str>) -> Result<bool> {
     let parents = parents(tx, "SELECT id, parent_id FROM notes WHERE id IS NOT ?1", board)?;
     let looped = in_loops(&parents);
-    if looped.is_empty() {
-        return Ok(false);
-    }
-    let home = match first_notebook(tx)? {
-        Some(home) => home,
-        None => notebook(tx, library, changes)?,
-    };
+    // There is always a notebook not in the trash: it was made first.
+    let Some(home) = first_notebook(tx)?.filter(|_| !looped.is_empty()) else { return Ok(false) };
     let order = in_order(tx, "notes", &looped)?;
     for id in order {
         move_note(tx, changes, &id, &home, board)?;
@@ -227,6 +227,23 @@ fn tasks_in_loops(tx: &Connection, changes: &mut Changes, board: Option<&str>) -
             params![id, column],
         )?;
         changes.board(&list);
+    }
+    Ok(())
+}
+
+/// The GitHub board, not in the trash itself, in a notebook that is (one
+/// trashed on another Mac), or in none, is moved to the end of the first
+/// notebook not in the trash, so that it is shown, and is not emptied with
+/// the trash. It is not stamped and does not travel: the move is this
+/// Mac's alone.
+fn board_out_of_the_trash(tx: &Connection, changes: &mut Changes, board: Option<&str>) -> Result<()> {
+    let Some(board) = board else { return Ok(()) };
+    let sql = "SELECT board.trashed, parent.trashed FROM notes board LEFT JOIN notes parent ON parent.id = board.parent_id
+               WHERE board.id = ?1";
+    let found: Option<(bool, Option<bool>)> = query_optional(tx, sql, [board], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let Some((false, None | Some(true))) = found else { return Ok(()) };
+    if let Some(home) = first_notebook(tx)? {
+        move_note(tx, changes, board, &home, Some(board))?;
     }
     Ok(())
 }
@@ -286,58 +303,111 @@ fn in_order(tx: &Connection, table: &str, ids: &BTreeSet<String>) -> Result<Vec<
     Ok(positioned.into_iter().map(|(_, id)| id).collect())
 }
 
-/// Siblings left sharing a position are given positions of their own,
-/// `0…n-1` in order of position, then name or title, then id: notes by
-/// their parent, columns by their list, tasks by their column or their
-/// parent task. A group in which no two share a position is left as it is,
-/// gaps and all, and so is the GitHub board and all that is in it.
+/// One of a group of siblings, as the renumbering orders it.
+#[derive(Debug, Clone)]
+struct Sibling {
+    id: String,
+    position: i64,
+    /// True for a kept-twice copy nobody has moved by hand: its counts for
+    /// where it sits are exactly the fixed ones.
+    kept: bool,
+    /// Its title, or a column's name.
+    name: String,
+}
+
+/// The order siblings are given places in: by position; at one position a
+/// kept-twice copy nobody has moved after everything else, so that a copy
+/// never takes its original's place; then by name, ignoring the case of
+/// ASCII letters as SQLite's `NOCASE` does; then by id. It reads nothing
+/// but what every Mac holds alike.
+fn sibling_order(a: &Sibling, b: &Sibling) -> Ordering {
+    let folded = |name: &str| name.bytes().map(|byte| byte.to_ascii_lowercase()).collect::<Vec<u8>>();
+    (a.position, a.kept)
+        .cmp(&(b.position, b.kept))
+        .then_with(|| folded(&a.name).cmp(&folded(&b.name)))
+        .then_with(|| a.id.cmp(&b.id))
+}
+
+/// The new places of a group of siblings: each that must move, with the
+/// position it is given. Going through the group in order, each takes the
+/// greater of its own position and one more than the place just given.
+/// A thing that has a place of its own keeps it unless one before it
+/// pushes it, and gaps stay: nothing is moved that neither shares a place
+/// nor is pushed.
+fn new_places(mut group: Vec<Sibling>) -> Vec<(String, i64)> {
+    group.sort_by(sibling_order);
+    let mut moved = Vec::new();
+    let mut given: Option<i64> = None;
+    for sibling in group {
+        let place = given.map_or(sibling.position, |given| sibling.position.max(given.saturating_add(1)));
+        if place != sibling.position {
+            moved.push((sibling.id, place));
+        }
+        given = Some(place);
+    }
+    moved
+}
+
+/// Siblings left sharing a position are given positions of their own, as
+/// `new_places` gives them: notes by their parent, columns by their list,
+/// tasks by their column or their parent task. The GitHub board and all
+/// that is in it are left as they are.
 fn places_of_their_own(tx: &Connection, changes: &mut Changes, board: Option<&str>) -> Result<()> {
-    // Each query gives a thing's group, its id, its position, and what is
-    // announced when it moves: a note itself, or a column's or task's list.
+    // Each query gives a thing's group, its id, its position, whether it is
+    // a copy nobody has moved, its name, and what is announced when it
+    // moves: a note itself, or a column's or task's list.
     let siblings = [
         (
-            "SELECT parent_id, id, position, id FROM notes WHERE id IS NOT ?1
-             ORDER BY position, title COLLATE NOCASE, id",
+            "SELECT thing.parent_id, thing.id, thing.position, kept.id IS NOT NULL, thing.title, thing.id
+             FROM notes thing
+             LEFT JOIN folder_things kept
+                 ON kept.kind = 'note' AND kept.id = thing.id AND kept.gone = 0 AND kept.sits_counts = ?2
+             WHERE thing.id IS NOT ?1",
             "UPDATE notes SET position = ?2 WHERE id = ?1",
             Kind::Note,
         ),
         (
-            "SELECT todo_list_id, id, position, todo_list_id FROM task_columns WHERE todo_list_id IS NOT ?1
-             ORDER BY position, name COLLATE NOCASE, id",
+            "SELECT thing.todo_list_id, thing.id, thing.position, kept.id IS NOT NULL, thing.name, thing.todo_list_id
+             FROM task_columns thing
+             LEFT JOIN folder_things kept
+                 ON kept.kind = 'column' AND kept.id = thing.id AND kept.gone = 0 AND kept.sits_counts = ?2
+             WHERE thing.todo_list_id IS NOT ?1",
             "UPDATE task_columns SET position = ?2 WHERE id = ?1",
             Kind::Column,
         ),
         (
-            "SELECT coalesce('task ' || parent_task_id, 'column ' || column_id), id, position, todo_list_id
-             FROM tasks WHERE todo_list_id IS NOT ?1
-             ORDER BY position, title COLLATE NOCASE, id",
+            "SELECT coalesce('task ' || thing.parent_task_id, 'column ' || thing.column_id), thing.id, thing.position,
+                    kept.id IS NOT NULL, thing.title, thing.todo_list_id
+             FROM tasks thing
+             LEFT JOIN folder_things kept
+                 ON kept.kind = 'task' AND kept.id = thing.id AND kept.gone = 0 AND kept.sits_counts = ?2
+             WHERE thing.todo_list_id IS NOT ?1",
             "UPDATE tasks SET position = ?2 WHERE id = ?1",
             Kind::Task,
         ),
     ];
+    let fixed = Counts::kept().to_json();
     for (select, update, kind) in siblings {
-        // Rows come in the order wanted, so each group keeps it.
-        let mut groups: BTreeMap<Option<String>, Vec<(String, i64, String)>> = BTreeMap::new();
+        let mut groups: BTreeMap<Option<String>, Vec<Sibling>> = BTreeMap::new();
+        let mut announced: HashMap<String, String> = HashMap::new();
         let mut statement = tx.prepare(select)?;
-        let mut rows = statement.query([board])?;
+        let mut rows = statement.query(params![board, fixed])?;
         while let Some(row) = rows.next()? {
-            groups.entry(row.get(0)?).or_default().push((row.get(1)?, row.get(2)?, row.get(3)?));
+            let sibling = Sibling { id: row.get(1)?, position: row.get(2)?, kept: row.get(3)?, name: row.get(4)? };
+            announced.insert(sibling.id.clone(), row.get(5)?);
+            groups.entry(row.get(0)?).or_default().push(sibling);
         }
-        for siblings in groups.values() {
+        for group in groups.into_values() {
             let mut positions = HashSet::new();
-            if siblings.iter().all(|(_, position, _)| positions.insert(*position)) {
+            if group.iter().all(|sibling| positions.insert(sibling.position)) {
                 continue;
             }
-            for (position, (id, old, announced)) in siblings.iter().enumerate() {
-                let position = position as i64;
-                if *old == position {
-                    continue;
-                }
+            for (id, position) in new_places(group) {
                 tx.execute(update, params![id, position])?;
-                keep_fixed(tx, kind, id)?;
+                keep_fixed(tx, kind, &id)?;
                 match kind {
-                    Kind::Note => changes.note(announced),
-                    _ => changes.board(announced),
+                    Kind::Note => changes.note(&announced[&id]),
+                    _ => changes.board(&announced[&id]),
                 }
             }
         }
@@ -391,6 +461,57 @@ mod tests {
             ("outside", Some("unlisted")),
         ]));
         assert_eq!(ids(&found), ["self", "x", "y"]);
+    }
+
+    fn sibling(id: &str, position: i64, name: &str) -> Sibling {
+        Sibling { id: id.to_string(), position, kept: false, name: name.to_string() }
+    }
+
+    /// What moves, each as its id and its new position.
+    fn moved(group: Vec<Sibling>) -> Vec<String> {
+        new_places(group).into_iter().map(|(id, at)| format!("{id} {at}")).collect()
+    }
+
+    #[test]
+    fn a_tie_at_the_end_moves_only_the_one_that_sorts_last() {
+        let group = vec![
+            sibling("b", 1, "B"),
+            sibling("c", 2, "C"),
+            sibling("d", 3, "D"),
+            sibling("s", 4, "S new"),
+            sibling("k", 4, "K new"),
+        ];
+        assert_eq!(moved(group), ["s 5"], "the gap at the front stays");
+    }
+
+    #[test]
+    fn a_tie_pushes_only_what_it_runs_into_and_gaps_stay() {
+        let group = vec![
+            sibling("a", 0, "Apples"),
+            sibling("b", 0, "Beans"),
+            sibling("c", 1, "Canes"),
+            sibling("d", 2, "Dill"),
+            sibling("e", 7, "Eggs"),
+        ];
+        assert_eq!(moved(group), ["b 1", "c 2", "d 3"]);
+        // Nothing shared: nothing moves, gaps and all.
+        assert!(moved(vec![sibling("a", 2, "A"), sibling("b", 5, "B")]).is_empty());
+        assert!(moved(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn the_order_of_places_is_position_then_an_unmoved_copy_last_then_name_then_id() {
+        let mut copy = sibling("copy", 3, "A plan (from Study MacBook)");
+        copy.kept = true;
+        let group = vec![copy, sibling("original", 3, "Garden plan"), sibling("herb", 4, "Herb bed")];
+        assert_eq!(moved(group), ["copy 4", "herb 5"], "a copy never takes its original's place");
+
+        // Names ignore the case of ASCII letters; the id settles a tie.
+        let group = vec![sibling("z", 0, "beans"), sibling("y", 0, "Apples"), sibling("x", 0, "BEANS")];
+        assert_eq!(moved(group), ["x 1", "z 2"]);
+        // Read in any order, the same places are given.
+        let group = vec![sibling("x", 0, "BEANS"), sibling("z", 0, "beans"), sibling("y", 0, "Apples")];
+        assert_eq!(moved(group), ["x 1", "z 2"]);
     }
 
     #[test]

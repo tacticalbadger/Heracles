@@ -107,6 +107,7 @@ pub(super) fn look(folder: &Path, private_dir: &Path, seen: Option<FileMark>, re
             let _ = std::fs::remove_file(entry.path());
         }
     }
+    super::file::forget_gone();
 
     let library = folder.join(LIBRARY_FILE);
     let mut found = Look { mark: None, copy: None, file: None, strays: Vec::new(), others: false };

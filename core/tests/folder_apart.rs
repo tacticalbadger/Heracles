@@ -240,6 +240,38 @@ fn both_macs_settling_it_at_once_make_one_copy() {
 }
 
 #[test]
+fn a_copy_made_on_two_macs_from_files_of_different_ages_ends_the_same() {
+    let (study, kitchen) = two_macs();
+    let garden = page(&study.store, "Garden plan", "Seeds");
+    page(&study.store, "Herb bed", "Thyme");
+    settle(&[&study, &kitchen]);
+    write(&study, &garden.id, "Beans", TEN);
+    write(&kitchen, &garden.id, "Peas", FIVE_PAST);
+    // Kitchen takes a file of Study's made before Study made the page a
+    // favourite, so the losing version's time of where it sits differs.
+    let older = file_of(&study);
+    let from_kitchen = file_of(&kitchen);
+    study.store.set_note_favorited(&garden.id, true).unwrap();
+    assert!(stamp_at(&study, TEN_PAST));
+
+    let to_study = join(&study, &from_kitchen).unwrap();
+    let to_kitchen = join(&kitchen, &older).unwrap();
+    assert_eq!(to_study.kept_twice, to_kitchen.kept_twice, "each made the same copy");
+    let copy = to_study.kept_twice[0].clone();
+    let sits_at = |mac: &Mac| -> String {
+        raw(mac)
+            .query_row("SELECT sits_at FROM folder_things WHERE kind = 'note' AND id = ?1", [&copy], |row| row.get(0))
+            .unwrap()
+    };
+    assert_ne!(sits_at(&study), sits_at(&kitchen), "the two copies were made with two times");
+
+    settle(&[&study, &kitchen]);
+    assert_eq!(sits_at(&study), sits_at(&kitchen), "the later time is kept on both");
+    same(&study, &kitchen);
+    quiet(&study, &kitchen);
+}
+
+#[test]
 fn a_copy_the_person_deleted_is_not_made_again() {
     let (study, kitchen, loft) = three_macs();
     let garden = page(&study.store, "Garden plan", "Seeds");

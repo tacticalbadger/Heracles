@@ -173,9 +173,11 @@ extension LibraryFolderSync {
                 // The folder's file is not the one this round last wrote or
                 // read: another Mac put its own there meanwhile, perhaps the
                 // moment after this one's. The watcher's word of it is not
-                // let go, and another round takes it in.
+                // let go, and another round takes it in, after the same
+                // delay as a change made here: a folder whose file a cloud
+                // service keeps making again cannot drive rounds back to back.
                 standing = nil
-                if watching { Task { await self.round() } }
+                aChangeWasMade()
             }
             unreachableSince = nil
             // Up to date only when the folder's file holds what this Mac

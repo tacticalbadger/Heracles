@@ -88,8 +88,9 @@ extension LibraryFolderSync {
         }
     }
 
-    /// A change the person made: a round once there have been none for a while.
-    private func aChangeWasMade() {
+    /// A change the person made, or a round that found a file in the
+    /// folder it did not know: a round once there have been none for a while.
+    func aChangeWasMade() {
         guard watching else { return }
         afterChange?.cancel()
         let delay = afterAChange

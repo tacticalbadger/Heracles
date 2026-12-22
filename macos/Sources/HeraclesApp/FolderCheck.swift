@@ -53,8 +53,12 @@ public enum FolderCheck {
             return "the folder of turns \(turns.path) is not there"
         }
         // Everything the check touches is inside its own throwaway folder.
+        // Both sides are compared with their symbolic links resolved, so a
+        // link inside the folder cannot lead the check to a folder outside it.
+        let turnsPath = turns.resolvingSymlinksInPath().path
         let inside = { (path: String) in
-            URL(fileURLWithPath: path).standardizedFileURL.path.hasPrefix(turns.path + "/")
+            URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+                .hasPrefix(turnsPath + "/")
         }
         guard inside(dataDir) else { return "HERACLES_DATA_DIR is not inside the folder of turns" }
         let folder = environment["HERACLES_LIBRARY_FOLDER"] ?? ""

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks of the release scripts' own safeguards. Needs no build, no
 # certificate and no network, and changes nothing outside a temporary
-# folder.
+# folder but a stand-in folder and a link under build/, removed again.
 #
 # Usage: macos/test-release-scripts.sh
 #
@@ -11,7 +11,8 @@
 #                           higher than the one in the published feed
 #   release.sh              stops before building when the update key is
 #                           not to be had
-#   folder-check.sh         uses no work folder outside build/
+#   folder-check.sh         takes no work folder but build/folder-check
+#                           or a folder below it
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -124,14 +125,52 @@ expect "a release whose update key cannot be read stops at once" 1 \
 said "and says it is about the update key" "update key"
 
 echo "== folder-check.sh"
-# Everything the folder check makes is inside build/. Asked for a work
-# folder anywhere else, it stops before it makes or starts anything.
+# The folder check deletes its work folder before it starts and again when
+# it ends, so the only work folder it takes is build/folder-check or a
+# folder below it. Asked for any other, it stops before it makes, deletes
+# or starts anything.
 expect "a work folder outside build/ is refused" 1 macos/folder-check.sh "$WORK/folder-check"
-said "and the refusal says it must be inside build/" "must be inside build/"
+said "and the refusal says which folder it must be" "must be build/folder-check or inside it"
 [ ! -e "$WORK/folder-check" ] && echo "PASS: and nothing was made there" || {
     echo "FAIL: the refused work folder was made"
     FAILED=1
 }
+# A folder under build/ that is not the check's own, standing in for the
+# built app: refused, and left as it was. Made only if build/ has no such
+# name, and removed afterwards.
+mkdir -p build
+[ -e build/folder-check ] && HAD_OWN=1 || HAD_OWN=0
+STANDIN="build/not-folder-check-$$"
+mkdir "$STANDIN" && printf 'kept' >"$STANDIN/inside"
+expect "another folder under build/ is refused" 1 macos/folder-check.sh "$STANDIN"
+said "and the refusal says which folder it must be" "must be build/folder-check or inside it"
+[ "$(cat "$STANDIN/inside" 2>/dev/null)" = kept ] && echo "PASS: and that folder is left as it was" || {
+    echo "FAIL: the refused folder under build/ was changed"
+    FAILED=1
+}
+expect "the built app's place is refused" 1 macos/folder-check.sh build/Heracles.app
+if [ -d build/Heracles.app ]; then
+    [ -f build/Heracles.app/Contents/Info.plist ] && echo "PASS: and the built app is left as it was" || {
+        echo "FAIL: the built app was changed"
+        FAILED=1
+    }
+fi
+# A link named like a folder below the check's own, leading to the
+# stand-in: judged by where it leads, and refused.
+mkdir -p build/folder-check
+LINK="build/folder-check/link-$$"
+ln -s "$ROOT/$STANDIN" "$LINK"
+expect "a symbolic link below build/folder-check to another folder is refused" 1 macos/folder-check.sh "$LINK/again"
+[ "$(cat "$STANDIN/inside" 2>/dev/null)" = kept ] && echo "PASS: and the folder it leads to is left as it was" || {
+    echo "FAIL: the folder the link leads to was changed"
+    FAILED=1
+}
+rm -f "$LINK"
+rm -rf "$STANDIN"
+[ "$HAD_OWN" = 1 ] || rmdir build/folder-check
+expect "a folder below build/folder-check is accepted" 0 env FOLDER_CHECK_JUDGE_ONLY=1 macos/folder-check.sh build/folder-check/again
+said "and it is that folder" "build/folder-check/again."
+expect "build/folder-check itself is accepted" 0 env FOLDER_CHECK_JUDGE_ONLY=1 macos/folder-check.sh build/folder-check
 
 echo
 if [ "$FAILED" = 0 ]; then

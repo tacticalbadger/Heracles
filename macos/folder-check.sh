@@ -7,8 +7,8 @@
 #
 #   macos/folder-check.sh [work-dir]      default: build/folder-check
 #
-# The work folder must be inside build/. Everything the check uses is in
-# it: both data folders, the library folder, the files the two copies take
+# The work folder is build/folder-check or a folder below it, and nothing
+# else is accepted. Everything the check uses is in it: both data folders, the library folder, the files the two copies take
 # turns through, and their logs. Copy A ("Study MacBook") starts first and
 # writes its library to the folder; copy B ("Kitchen MacBook"), whose
 # library was never used, starts once the folder holds that file, and takes
@@ -47,15 +47,41 @@ BUNDLE_ID="com.heracles.notes.native.folder-check"
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
 
-# The work folder, as an absolute path, and inside build/: nothing outside
-# it is ever touched. It is judged before anything is made.
+# real_path <path>: the path with every part of it that exists resolved
+# for real, symbolic links included, and the parts that do not exist yet
+# (which cannot be links) added back. Fails for a part that is a file or a
+# link to nothing.
+real_path() {
+  local path=$1 rest=""
+  while [[ ! -d "$path" ]]; do
+    if [[ -e "$path" || -L "$path" ]]; then return 1; fi
+    rest="/${path##*/}$rest"
+    path="${path%/*}"
+    [[ -n "$path" ]] || path=/
+  done
+  printf '%s%s\n' "$(cd "$path" && pwd -P)" "$rest"
+}
+
+# The work folder is build/folder-check or a folder below it, and nothing
+# else: the check deletes it before it starts and again when it ends, so
+# it must never be the built app or anything else of the person's. It is
+# judged, with symbolic links resolved, before anything is made.
 case "$WORK" in /*) ;; *) WORK="$PWD/$WORK" ;; esac
 WORK="${WORK%/}"
 case "$WORK/" in */../* | */./* | *//*) fail "the work folder must be named without . , .. or //: $WORK" ;; esac
+OWN="$(real_path "$ROOT/build")/folder-check" || fail "build/ in the repository is not a folder"
+GIVEN="$WORK"
+WORK="$(real_path "$GIVEN")" || fail "the work folder must be build/folder-check or inside it: $GIVEN is not a folder"
 case "$WORK" in
-  "$ROOT/build/"?*) ;;
-  *) fail "the work folder must be inside build/: $WORK is not" ;;
+  "$OWN" | "$OWN/"?*) ;;
+  *) fail "the work folder must be build/folder-check or inside it: $GIVEN is not" ;;
 esac
+# For the release scripts' own checks: say which folder would be used, and
+# stop, having made and deleted nothing.
+if [[ -n "${FOLDER_CHECK_JUDGE_ONLY:-}" ]]; then
+  printf 'The work folder would be %s.\n' "$WORK"
+  exit 0
+fi
 
 [[ -d "$APP" ]] || fail "no app bundle at build/Heracles.app; run macos/build-app.sh first"
 
@@ -108,7 +134,8 @@ start() {
   env -u HERACLES_GITHUB -u HERACLES_LIBRARY_FOLDER "${given[@]}" \
     "$EXE" --folder-check "$role" "$WORK" -ApplePersistenceIgnoreState YES \
     >"$WORK/$role.log" 2>"$WORK/$role.err" &
-  PIDS+=($!)
+  STARTED_PID=$!
+  PIDS+=("$STARTED_PID")
 }
 
 # wait_for <pid> <seconds>: its exit status, or 124 if it is still running then.
@@ -121,7 +148,19 @@ wait_for() {
   done
   local status=0
   wait "$pid" || status=$?
+  forget_pid "$pid"
   return "$status"
+}
+
+# forget_pid <pid>: a copy that has ended and been waited for leaves the
+# list the cleanup stops, so a number the system has since given to
+# something else is never sent a signal.
+forget_pid() {
+  local kept=() pid
+  for pid in ${PIDS[@]+"${PIDS[@]}"}; do
+    [[ "$pid" == "$1" ]] || kept+=("$pid")
+  done
+  PIDS=(${kept[@]+"${kept[@]}"})
 }
 
 rm -rf "$WORK"
@@ -138,7 +177,7 @@ codesign --verify --deep --strict "$COPY" || fail "the copy does not verify afte
 step "Copy A starts, and writes its library to the folder"
 STARTED=$SECONDS
 start a "$WORK/a-data" "check-a|Study MacBook" "$FOLDER"
-A=${PIDS[0]}
+A=$STARTED_PID
 waited=0
 until [[ -f "$FOLDER/library.heracles" ]]; do
   kill -0 "$A" 2>/dev/null || failed "launch, copy a: it ended before the folder held a library file"
@@ -150,7 +189,7 @@ printf 'The folder holds library.heracles after %d s.\n' $((SECONDS - STARTED))
 
 step "Copy B starts, takes the folder's library, and the two take turns"
 start b "$WORK/b-data" "check-b|Kitchen MacBook" "$FOLDER"
-B=${PIDS[1]}
+B=$STARTED_PID
 # Seven steps of at most a minute each, and the turns between them.
 STATUS_B=0
 wait_for "$B" 900 || STATUS_B=$?
@@ -166,7 +205,8 @@ grep -q '^\[b .*COPY B PASSED$' "$WORK/b.log" && (( STATUS_B == 0 )) || failed "
 step "B's library, opened again with no folder, after B quit"
 start check "$WORK/b-data" "check-b|Kitchen MacBook"
 STATUS_CHECK=0
-wait_for "${PIDS[2]}" 120 || STATUS_CHECK=$?
+CHECK=$STARTED_PID
+wait_for "$CHECK" 120 || STATUS_CHECK=$?
 sed 's/^/    /' "$WORK/check.log"
 grep -q 'COPY B AFTER QUITTING PASSED$' "$WORK/check.log" && (( STATUS_CHECK == 0 )) ||
   failed "B's library after quitting did not pass (exit $STATUS_CHECK)"

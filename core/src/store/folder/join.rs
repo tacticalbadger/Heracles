@@ -166,6 +166,8 @@ pub(super) enum Verdict {
     Take,
     /// The two were apart, and this Mac's part is the later, or says what
     /// the file's says: it stays, and its counts become the greater of each.
+    /// Also the two the same, the file's at a later time: this Mac's part
+    /// stays, at the later time.
     KeepLater,
     /// The two were apart, and the file's part is the later: it is stored
     /// here, and its counts become the greater of each.
@@ -182,7 +184,8 @@ impl Verdict {
         matches!(self, Verdict::Take | Verdict::TakeLater)
     }
 
-    /// True if the two were apart, and the later was chosen.
+    /// True if the later was chosen: of two apart, or of two the same at
+    /// two times. What is recorded of the part is then settled.
     pub(super) fn apart(self) -> bool {
         matches!(self, Verdict::KeepLater | Verdict::TakeLater)
     }
@@ -232,6 +235,11 @@ impl Standing {
     /// and the file's, when both have the thing.
     fn verdict(self, parts: Option<(&Part, &Part)>) -> Verdict {
         match (self, parts) {
+            // The same counts and the same hash at two times: two Macs that
+            // made the same thing from files of different ages. The later
+            // time is kept, so that both end with one row; it makes nobody
+            // ahead.
+            (Standing::Same, Some((here, there))) if there.at > here.at => Verdict::KeepLater,
             (Standing::Same | Standing::OnlyHere | Standing::GoneOnlyHere | Standing::Ahead, _) => Verdict::Keep,
             (Standing::OnlyThere | Standing::Behind, _) => Verdict::Take,
             (Standing::Apart, Some((here, there))) => Verdict::later(here, there),
@@ -623,6 +631,26 @@ mod tests {
         let decision = decided(Some(moved), Some(file));
         assert_eq!((decision.says, decision.sits), (Verdict::Take, Verdict::TakeLater));
         assert!(decision.takes() && decision.apart() && decision.copy.is_none());
+    }
+
+    #[test]
+    fn the_same_part_at_two_times_keeps_the_later_time() {
+        let at = |at: &str| Part { at: at.to_string(), ..part(r#"{"kept":1}"#, Some("h")) };
+        let row = |says: &str, sits: &str| Row { gone: false, says: at(says), sits: at(sits) };
+        let verdicts = |here: Row, file: Row| {
+            let decision = decided(Some(here), Some(file));
+            (decision.says, decision.sits, decision.takes())
+        };
+
+        // The file's is later in where it sits: that time is kept, nothing
+        // of the file's is stored.
+        assert_eq!(verdicts(row(TEN, TEN), row(TEN, ELEVEN)), (Verdict::Keep, Verdict::KeepLater, false));
+        // This Mac's is the later, or both are at one time: nothing to do.
+        assert_eq!(verdicts(row(ELEVEN, ELEVEN), row(TEN, TEN)), (Verdict::Keep, Verdict::Keep, false));
+        assert_eq!(verdicts(row(TEN, TEN), row(TEN, TEN)), (Verdict::Keep, Verdict::Keep, false));
+        // It makes nobody ahead.
+        assert!(!row(TEN, TEN).beyond(&row(ELEVEN, ELEVEN)));
+        assert!(!row(ELEVEN, ELEVEN).beyond(&row(TEN, TEN)));
     }
 
     #[test]

@@ -73,7 +73,6 @@ pub(super) fn before_deleting(
     mine: &Side,
     theirs: &Side,
     copy: &str,
-    now: &str,
     changes: &mut Changes,
 ) -> Result<BTreeSet<Key>> {
     let mut doomed = doomed.clone();
@@ -84,7 +83,7 @@ pub(super) fn before_deleting(
     let library = library_id(tx)?.unwrap_or_default();
     let key = (Kind::Note, notebook_id(&library));
     if doomed.remove(&key) {
-        apply::stays(tx, &key, mine, theirs, copy, now)?;
+        apply::stays(tx, &key, mine, theirs, copy)?;
         changes.note(&key.1);
     }
     notebook(tx, &library, changes)?;

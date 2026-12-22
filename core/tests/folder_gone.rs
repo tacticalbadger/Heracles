@@ -9,7 +9,9 @@ use heracles_core::{CoreError, NewNote, NewTask, Note, NoteKind, PdfText, Store,
 use rusqlite::{Connection, params};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use support::folder::{KITCHEN, LOFT, Mac, STUDY, adopt, file_of, give, join, mac, page, raw, same, settle, text_of};
+use support::folder::{
+    KITCHEN, LOFT, Mac, STUDY, adopt, file_of, give, join, mac, page, raw, same, settle, stamp_at, text_of,
+};
 use support::{ALMANAC, Issue, board_with, first_look};
 
 /// Study and Kitchen as two Macs of one library that have each taken in
@@ -707,4 +709,86 @@ fn a_pdf_deleted_elsewhere_lets_go_of_its_file() {
     assert_eq!(let_go, 1, "Kitchen has let go of the file, and will take it out of the folder");
     settle(&[&study, &kitchen]);
     same(&study, &kitchen);
+}
+
+#[test]
+fn the_github_board_moved_by_a_delete_never_goes_into_an_archived_notebook() {
+    let (study, kitchen) = two_macs();
+    let mut notebooks: Vec<Note> =
+        study.store.list_notes().unwrap().into_iter().filter(|note| note.kind == NoteKind::Notebook).collect();
+    notebooks.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
+    let first = notebooks.remove(0);
+    let home = note(&study.store, NoteKind::Notebook, "Board home", None);
+    note(&study.store, NoteKind::Notebook, "Allotment", None);
+    settle(&[&study, &kitchen]);
+    let board = board_with(&kitchen.store, &[ALMANAC]);
+    kitchen.store.move_note(&board.id, Some(&home.id), None).unwrap();
+    settle(&[&study, &kitchen]);
+
+    // The first notebook by place is archived, and the board's own deleted.
+    study.store.set_note_archived(&first.id, true).unwrap();
+    study.store.delete_note(&home.id).unwrap();
+    give(&study, &kitchen);
+
+    let moved = kitchen.store.get_note(&board.id).unwrap().expect("the board is there");
+    let parent = kitchen.store.get_note(moved.parent_id.as_deref().unwrap()).unwrap().expect("its notebook is there");
+    assert!(!parent.archived && !parent.trashed, "in a notebook that is shown");
+    settle(&[&study, &kitchen]);
+    same(&study, &kitchen);
+}
+
+/// A thing that stays against a mark keeps the time of what it says. A
+/// later rename and tick made on a third Mac are then not beaten by the
+/// title and state that did not change.
+#[test]
+fn a_thing_that_stays_against_a_mark_keeps_its_own_time() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    let loft = mac(LOFT);
+    adopt(&study, &kitchen);
+    adopt(&study, &loft);
+    settle(&[&study, &kitchen, &loft]);
+    let garden = page(&study.store, "Old title", "Beans by the wall");
+    let list = note(&study.store, NoteKind::TodoList, "Trip", None);
+    let first = study.store.list_columns(&list.id).unwrap().remove(0).id;
+    let tent = card(&study.store, &list, &first, "Tent");
+    let later = study.store.create_column(&list.id, "Later").unwrap();
+    stamp_at(&study, "2026-12-01T09:00:00.000Z");
+    settle(&[&study, &kitchen, &loft]);
+
+    // Study moves both; Loft deletes both without having seen the moves.
+    study.store.set_note_favorited(&garden.id, true).unwrap();
+    study.store.move_task(&tent.id, Some(&later.id), None, None).unwrap();
+    stamp_at(&study, "2026-12-01T10:00:00.000Z");
+    loft.store.delete_note(&garden.id).unwrap();
+    loft.store.delete_task(&tent.id).unwrap();
+    stamp_at(&loft, "2026-12-01T10:01:00.000Z");
+    // Kitchen renames the page and ticks the card, after both.
+    kitchen.store.rename_note(&garden.id, "New title").unwrap();
+    let ticked = TaskPatch {
+        title: None,
+        description: None,
+        completed: Some(true),
+        due_date: None,
+        deadline: None,
+        priority: None,
+        labels: None,
+        reminders: None,
+        location: None,
+    };
+    kitchen.store.update_task(&tent.id, ticked).unwrap();
+    stamp_at(&kitchen, "2026-12-01T10:05:00.000Z");
+
+    // Study takes Loft's file first: both stay against the marks.
+    give(&loft, &study);
+    settle(&[&study, &kitchen, &loft]);
+
+    for mac in [&study, &kitchen, &loft] {
+        let title = mac.store.get_note(&garden.id).unwrap().map(|note| note.title);
+        assert_eq!(title.as_deref(), Some("New title"), "{}", mac.device.name);
+        let done = mac.store.get_task(&tent.id).unwrap().map(|task| task.completed);
+        assert_eq!(done, Some(true), "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+    same(&study, &loft);
 }

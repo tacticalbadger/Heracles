@@ -109,18 +109,19 @@ pub(super) fn store(
 
 /// Record that a thing stays against a mark, here or in the file, once it
 /// is stored: what it says is counted as the greater of the two sides'
-/// counts and one more change of this working copy's, at `now`. Its
-/// staying then outranks the mark on every Mac. Where it sits, and the
-/// hashes, are as they are recorded.
-pub(super) fn stays(tx: &Connection, key: &Key, mine: &Side, theirs: &Side, copy: &str, now: &str) -> Result<()> {
+/// counts and one more change of this working copy's. Its staying then
+/// outranks the mark on every Mac. The time of what it says stays its own,
+/// so that a field changed later on another Mac is not beaten by what did
+/// not change. Where it sits, and the hashes, are as they are recorded.
+pub(super) fn stays(tx: &Connection, key: &Key, mine: &Side, theirs: &Side, copy: &str) -> Result<()> {
     let (Some(here), Some(there)) = (mine.rows.get(key), theirs.row(key)) else {
         return Err(CoreError::Join(format!("the {} {} stays, and one side has no row of it", key.0.as_str(), key.1)));
     };
     let mut counts = here.says.counts.greater(&there.says.counts);
     counts.bump(copy);
     tx.execute(
-        "UPDATE folder_things SET gone = 0, says_counts = ?3, says_at = ?4 WHERE kind = ?1 AND id = ?2",
-        params![key.0.as_str(), key.1, counts.to_json(), now],
+        "UPDATE folder_things SET gone = 0, says_counts = ?3 WHERE kind = ?1 AND id = ?2",
+        params![key.0.as_str(), key.1, counts.to_json()],
     )?;
     Ok(())
 }

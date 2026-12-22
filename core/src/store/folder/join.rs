@@ -398,7 +398,7 @@ pub(super) fn join_in(
     apply::names(tx, &copies(file)?)?;
     let taken = apply::store(tx, &decisions, &held, &mine, &theirs, changes)?;
     for key in &gone.kept {
-        apply::stays(tx, key, &mine, &theirs, &copy, now)?;
+        apply::stays(tx, key, &mine, &theirs, &copy)?;
     }
     let kept_twice = twice::keep(tx, &decisions, &losing, &mine, &theirs, changes)?;
     let doomed = match only {
@@ -406,7 +406,7 @@ pub(super) fn join_in(
         Some(ids) => mine.times.keys().filter(|key| ids.contains(&key.1)).cloned().collect(),
     };
     // There is always a notebook not in the trash, for the GitHub board.
-    let doomed = right::before_deleting(tx, &doomed, &mine, &theirs, &copy, now, changes)?;
+    let doomed = right::before_deleting(tx, &doomed, &mine, &theirs, &copy, changes)?;
     let deleted = delete::delete(store, tx, &doomed, &gone.places, &theirs, changes)?;
     for (key, mark) in &gone.marks {
         delete::record(tx, key, mark)?;

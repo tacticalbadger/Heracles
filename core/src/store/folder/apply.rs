@@ -232,14 +232,17 @@ fn document(tx: &Connection, id: &str, written: Option<&Written>, changes: &mut 
         params![id, content],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    // A document cleared by "Use That Library" counts as stored still: its
+    // revisions go on from the one it had.
+    let had = if stored.is_none() { had_revision(tx, id)? } else { None };
     // This Mac's next revision for the note, never the file's: every window
     // sees it as newer, and the next stamp reads it again.
-    let revision = match stored {
+    let revision = match (stored, had) {
         // Neither has a document stored.
-        None if own => return Ok(Kept::default()),
-        Some((_, true)) => return Ok(Kept { revision: None, own }),
-        None => 1,
-        Some((revision, false)) => revision + 1,
+        (None, None) if own => return Ok(Kept::default()),
+        (Some((_, true)), _) => return Ok(Kept { revision: None, own }),
+        (None, had) => had.unwrap_or(0) + 1,
+        (Some((revision, false)), _) => revision + 1,
     };
     tx.execute(
         "INSERT INTO documents (note_id, content, revision) VALUES (?1, ?2, ?3)
@@ -252,6 +255,48 @@ fn document(tx: &Connection, id: &str, written: Option<&Written>, changes: &mut 
     }
     changes.document(id, revision, None);
     Ok(Kept { revision: Some(revision), own })
+}
+
+/// The revisions of the documents a library cleared to take another's in
+/// their place, by note: memory of this one write, held beside the
+/// database and never in it.
+const HAD: &str = "CREATE TEMP TABLE IF NOT EXISTS folder_had (
+    id       TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL
+) WITHOUT ROWID";
+
+/// Before the library's notes are cleared for another's: remember the
+/// revision each note's document is at, but the GitHub board's, so that a
+/// document taken for the note again is stored above it.
+pub(super) fn remember_revisions(tx: &Connection, board: Option<&str>) -> Result<()> {
+    tx.execute(HAD, [])?;
+    tx.execute("DELETE FROM temp.folder_had", [])?;
+    tx.execute(
+        "INSERT INTO temp.folder_had (id, revision) SELECT note_id, revision FROM documents WHERE note_id IS NOT ?1",
+        [board],
+    )?;
+    Ok(())
+}
+
+/// Once the other library is taken: forget the revisions remembered.
+pub(super) fn forget_revisions(tx: &Connection) -> Result<()> {
+    tx.execute("DROP TABLE IF EXISTS temp.folder_had", [])?;
+    Ok(())
+}
+
+/// The revision the note's document had before the library was cleared, if
+/// it was and the note had one.
+fn had_revision(tx: &Connection, id: &str) -> Result<Option<i64>> {
+    let remembering: Option<i64> = query_optional(
+        tx,
+        "SELECT 1 FROM sqlite_temp_master WHERE type = 'table' AND name = 'folder_had'",
+        [],
+        |row| row.get(0),
+    )?;
+    if remembering.is_none() {
+        return Ok(None);
+    }
+    query_optional(tx, "SELECT revision FROM temp.folder_had WHERE id = ?1", [id], |row| row.get(0))
 }
 
 /// What follows from a note's document: which pictures it uses, each

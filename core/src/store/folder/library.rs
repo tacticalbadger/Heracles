@@ -6,6 +6,7 @@
 use super::super::notes::next_position;
 use super::super::{Changes, Store, lock, new_id, query_ids, query_optional};
 use super::identity::{board_id, library_id, meta, set_meta};
+use super::apply;
 use super::join::{self, File};
 use crate::error::{CoreError, Result};
 use crate::folder::{Device, JoinReport, UseReport};
@@ -57,8 +58,8 @@ pub(super) fn add_to(store: &Store, path: &str, device: &Device, now: &str) -> R
 /// `backups/set-aside-<date and time>.db`, and then, in one write, every
 /// note but the GitHub board is deleted with no mark made, what this
 /// library recorded for the folder is forgotten, the file's library id is
-/// taken, the file is joined, and the board is put at the end of the first
-/// notebook the library now has. If the copy cannot be made, nothing else
+/// taken and no former one is kept, the file is joined, and the board is
+/// put at the end of the first notebook the library now has. If the copy cannot be made, nothing else
 /// is done; if the join fails, none of it is stored.
 pub(super) fn use_library(store: &Store, path: &str, device: &Device, now: &str) -> Result<UseReport> {
     let file = join::open(path)?;
@@ -79,10 +80,18 @@ pub(super) fn use_library(store: &Store, path: &str, device: &Device, now: &str)
                 tx.execute("UPDATE notes SET parent_id = ?2 WHERE id = ?1", params![board, new_id()])?;
             }
             let notes = query_ids(tx, "SELECT id FROM notes WHERE id IS NOT ?1", [&board])?;
+            // A note taken again keeps the revisions of its document going
+            // on from where they were here, so that no window or editor is
+            // ever told of a revision it has had.
+            apply::remember_revisions(tx, board.as_deref())?;
             tx.execute("DELETE FROM notes WHERE id IS NOT ?1", [&board])?;
             tx.execute_batch("DELETE FROM folder_things; DELETE FROM folder_let_go;")?;
             take_id(tx, &file)?;
+            // The library set aside is answered for good: no file of it, nor
+            // of any library it had been, is joined into this one again.
+            tx.execute("DELETE FROM folder_meta WHERE key = 'former'", [])?;
             let report = join::join_in(store, tx, changes, &file, device, now, None)?;
+            apply::forget_revisions(tx)?;
             if let Some(board) = &board {
                 rehouse_board(tx, board)?;
                 changes.note(board);

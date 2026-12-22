@@ -387,7 +387,8 @@ fn using_that_library_sets_this_one_aside_and_takes_the_other() {
     assert_eq!(text_of(&kitchen.store, &garden.id), "Beans by the wall");
     assert_eq!(kitchen.store.get_note(&ferry.id).unwrap(), None);
     assert_eq!(library_id(&kitchen), studys);
-    assert_eq!(former(&kitchen), vec![kitchens]);
+    assert_ne!(library_id(&kitchen), kitchens);
+    assert_eq!(former(&kitchen), Vec::<String>::new(), "the library set aside is no former one");
     assert!(report.join.taken >= 1, "{report:?}");
 
     let set_aside = Path::new(&report.set_aside);
@@ -405,6 +406,96 @@ fn using_that_library_sets_this_one_aside_and_takes_the_other() {
     let marked: i64 =
         raw(&study).query_row("SELECT count(*) FROM folder_things WHERE gone = 1", [], |row| row.get(0)).unwrap();
     assert_eq!(marked, 0, "nothing of Kitchen's is marked gone on Study");
+    same(&study, &kitchen);
+}
+
+#[test]
+fn a_late_file_of_the_library_set_aside_is_refused() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    page(&study.store, "Garden plan", "Beans by the wall");
+    let ferry = page(&kitchen.store, "Ferry times", "Morning sailing 07:40");
+    study.store.folder_begin(study.device.clone()).unwrap();
+    // A file of Kitchen's own library, made before the answer and carried
+    // by the service after it.
+    let late = file_of(&kitchen);
+    // Loft was added to Kitchen's library, and has files of that and of
+    // the library it had before.
+    let loft = mac(LOFT);
+    page(&loft.store, "Loft plan", "Boxes under the eaves");
+    let lofts = file_of(&loft);
+    let lofts_id = library_id(&loft);
+    add_to(&loft, &late).unwrap();
+    let older = file_of(&loft);
+    assert_eq!(former(&loft), vec![lofts_id]);
+
+    use_that(&kitchen, &file_of(&study)).unwrap();
+    use_that(&loft, &file_of(&study)).unwrap();
+
+    let before = database(&kitchen);
+    let refused = join(&kitchen, &late);
+    assert!(matches!(refused, Err(CoreError::Invalid(_))), "{refused:?}");
+    assert_eq!(database(&kitchen), before, "Kitchen's database is byte for byte what it was");
+    assert_eq!(kitchen.store.get_note(&ferry.id).unwrap(), None);
+    for file in [&older, &lofts] {
+        let refused = join(&loft, file);
+        assert!(matches!(refused, Err(CoreError::Invalid(_))), "{refused:?}");
+    }
+    assert_eq!(former(&loft), Vec::<String>::new());
+    assert!(!titles(&loft.store).contains(&"Loft plan".to_string()));
+
+    settle(&[&study, &kitchen, &loft]);
+    same(&study, &kitchen);
+    same(&study, &loft);
+}
+
+#[test]
+fn using_that_library_moves_a_shared_notes_revision_forward() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    for text in ["two", "three", "four"] {
+        kitchen.store.save_document(&p.id, &paragraph(text), None).unwrap();
+    }
+    let ferry = page(&kitchen.store, "Ferry times", "Morning sailing 07:40");
+    let revision = |mac: &Mac| -> i64 {
+        raw(mac).query_row("SELECT revision FROM documents WHERE note_id = ?1", [&p.id], |row| row.get(0)).unwrap()
+    };
+    let before = revision(&kitchen);
+    assert_eq!(before, 4);
+    // Study's library put back from a backup, under an id of its own: the
+    // way back from a mistake in the joining.
+    raw(&study)
+        .execute("UPDATE folder_meta SET value = ?1 WHERE key = 'library'", [uuid::Uuid::new_v4().to_string()])
+        .unwrap();
+    let window = Arc::new(Window::default());
+    kitchen.store.subscribe(window.clone());
+
+    use_that(&kitchen, &file_of(&study)).unwrap();
+
+    let after = revision(&kitchen);
+    assert!(after > before, "the document's revision went from {before} to {after}");
+    assert_eq!(text_of(&kitchen.store, &p.id), "first");
+    let (seen, taken): (Option<i64>, Option<i64>) = raw(&kitchen)
+        .query_row("SELECT seen_revision, taken_revision FROM folder_things WHERE id = ?1", [&p.id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((seen, taken), (Some(after), Some(after)));
+
+    let batches = window.batches.lock().unwrap().clone();
+    assert_eq!(batches.len(), 1, "{batches:?}");
+    let batch = &batches[0];
+    assert!(batch.iter().any(|change| matches!(change, Change::NotesChanged { ids } if ids.contains(&p.id))));
+    assert!(batch.contains(&Change::DocumentChanged { note_id: p.id.clone(), revision: after, origin: None }));
+    assert!(batch.iter().any(|change| matches!(change, Change::NotesDeleted { ids } if ids.contains(&ferry.id))));
+    assert!(!batch.iter().any(|change| matches!(change, Change::NotesDeleted { ids } if ids.contains(&p.id))));
+
+    // Typed on Kitchen after, the page is saved above it, and goes to Study.
+    kitchen.store.save_document(&p.id, &paragraph("five"), None).unwrap();
+    assert_eq!(revision(&kitchen), after + 1);
+    settle(&[&study, &kitchen]);
+    assert_eq!(text_of(&study.store, &p.id), "five");
     same(&study, &kitchen);
 }
 

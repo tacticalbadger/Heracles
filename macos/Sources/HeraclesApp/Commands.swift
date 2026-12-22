@@ -49,6 +49,9 @@ struct HeraclesCommands: Commands {
             .keyboardShortcut("w")
         }
         CommandGroup(replacing: .importExport) {
+            // Where the library is kept: on this Mac only, or in a folder.
+            Button("Library Location…") { workspace?.isLibraryLocationShown = true }
+            Divider()
             Button("Import…") { workspace?.chooseFilesToImport() }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
             // Not for a PDF that forbids its text being copied.

@@ -124,12 +124,13 @@ public struct HeraclesApp: App {
             let setting = trial ? nil : LibraryFolderSetting(defaults: .standard)
             let chosen = setting?.defaults.string(forKey: LibraryFolderSetting.pathKey)
                 .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
-            if let folder = LibraryFolderPolicy.folder(environment: environment, chosen: chosen) {
-                let sync = LibraryFolderSync(
-                    model: model, device: ThisMac.device(environment: environment), folder: folder, setting: setting)
-                model.libraryFolder = sync
-                sync.start()
-            }
+            // The sync is there whether or not a folder is used, for File ▸
+            // Library Location… to choose one. Its rounds start only with a folder.
+            let folder = LibraryFolderPolicy.folder(environment: environment, chosen: chosen)
+            let sync = LibraryFolderSync(
+                model: model, device: ThisMac.device(environment: environment), folder: folder, setting: setting)
+            model.libraryFolder = sync
+            if folder != nil { sync.start() }
             _model = State(initialValue: model)
             _importReport = State(initialValue: report)
         } catch {

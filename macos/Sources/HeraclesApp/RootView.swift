@@ -24,7 +24,8 @@ public struct RootView: View {
         NavigationSplitView {
             SidebarView(
                 selection: sidebarSelection, searchText: $searchText,
-                importFiles: { files, parent, before in workspace.importFiles(files, into: parent, before: before) }
+                importFiles: { files, parent, before in workspace.importFiles(files, into: parent, before: before) },
+                showLibraryLocation: { workspace.isLibraryLocationShown = true }
             )
                 .navigationSplitViewColumnWidth(min: 200, ideal: 260)
                 .toolbar {
@@ -57,6 +58,11 @@ public struct RootView: View {
                     Color.black.opacity(0.001).onTapGesture { workspace.isSwitcherShown = false }
                     SwitcherView(workspace: workspace).padding(.top, 60)
                 }
+            }
+        }
+        .sheet(isPresented: $workspace.isLibraryLocationShown) {
+            if let sync = model.libraryFolder {
+                LibraryLocationView(sync: sync)
             }
         }
         .environment(model)

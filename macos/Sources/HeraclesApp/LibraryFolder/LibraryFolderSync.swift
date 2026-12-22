@@ -27,6 +27,23 @@ final class LibraryFolderSync {
     /// Goes up each time a round brings pictures or PDFs here. Views that show one read it.
     private(set) var arrivals = 0
 
+    // What the sheet shows of a choice: see LibraryFolderSync+Asking.swift.
+
+    /// Where "Use That Library" set this Mac's notes aside, for the sheet to show. Nil until it has.
+    private(set) var setAside: URL?
+    /// The folder the last choice made inside the one chosen, for the sheet to say so.
+    private(set) var madeInside: URL?
+    /// A folder chosen that holds another library, waiting for the answer
+    /// to the sheet's question. Nothing is kept or written meanwhile.
+    var pending: Pending?
+    /// True while a choice or an answer is being carried out.
+    var isBusy = false
+
+    struct Pending: Equatable {
+        var folder: URL
+        var madeInside: URL?
+    }
+
     let model: AppModel
     let device: Device
     let setting: LibraryFolderSetting?
@@ -87,6 +104,8 @@ final class LibraryFolderSync {
     @ObservationIgnored private var running = false
     @ObservationIgnored private var again = false
     @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// Those waiting for no round to be running.
+    @ObservationIgnored private var idle: [CheckedContinuation<Void, Never>] = []
 
     init(
         model: AppModel, device: Device, folder: URL?, setting: LibraryFolderSetting? = nil,
@@ -130,9 +149,37 @@ final class LibraryFolderSync {
             for continuation in answered { continuation.resume() }
         }
         running = false
+        // A round that was under way when the folder stopped being used
+        // says nothing of it.
+        if folder == nil { show(.off) }
+        let finished = idle
+        idle = []
+        for continuation in finished { continuation.resume() }
         // A folder that was gone and is back, or one that was chosen, is
         // watched afresh.
         if watching && watchesFolder { watcher.watch(folder) }
+    }
+
+    /// Returns once no round is running.
+    func untilNoRoundRuns() async {
+        guard running else { return }
+        await withCheckedContinuation { idle.append($0) }
+    }
+
+    /// Use this folder, or none. Everything the rounds remembered about the
+    /// last one is forgotten: it belonged to that folder alone.
+    func use(_ folder: URL?, madeInside: URL? = nil, setAside: URL? = nil) {
+        self.folder = folder
+        self.madeInside = madeInside
+        self.setAside = setAside
+        seen = nil
+        lastRead = nil
+        lastWritten = nil
+        lastJoined = nil
+        owesTheFolder = false
+        unreadableSince = nil
+        unreachableSince = nil
+        standing = nil
     }
 
     // MARK: What the round may change

@@ -61,7 +61,7 @@ extension LibraryFolderSync {
     /// For quitting: one round, given up on after `limit`. Returns whether it finished.
     func lastRound(limit: Duration = .seconds(10)) async -> Bool {
         stopWatching()
-        let answer = Answer()
+        let answer = LastRoundAnswer()
         return await withCheckedContinuation { continuation in
             answer.continuation = continuation
             let timer = Task { [weak self] in
@@ -116,7 +116,7 @@ extension LibraryFolderSync {
 
 /// The one answer of `lastRound`: whichever comes first, the round or the limit.
 @MainActor
-private final class Answer {
+private final class LastRoundAnswer {
     var continuation: CheckedContinuation<Bool, Never>?
 
     func give(_ finished: Bool) {

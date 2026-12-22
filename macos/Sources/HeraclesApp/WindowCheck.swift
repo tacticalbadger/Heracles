@@ -122,6 +122,9 @@ public enum WindowCheck {
         // The GitHub board. This run is on a library of its own, so it
         // connects to nothing: the board shows how to connect, and waits.
         check("File has GitHub Issues", menuItem("GitHub Issues", in: "File") != nil)
+        check(
+            "File has Library Location…, and it can be chosen",
+            menuItem("Library Location…", in: "File").map { $0.1.isEnabled } == true)
         let connects = if case .unavailable = model.github.connection { false } else { true }
         check("a run on a library of its own does not connect to GitHub", !connects)
         do {

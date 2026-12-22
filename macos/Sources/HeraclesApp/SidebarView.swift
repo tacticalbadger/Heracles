@@ -43,6 +43,8 @@ struct SidebarView: View {
     @State private var newTitle = ""
     /// Import files let go on the sidebar, where they were let go.
     var importFiles: @MainActor (_ files: [URL], _ parentID: String?, _ beforeID: String?) -> Void = { _, _, _ in }
+    /// Open the sheet of File ▸ Library Location… in this window.
+    var showLibraryLocation: @MainActor () -> Void = {}
 
     private var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -76,6 +78,23 @@ struct SidebarView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .accessibilityElement(children: .combine)
+            }
+            // Something is wrong with the library's folder. A click opens
+            // the sheet, which says more.
+            if let attention = model.libraryFolder?.attention {
+                Button(action: showLibraryLocation) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.icloud")
+                        Text(attention).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .accessibilityLabel(attention)
             }
         }
         .alert("Rename", isPresented: isRenaming, presenting: renaming) { note in

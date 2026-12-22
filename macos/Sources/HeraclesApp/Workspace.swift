@@ -11,6 +11,8 @@ public final class Workspace {
     public let model: AppModel
     public var tree = PaneTree()
     public var isSwitcherShown = false
+    /// Whether the sheet of File ▸ Library Location… is up in this window.
+    public var isLibraryLocationShown = false
     /// Where a note's icon is being chosen: the pane the panel of emoji is
     /// up in. The button by a note's title asks for it here, and so does
     /// the window check, which has no way to press that button.

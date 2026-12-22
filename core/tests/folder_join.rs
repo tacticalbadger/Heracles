@@ -1052,3 +1052,35 @@ fn times_of_creation_end_the_same() {
     }
     same(&study, &kitchen);
 }
+
+#[test]
+fn a_pdf_whose_file_is_named_by_what_is_not_a_hash_is_left() {
+    let (study, kitchen) = two_macs();
+    let timetable = pdf(&study.store, "Ferry timetable.pdf", "Morning sailing 07:40");
+    // A file in which the PDF names its file by what is not a hash, and
+    // whose record agrees with it. No way of using the app makes one.
+    let file = file_of(&study);
+    {
+        let connection = Connection::open(&file).unwrap();
+        let hash = study.store.note_file(&timetable.id).unwrap().unwrap().hash;
+        let odd = "ab/../../timetable";
+        connection.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+        connection.execute("UPDATE files SET hash = ?2 WHERE hash = ?1", params![hash, odd]).unwrap();
+        connection.execute("UPDATE note_files SET hash = ?2 WHERE hash = ?1", params![hash, odd]).unwrap();
+        let held = things(&connection).unwrap();
+        let thing = held.iter().find(|thing| thing.id == timetable.id).unwrap();
+        let changed = connection
+            .execute(
+                "UPDATE folder_things SET says_hash = ?2, sits_hash = ?3 WHERE id = ?1",
+                params![timetable.id, thing.says, thing.sits],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+
+    join(&kitchen, &file).unwrap();
+
+    assert_eq!(kitchen.store.get_note(&timetable.id).unwrap(), None, "it is left for another file");
+    let named: i64 = raw(&kitchen).query_row("SELECT count(*) FROM note_files", [], |row| row.get(0)).unwrap();
+    assert_eq!(named, 0);
+}

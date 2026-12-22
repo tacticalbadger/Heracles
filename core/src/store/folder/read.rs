@@ -2,7 +2,7 @@
 //! things that are to be taken, each checked against its row as it is
 //! read. Nothing here writes.
 
-use super::super::images::referenced_images;
+use super::super::images::{image_hash, referenced_images};
 use super::super::query_optional;
 use super::apply::table;
 use super::counts::Counts;
@@ -267,7 +267,8 @@ impl Held {
 /// Read a thing whole from a library file, or from this Mac's own database.
 /// `None` if the database does not hold it, or holds a document that cannot
 /// be read as one: what follows from a document cannot be worked out, so a
-/// thing of a file's is left for a file whose document can be read.
+/// thing of a file's is left for a file whose document can be read. A PDF
+/// whose file is named by what is not a hash is left the same way.
 pub(super) fn held(file: &Connection, kind: Kind, id: &str) -> Result<Option<Held>> {
     let table = table(kind);
     let parts: Vec<&str> = table.says.iter().chain(table.sits).copied().collect();
@@ -291,7 +292,8 @@ pub(super) fn held(file: &Connection, kind: Kind, id: &str) -> Result<Option<Hel
 }
 
 /// What a note in a library file says beside its row. `None` if its
-/// document cannot be read as one.
+/// document cannot be read as one, or the file it shows is named by what
+/// is not a hash.
 fn beside(file: &Connection, id: &str) -> Result<Option<Beside>> {
     let values = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Vec<Value>> {
         (0..row.as_ref().column_count()).map(|column| row.get(column)).collect()
@@ -327,6 +329,13 @@ fn beside(file: &Connection, id: &str) -> Result<Option<Beside>> {
         [id],
         values,
     )?;
+    // A file is named by its hash, which becomes a path here: what is not a
+    // hash, as a picture's is checked, leaves the thing for another file.
+    if let Some(shown) = &shown
+        && !matches!(shown.first(), Some(Value::Text(hash)) if image_hash(hash) == Some(hash.as_str()))
+    {
+        return Ok(None);
+    }
     let is = |table: &str| -> Result<bool> {
         Ok(file
             .query_row(&format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE note_id = ?1)"), [id], |row| row.get(0))?)

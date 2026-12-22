@@ -65,9 +65,9 @@ final class TestPlace {
                 try FileManager.default.removeItem(at: url)
             },
             hiddenVersions: { _ in hidden.value },
-            resolveHiddenVersions: { _ in
+            resolveHiddenVersions: { _, versions in
                 resolved.change { $0 += 1 }
-                hidden.value = []
+                hidden.change { $0.removeAll { versions.contains($0) } }
             })
         let sync = LibraryFolderSync(model: model, device: device, folder: folder, outside: outside)
         return TestMac(

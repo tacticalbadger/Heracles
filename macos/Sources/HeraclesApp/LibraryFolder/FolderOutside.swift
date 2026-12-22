@@ -8,8 +8,10 @@ struct FolderOutside: Sendable {
     var trash: @Sendable (URL) throws -> Void
     /// iCloud's unresolved versions of the file, each a readable URL.
     var hiddenVersions: @Sendable (URL) -> [URL]
-    /// Marks those versions resolved, and removes them.
-    var resolveHiddenVersions: @Sendable (URL) throws -> Void
+    /// Marks resolved, and removes, the versions of the file named, which
+    /// were taken in, and no others: one that came since is left for the
+    /// next round.
+    var resolveHiddenVersions: @Sendable (_ file: URL, _ versions: [URL]) throws -> Void
 
     /// The Mac itself: its clock, its Trash and iCloud's versions. Only the
     /// app uses it; a test always stands in for it.
@@ -19,11 +21,13 @@ struct FolderOutside: Sendable {
         hiddenVersions: { url in
             (NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []).map(\.url)
         },
-        resolveHiddenVersions: { url in
-            for version in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? [] {
+        resolveHiddenVersions: { url, joined in
+            let named = Set(joined.map(\.standardizedFileURL))
+            for version in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
+            where named.contains(version.url.standardizedFileURL) {
                 version.isResolved = true
+                try version.remove()
             }
-            try NSFileVersion.removeOtherVersionsOfItem(at: url)
         })
 }
 

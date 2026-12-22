@@ -25,9 +25,11 @@ struct LibraryFolderSetting: @unchecked Sendable {
                 var stale = false
                 // A folder moved to the Trash is not followed there: the
                 // saved path is named, and the round says the folder cannot
-                // be reached.
+                // be reached. A folder on a volume that is not mounted is not
+                // mounted for it, and nothing is shown.
                 if let found = try? URL(
-                    resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale),
+                    resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil,
+                    bookmarkDataIsStale: &stale),
                     !Self.isInATrash(found)
                 {
                     // A bookmark to a folder that was renamed or moved

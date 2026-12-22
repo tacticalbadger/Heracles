@@ -311,6 +311,32 @@ struct LibraryFolderRoundTests {
         #expect(copies.allSatisfy { $0 == $0.lowercased() })
     }
 
+    @Test func aHiddenVersionThatCameAfterTheLookIsNotResolved() async throws {
+        let (first, b, _) = try twoMacs()
+        await first.sync.round()
+        let page = try b.page("Shopping list")
+        let version = first.place.file("version")
+        _ = try b.store.folderWriteFile(path: version.path, device: b.device)
+        first.hidden.value = [version]
+        // iCloud delivers another version once the round has looked, while
+        // it carries pictures and PDFs.
+        let late = first.place.file("late")
+        let hidden = first.hidden
+        var core = FolderCore.real(first.store)
+        let carry = core.carry
+        core.carry = { folder in
+            hidden.change { if !$0.contains(late) { $0.append(late) } }
+            return try carry(folder)
+        }
+        let a = first.with(core: core)
+
+        await a.sync.round()
+
+        #expect(a.model.library.note(page.id) != nil)
+        #expect(a.resolved.value == 1)
+        #expect(a.hidden.value == [late])
+    }
+
     @Test func aHiddenVersionOfAnotherLibraryIsLeftAndNoneIsResolved() async throws {
         let (a, b, _) = try twoMacs()
         await a.sync.round()
@@ -343,6 +369,25 @@ struct LibraryFolderRoundTests {
     }
 
     // MARK: The write step
+
+    @Test func aChangeTheStampFindsNothingForDoesNotRewriteTheFile() async throws {
+        let (a, _, folder) = try twoMacs()
+        await a.sync.round()
+        await a.sync.round()
+        let mark = LibraryFolderSync.fileNumber(libraryFile(in: folder))
+        let bytes = try Data(contentsOf: libraryFile(in: folder))
+        // The feed's word of a change that stores nothing that travels, as
+        // a refresh of the GitHub board is.
+        a.sync.changes.onChanges(changes: [])
+        let heard = a.sync.changes.any
+        #expect(heard)
+
+        await a.sync.round()
+
+        #expect(isUpToDate(a.sync.state))
+        #expect(LibraryFolderSync.fileNumber(libraryFile(in: folder)) == mark)
+        #expect(try Data(contentsOf: libraryFile(in: folder)) == bytes)
+    }
 
     @Test func theWriteStepTurnsBackWhenTheFileChangedUnderIt() async throws {
         let (a0, b, folder) = try twoMacs()

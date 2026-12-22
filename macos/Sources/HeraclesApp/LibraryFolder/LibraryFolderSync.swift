@@ -1,6 +1,12 @@
 import Foundation
 import HeraclesCore
 import Observation
+import os
+
+/// The library folder's lines in the system log, under the category
+/// `library-folder`: what failed, and where, so that a fault can be found.
+/// A note's title or text is never written there.
+let folderLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Heracles", category: "library-folder")
 
 /// The library kept in a folder: the state of it, and the rounds that keep
 /// this Mac's working copy and the folder's library file in step.

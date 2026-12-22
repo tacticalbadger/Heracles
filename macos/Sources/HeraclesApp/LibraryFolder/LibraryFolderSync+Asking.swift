@@ -93,7 +93,9 @@ extension LibraryFolderSync {
         let before = state
         /// Nothing was done. The question still waits; a folder in use goes
         /// on as it was, and with none the state is off.
-        func failed() -> Answered {
+        func failed(_ why: String) -> Answered {
+            folderLog.error(
+                "an answer (\(String(describing: answer), privacy: .public)) came to nothing: \(why, privacy: .public)")
             owedByAChoiceThatCameToNothing()
             show(self.folder == nil ? .off : before)
             if wasWatching { start() }
@@ -104,7 +106,9 @@ extension LibraryFolderSync {
         // what it holds now: the folder that was chosen is the one the
         // library was to be made inside, if it was.
         let chosen = madeInside.map { $0.deletingLastPathComponent() } ?? target
-        guard let decision = await decide(chosen) else { return failed() }
+        guard let decision = await decide(chosen) else {
+            return failed("the folder, or what the table needs of this Mac's library, could not be read")
+        }
         let folder: URL
         switch decision.choice {
         case .ask(let asked):
@@ -120,7 +124,9 @@ extension LibraryFolderSync {
             forgetIfNobodyIsAsked(choice)
             return .chose(choice)
         }
-        guard let file = decision.look.file, let copy = decision.look.copy else { return failed() }
+        guard let file = decision.look.file, let copy = decision.look.copy else {
+            return failed("the folder's library file could not be copied out")
+        }
 
         show(.takingIn)
         await model.flushEditors()
@@ -148,7 +154,7 @@ extension LibraryFolderSync {
                 return .done
             }
         } catch {
-            return failed()
+            return failed(String(describing: error))
         }
         // What this Mac holds that the folder's file lacks is written by the round.
         let ahead = joined.ahead || !strays.isEmpty
@@ -235,7 +241,9 @@ extension LibraryFolderSync {
         _ chosen: URL, decided: Decision?, wasWatching: Bool, before: State
     ) async -> FolderChoice {
         /// Nothing was kept or written.
-        func nothingDone(_ choice: FolderChoice) -> FolderChoice {
+        func nothingDone(_ choice: FolderChoice, _ why: String) -> FolderChoice {
+            folderLog.notice(
+                "choosing a folder (\(chosen.lastPathComponent, privacy: .public)) came to nothing: \(why, privacy: .public)")
             owedByAChoiceThatCameToNothing()
             show(before)
             if wasWatching { start() }
@@ -250,16 +258,19 @@ extension LibraryFolderSync {
                 decision = decided
                 next = nil
             } else {
-                guard let fresh = await decide(chosen) else { return nothingDone(.cannotBeReached(chosen)) }
+                guard let fresh = await decide(chosen) else {
+                    return nothingDone(
+                        .cannotBeReached(chosen), "the folder, or what the table needs of this Mac's library, could not be read")
+                }
                 decision = fresh
             }
             let look = decision.look
             switch decision.choice {
             case .ask(let folder):
                 pending = Pending(folder: folder, madeInside: inside(folder))
-                return nothingDone(decision.choice)
+                return nothingDone(decision.choice, "it holds another library with notes: the question waits for an answer")
             case .needsAnEmptyFolder, .cannotBeReached:
-                return nothingDone(decision.choice)
+                return nothingDone(decision.choice, "it holds other things, and so does the Heracles folder inside it")
             case .write(let folder):
                 let store = model.store
                 let device = device
@@ -269,7 +280,7 @@ extension LibraryFolderSync {
                         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     }
                 } catch {
-                    return nothingDone(.cannotBeReached(chosen))
+                    return nothingDone(.cannotBeReached(chosen), String(describing: error))
                 }
                 await carryOut(folder, madeInside: inside(folder))
                 return decision.choice
@@ -279,7 +290,9 @@ extension LibraryFolderSync {
             case .takeTheirs(let folder):
                 // This Mac's library was never used: what `folderUse` sets
                 // aside holds nothing of the person's, and is not shown.
-                guard let copy = look.copy else { return nothingDone(.cannotBeReached(chosen)) }
+                guard let copy = look.copy else {
+                    return nothingDone(.cannotBeReached(chosen), "the folder's library file could not be copied out")
+                }
                 show(.takingIn)
                 await model.flushEditors()
                 let device = device
@@ -290,11 +303,12 @@ extension LibraryFolderSync {
                     // the library used, and then the person is asked.
                     guard try model.store.folderNeverUsed() else {
                         pending = Pending(folder: folder, madeInside: inside(folder))
-                        return nothingDone(.ask(folder))
+                        return nothingDone(
+                            .ask(folder), "this Mac's library was used meanwhile: the question waits for an answer")
                     }
                     used = try changes.ignoring { try model.store.folderUse(path: copy, device: device) }
                 } catch {
-                    return nothingDone(.cannotBeReached(chosen))
+                    return nothingDone(.cannotBeReached(chosen), String(describing: error))
                 }
                 await carryOut(folder, madeInside: inside(folder)) {
                     self.lastJoined = look.file?.fileId
@@ -308,13 +322,15 @@ extension LibraryFolderSync {
                     written = try await writeOver(folder, expecting: look.mark)
                 } catch {
                     // An error is not a refusal: nothing is kept.
-                    return nothingDone(.cannotBeReached(chosen))
+                    return nothingDone(.cannotBeReached(chosen), String(describing: error))
                 }
                 guard let written else {
                     // The folder's file changed since it was looked at: the
                     // choice is made again from a fresh look, not forced.
                     refusals += 1
-                    if refusals > Self.turnsBack { return nothingDone(.cannotBeReached(chosen)) }
+                    if refusals > Self.turnsBack {
+                        return nothingDone(.cannotBeReached(chosen), "the folder's file kept changing under the write")
+                    }
                     show(before)
                     continue
                 }

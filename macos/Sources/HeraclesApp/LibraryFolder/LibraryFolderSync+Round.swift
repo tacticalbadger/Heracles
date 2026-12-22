@@ -66,6 +66,8 @@ extension LibraryFolderSync {
         var resolveHidden = false
         var setAside = false
         var gaveUp = false
+        // Which step the round is in, for the log when it fails.
+        var step = "beginning"
         defer { if arrived { countArrival() } }
         do {
             guard let privateFolder = model.privateFolder else {
@@ -79,6 +81,7 @@ extension LibraryFolderSync {
 
             var turnsBack = 0
             while true {
+                step = "looking at the folder"
                 let look = try await lookAtTheFolder(folder, privateFolder)
                 try carryOn(turn)
                 let found = try await judge(look, folder, privateFolder, before: before, mine: mine, turn: turn)
@@ -87,7 +90,12 @@ extension LibraryFolderSync {
                     unreachableSince = nil
                     await recordStanding(of: folder, turn: turn)
                     try carryOn(turn)
-                    if case .stop(let stopped) = found { show(stopped) }
+                    if case .stop(let stopped) = found {
+                        if case .different = stopped, !Self.isDifferent(before) {
+                            folderLog.notice("the folder holds another library: its question waits for an answer")
+                        }
+                        show(stopped)
+                    }
                     return
                 }
                 setAside = setAside || setAsideNow
@@ -95,6 +103,7 @@ extension LibraryFolderSync {
                 // Take in.
                 if !joining.isEmpty {
                     try carryOn(turn)
+                    step = "taking in"
                     show(.takingIn)
                     await model.flushEditors()
                     try carryOn(turn)
@@ -125,6 +134,7 @@ extension LibraryFolderSync {
                 let expect = setAsideNow ? nil : look.mark
                 guard owesTheFolder || changes.any || expect == nil else { break }
                 try carryOn(turn)
+                step = "writing"
                 show(.saving)
                 let written = try await write(to: folder, privateFolder, copyID: copyID, expect: expect, turn: turn)
                 arrived = arrived || written.arrived
@@ -140,6 +150,7 @@ extension LibraryFolderSync {
 
             // Carry, both ways.
             try carryOn(turn)
+            step = "carrying pictures and PDFs"
             let core = core
             let carried = try await queue.run {
                 try turns.check(turn)
@@ -149,6 +160,7 @@ extension LibraryFolderSync {
 
             // What was taken in from the service's copies is let go of.
             try carryOn(turn)
+            step = "letting go of the service's copies"
             let outside = outside
             let joinedStrays = strays
             let library = folder.appendingPathComponent("library.heracles")
@@ -187,6 +199,8 @@ extension LibraryFolderSync {
             return
         } catch CoreError.Join(let message) {
             guard !givenUp, turn == self.turn.now else { return }
+            // The core's words name kinds and ids, never a title or text.
+            folderLog.error("a round could not take in the folder's library: \(message, privacy: .public)")
             // Read again next round, and nothing is written while it lasts.
             unreachableSince = nil
             seen = nil
@@ -195,6 +209,8 @@ extension LibraryFolderSync {
             show(.notJoined(message))
         } catch {
             guard !givenUp, turn == self.turn.now else { return }
+            folderLog.error(
+                "a round failed while \(step, privacy: .public): \(String(describing: error), privacy: .public)")
             let since = unreachableSince ?? outside.now()
             unreachableSince = since
             await recordStanding(of: folder, turn: turn)
@@ -248,11 +264,13 @@ extension LibraryFolderSync {
                 }
                 let date = Self.dayFormat.string(from: now)
                 let turns = self.turn
-                _ = try await queue.run {
+                let setAsideAs = try await queue.run {
                     try turns.check(turn)
                     return try folderSetAside(folder: folder.path, date: date)
                 }
                 try carryOn(turn)
+                let name = URL(fileURLWithPath: setAsideAs).lastPathComponent
+                folderLog.notice("the folder's library file could not be read and was set aside as \(name, privacy: .public)")
                 unreadableSince = nil
                 setAside = true
             case .good:
@@ -354,6 +372,12 @@ extension LibraryFolderSync {
         lastWritten = fileID
         owesTheFolder = false
         return (true, !brought.isEmpty)
+    }
+
+    /// True if the state is the question of another library in the folder.
+    private static func isDifferent(_ state: State) -> Bool {
+        if case .different = state { return true }
+        return false
     }
 
     /// The file's number on its disk, or nil if there is nothing there.

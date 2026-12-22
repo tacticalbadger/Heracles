@@ -17,15 +17,20 @@ struct LibraryLocationView: View {
     static let useThatSays = "Use That Library sets this Mac's notes aside in a file and replaces them with the folder's."
     static let needsAnEmptyFolder =
         "That folder holds other things, and so does the Heracles folder inside it. Choose an empty folder."
+    static let cannotBeReached = "That folder can't be reached. Nothing was changed."
+    static let couldNotBeDone = "That couldn't be done. The folder was left as it was."
+    static let trialRun = "This is a trial run. It uses only the folder it was started with."
+    static let looking = "Looking at the folder…"
 
     let sync: LibraryFolderSync
     @Environment(\.dismiss) private var dismiss
-    /// True when the last folder chosen could not be used, and an empty one is asked for.
-    @State private var asksForAnEmptyFolder = false
+    /// What came of the last choice or answer, when it was not carried out.
+    @State private var notice: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(Self.heading).font(.title2.bold())
+            // In a trial run the question is of its one folder.
             if sync.isAsking {
                 asking
             } else {
@@ -34,14 +39,17 @@ struct LibraryLocationView: View {
         }
         .padding(20)
         .frame(width: 480)
+        .onAppear { sync.sheetOpened() }
+        .onDisappear { sync.sheetClosed() }
     }
 
     // MARK: Where the library is kept
 
     @ViewBuilder private var location: some View {
         path(sync.folder?.path ?? Self.onThisMacOnly)
-        if sync.folder != nil || sync.state != .off {
-            Text(sync.line).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        stateLine
+        if sync.trial {
+            Text(Self.trialRun).fixedSize(horizontal: false, vertical: true)
         }
         if sync.madeInside != nil {
             Text(Self.madeInsideSays).fixedSize(horizontal: false, vertical: true)
@@ -50,21 +58,18 @@ struct LibraryLocationView: View {
             Text(Self.setAsideSays)
             path(setAside.path).font(.caption.monospaced())
         }
-        if asksForAnEmptyFolder {
-            Text(Self.needsAnEmptyFolder).fixedSize(horizontal: false, vertical: true)
-        }
+        noticeLine
         HStack {
-            Group {
-                Button("Choose Folder…", action: chooseFolder)
-                if let folder = sync.folder {
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-                    Button("Stop Using This Folder") {
-                        asksForAnEmptyFolder = false
-                        sync.stop()
-                    }
+            Button("Choose Folder…", action: chooseFolder).disabled(sync.isBusy || sync.trial)
+            if let folder = sync.folder {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                    .disabled(sync.isBusy)
+                Button("Stop Using This Folder") {
+                    notice = nil
+                    sync.stop()
                 }
+                .disabled(sync.isBusy || sync.trial)
             }
-            .disabled(sync.isBusy)
             Spacer()
             // Always in reach: the sheet can be put away while the folder is slow.
             Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
@@ -81,8 +86,9 @@ struct LibraryLocationView: View {
         Text(Self.addMineSays).fixedSize(horizontal: false, vertical: true)
         Text(Self.useThatSays).fixedSize(horizontal: false, vertical: true)
         if sync.isBusy {
-            Text(sync.line).foregroundStyle(.secondary)
+            stateLine
         }
+        noticeLine
         HStack {
             Button("Cancel") { answer(.cancel) }.keyboardShortcut(.cancelAction)
             Spacer()
@@ -90,6 +96,22 @@ struct LibraryLocationView: View {
             Button("Add This Mac's Notes to It") { answer(.addMine) }.keyboardShortcut(.defaultAction)
         }
         .disabled(sync.isBusy)
+    }
+
+    /// The state's line, or while a choice or an answer looks at the
+    /// folder, a line that says so.
+    @ViewBuilder private var stateLine: some View {
+        if sync.isLooking {
+            Text(Self.looking).foregroundStyle(.secondary)
+        } else if sync.folder != nil || sync.state != .off {
+            Text(sync.line).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var noticeLine: some View {
+        if let notice {
+            Text(notice).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     // MARK: Doing
@@ -100,7 +122,23 @@ struct LibraryLocationView: View {
     }
 
     private func answer(_ answer: LibraryFolderSync.Answer) {
-        Task { await sync.answer(answer) }
+        notice = nil
+        Task { @MainActor in
+            switch await sync.answer(answer) {
+            case .done: notice = nil
+            case .failed: notice = Self.couldNotBeDone
+            case .chose(let choice): notice = Self.notice(for: choice)
+            }
+        }
+    }
+
+    /// What the sheet says of a choice that was not carried out, or nil.
+    static func notice(for choice: FolderChoice) -> String? {
+        switch choice {
+        case .needsAnEmptyFolder: needsAnEmptyFolder
+        case .cannotBeReached: cannotBeReached
+        case .write, .join, .takeTheirs, .writeOver, .ask: nil
+        }
     }
 
     private func chooseFolder() {
@@ -113,9 +151,9 @@ struct LibraryLocationView: View {
         panel.begin { response in
             guard response == .OK, let folder = panel.url else { return }
             Task { @MainActor in
-                asksForAnEmptyFolder = false
+                notice = nil
                 let choice = await sync.choose(folder)
-                asksForAnEmptyFolder = choice == .needsAnEmptyFolder
+                notice = Self.notice(for: choice)
             }
         }
     }

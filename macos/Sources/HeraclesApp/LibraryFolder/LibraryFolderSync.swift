@@ -38,6 +38,11 @@ final class LibraryFolderSync {
     var pending: Pending?
     /// True while a choice or an answer is being carried out.
     var isBusy = false
+    /// True while a choice or an answer looks at the folder.
+    var isLooking = false
+    /// True when the sheet was put away while a choice or an answer was
+    /// being made: a question that comes of it is not left waiting unseen.
+    @ObservationIgnored var sheetClosedWhileBusy = false
 
     struct Pending: Equatable {
         var folder: URL
@@ -49,6 +54,15 @@ final class LibraryFolderSync {
     let setting: LibraryFolderSetting?
     let outside: FolderOutside
     let core: FolderCore
+    /// True in a run with HERACLES_DATA_DIR set: it uses only the folder
+    /// HERACLES_LIBRARY_FOLDER names, which it was made with. Choosing and
+    /// answering work for that folder alone, and stopping does nothing.
+    let trial: Bool
+    /// The one folder a trial run may use, or nil.
+    let trialFolder: URL?
+    /// Which use of a folder a round belongs to. It goes up each time the
+    /// folder changes, and a round begun under another goes no further.
+    let turn = FolderTurn()
     /// How long after the last change a round starts, and how often one
     /// starts besides.
     let afterAChange: Duration
@@ -112,7 +126,8 @@ final class LibraryFolderSync {
     init(
         model: AppModel, device: Device, folder: URL?, setting: LibraryFolderSetting? = nil,
         outside: FolderOutside = .real, core: FolderCore? = nil,
-        afterAChange: Duration = LibraryFolderSync.afterAChange, every: Duration = LibraryFolderSync.every
+        afterAChange: Duration = LibraryFolderSync.afterAChange, every: Duration = LibraryFolderSync.every,
+        trial: Bool = false
     ) {
         self.model = model
         self.device = device
@@ -120,6 +135,8 @@ final class LibraryFolderSync {
         self.setting = setting
         self.outside = outside
         self.core = core ?? .real(model.store)
+        self.trial = trial
+        trialFolder = trial ? folder : nil
         self.afterAChange = afterAChange
         self.every = every
         state = .off
@@ -171,6 +188,8 @@ final class LibraryFolderSync {
     /// Use this folder, or none. Everything the rounds remembered about the
     /// last one is forgotten: it belonged to that folder alone.
     func use(_ folder: URL?, madeInside: URL? = nil, setAside: URL? = nil) {
+        // A round under way belonged to the folder before.
+        turn.next()
         self.folder = folder
         self.madeInside = madeInside
         self.setAside = setAside
@@ -197,16 +216,35 @@ final class LibraryFolderSync {
 
     /// Read the folder from the setting again, off the main thread: its
     /// bookmark follows a folder that was renamed or moved.
+    /// A folder that is still the same place keeps what was remembered of it.
     func followTheSetting() async {
         guard let setting else { return }
-        folder = await queue.run { setting.folder }
+        let current = folder
+        let turn = turn.now
+        let (found, same) = await queue.run { () -> (URL?, Bool) in
+            let found = setting.folder
+            return (found, Self.samePlace(found, current))
+        }
+        // A choice, an answer or a stop made meanwhile has the last word.
+        guard !same, turn == self.turn.now else { return }
+        use(found, madeInside: madeInside, setAside: setAside)
+    }
+
+    /// True if both name the same folder, or neither names one. It can
+    /// wait on a disk: called on the round's queue.
+    nonisolated static func samePlace(_ one: URL?, _ other: URL?) -> Bool {
+        guard let one, let other else { return one == nil && other == nil }
+        return one.standardizedFileURL.resolvingSymlinksInPath().path
+            == other.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
     // MARK: What is said
 
     /// The line for the foot of the sidebar, or nil when there is nothing to say there.
     var attention: String? {
-        switch state {
+        // A question left waiting, as a trial run's launch may leave one.
+        if pending != nil { return line }
+        return switch state {
         case .off, .upToDate, .saving, .takingIn: nil
         default: line
         }
@@ -214,7 +252,8 @@ final class LibraryFolderSync {
 
     /// The line for the sheet.
     var line: String {
-        switch state {
+        if pending != nil { return "This folder already holds a Heracles library." }
+        return switch state {
         case .off:
             "The library is kept on this Mac only."
         case .upToDate(let date):
@@ -228,7 +267,7 @@ final class LibraryFolderSync {
         case .newer:
             "The folder's library was written by a newer version of Heracles. Update Heracles on this Mac to carry on sharing it."
         case .different:
-            "The folder holds a different library."
+            "This folder already holds a Heracles library."
         case .unreadable:
             "The library file in the folder couldn't be read. It has been set aside, and this Mac's library saved in its place."
         case .notJoined:
@@ -252,6 +291,26 @@ final class FolderQueue: Sendable {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume(returning: work()) }
         }
+    }
+}
+
+/// Which use of a folder it is: a count that goes up each time the folder
+/// changes. Read from any thread, so that work already on the round's queue
+/// sees a stop made on the main thread.
+final class FolderTurn: @unchecked Sendable {
+    /// Thrown when the folder changed since a round began.
+    struct MovedOn: Error {}
+
+    private let lock = NSLock()
+    private var count = 0
+
+    var now: Int { lock.withLock { count } }
+
+    func next() { lock.withLock { count += 1 } }
+
+    /// Go on only if the folder is still the one of `turn`.
+    func check(_ turn: Int) throws {
+        if now != turn { throw MovedOn() }
     }
 }
 

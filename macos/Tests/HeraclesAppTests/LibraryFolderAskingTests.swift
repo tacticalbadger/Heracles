@@ -27,9 +27,88 @@ private func choosingMac(
     _ place: TestPlace, _ hardware: String, _ name: String, preferences: OwnPreferences
 ) throws -> TestMac {
     let mac = try place.mac(Device(hardware: hardware, name: name), folder: nil)
+    return mac.choosing(preferences)
+}
+
+extension TestMac {
+    /// The same Mac, choosing with preferences of the test's own, its core's
+    /// calls made through `core`, and rounds that start by themselves after
+    /// these delays.
+    fileprivate func choosing(
+        _ preferences: OwnPreferences, core: FolderCore? = nil, afterAChange: Duration = .seconds(3600),
+        every: Duration = .seconds(3600)
+    ) -> TestMac {
+        let sync = LibraryFolderSync(
+            model: model, device: device, folder: nil, setting: LibraryFolderSetting(defaults: preferences.defaults),
+            outside: sync.outside, core: core, afterAChange: afterAChange, every: every)
+        sync.watchesFolder = false
+        return TestMac(
+            model: model, sync: sync, trashed: trashed, device: device, clock: clock, hidden: hidden, resolved: resolved,
+            place: place)
+    }
+}
+
+/// An editor that, when asked to hand over what it holds, saves a new page:
+/// typing that makes a library used at the last moment.
+private final class TypingEditor: Flushable {
+    let store: Store
+    let title: String
+
+    init(store: Store, title: String) {
+        self.store = store
+        self.title = title
+    }
+
+    func flush() async {
+        _ = try? store.createNote(new: NewNote(kind: .page, title: title))
+    }
+}
+
+/// Wait until `done`, for at most a minute.
+@MainActor
+private func wait(_ seconds: Double = 60, until done: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(seconds)
+    while !done(), ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return done()
+}
+
+/// A core whose look of the folder waits, off the main thread, until it is
+/// let go. `entered` is true once a look has begun.
+private func slowLook(_ store: Store, entered: Box<Bool>, letGo: Box<Bool>) -> FolderCore {
+    var core = FolderCore.real(store)
+    let look = core.look
+    core.look = { folder, privateDir, seen, readAnyway in
+        entered.value = true
+        let deadline = Date().addingTimeInterval(60)
+        while !letGo.value, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        return try look(folder, privateDir, seen, readAnyway)
+    }
+    return core
+}
+
+/// The titles in a database file that `folderUse` set aside, as the core
+/// reads them when it is opened as a library of its own.
+private func titles(inSetAside file: URL, _ place: TestPlace) throws -> [String] {
+    let dataDir = place.root.appendingPathComponent("data-set-aside-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: file, to: dataDir.appendingPathComponent("heracles.db"))
+    let store = try Store(dataDir: dataDir.path)
+    return try store.listNotes().map(\.title).sorted()
+}
+
+/// A Mac in a trial run: the folder it uses is the one the environment
+/// names, as the policy reads it, and it keeps no choice anywhere.
+@MainActor
+private func trialMac(_ place: TestPlace, _ hardware: String, _ name: String, given: URL) throws -> TestMac {
+    let mac = try place.mac(Device(hardware: hardware, name: name), folder: nil)
+    let environment = ["HERACLES_DATA_DIR": place.root.path, "HERACLES_LIBRARY_FOLDER": given.path]
+    let elsewhere = place.root.appendingPathComponent("Chosen before", isDirectory: true)
+    let folder = LibraryFolderPolicy.folder(environment: environment, chosen: elsewhere)
     let sync = LibraryFolderSync(
-        model: mac.model, device: mac.device, folder: nil, setting: LibraryFolderSetting(defaults: preferences.defaults),
-        outside: mac.sync.outside, afterAChange: .seconds(3600), every: .seconds(3600))
+        model: mac.model, device: mac.device, folder: folder, outside: mac.sync.outside,
+        afterAChange: .seconds(3600), every: .seconds(3600), trial: true)
     sync.watchesFolder = false
     return TestMac(
         model: mac.model, sync: sync, trashed: mac.trashed, device: mac.device, clock: mac.clock, hidden: mac.hidden,
@@ -176,6 +255,9 @@ struct LibraryFolderAskingTests {
         #expect(onB.contains("Garden plan"))
         #expect(!onB.contains("Shopping list"))
         #expect(samePlace(preferencesB.chosenPath, folder))
+        // What was set aside is this Mac's library, as the core reads it.
+        let keptAside = try titles(inSetAside: setAside, place)
+        #expect(keptAside.contains("Shopping list"))
     }
 
     @Test func cancellingLeavesEverythingAsItWas() async throws {
@@ -326,7 +408,10 @@ struct LibraryFolderAskingTests {
     @Test func stoppingLeavesTheFolderAlone() async throws {
         let place = TestPlace()
         let preferences = try OwnPreferences()
-        let a = try choosingMac(place, "mac-a", "Study MacBook", preferences: preferences)
+        let a0 = try place.mac(Device(hardware: "mac-a", name: "Study MacBook"), folder: nil)
+        // Rounds that would start by themselves soon after a change, and
+        // often besides, while the folder is in use.
+        let a = a0.choosing(preferences, afterAChange: .milliseconds(50), every: .milliseconds(200))
         defer { a.sync.stopWatching() }
         try a.page("Garden plan")
         let folder = try place.folder("Shared")
@@ -340,9 +425,432 @@ struct LibraryFolderAskingTests {
         #expect(a.sync.folder == nil)
         #expect(preferences.chosenPath == nil)
         #expect(try a.store.folderLibraryId() == libraryID)
+        let rounds = a.sync.roundsRun
         try a.page("Shopping list")
+        // Nothing should start a round: a short wait, for something that must not happen.
+        try await Task.sleep(for: .seconds(1))
+        #expect(a.sync.roundsRun == rounds)
         await a.sync.round()
         #expect(a.sync.state == .off)
+        #expect(try Data(contentsOf: libraryFile(in: folder)) == bytes)
+    }
+
+    @Test func stoppingDuringARoundLeavesTheFolderAlone() async throws {
+        let (a, b0, folder) = try twoMacs()
+        await a.sync.round()
+        try a.page("Seed order")
+        await a.sync.round()
+        let bytes = try Data(contentsOf: libraryFile(in: folder))
+        try b0.page("Shopping list")
+        let entered = Box(false)
+        let letGo = Box(false)
+        let joins = Box(0)
+        let puts = Box(0)
+        let carries = Box(0)
+        var core = slowLook(b0.store, entered: entered, letGo: letGo)
+        let join = core.join
+        let put = core.put
+        let carry = core.carry
+        core.join = { path, device in
+            joins.change { $0 += 1 }
+            return try join(path, device)
+        }
+        core.put = { file, into, copyID, expect in
+            puts.change { $0 += 1 }
+            return try put(file, into, copyID, expect)
+        }
+        core.carry = { into in
+            carries.change { $0 += 1 }
+            return try carry(into)
+        }
+        let b = b0.with(core: core)
+        let titles = try b.titles()
+
+        let round = Task { await b.sync.round() }
+        let looking = await wait { entered.value }
+        #expect(looking)
+        b.sync.stop()
+        letGo.value = true
+        await round.value
+
+        #expect(try Data(contentsOf: libraryFile(in: folder)) == bytes)
+        #expect(joins.value == 0)
+        #expect(puts.value == 0)
+        #expect(carries.value == 0)
+        #expect(try b.titles() == titles)
+        #expect(b.sync.state == .off)
+        #expect(b.sync.folder == nil)
+    }
+
+    // MARK: When something fails
+
+    @Test func aFolderThatCannotBeLookedAtIsNotUsed() async throws {
+        let place = TestPlace()
+        let preferences = try OwnPreferences()
+        let a0 = try place.mac(Device(hardware: "mac-a", name: "Study MacBook"), folder: nil)
+        let unreachable = try place.folder("Unplugged")
+        var core = FolderCore.real(a0.store)
+        let look = core.look
+        core.look = { folder, privateDir, seen, readAnyway in
+            if URL(fileURLWithPath: folder).lastPathComponent == unreachable.lastPathComponent {
+                throw CoreError.Io(message: "The disk was unplugged.")
+            }
+            return try look(folder, privateDir, seen, readAnyway)
+        }
+        let a = a0.choosing(preferences, core: core)
+        defer { a.sync.stopWatching() }
+        try a.page("Garden plan")
+        let inUse = try place.folder("Shared")
+        _ = await a.sync.choose(inUse)
+        let bytes = try Data(contentsOf: libraryFile(in: inUse))
+        let titles = try a.titles()
+        let state = a.sync.state
+
+        let choice = await a.sync.choose(unreachable)
+
+        #expect(choice == .cannotBeReached(unreachable))
+        #expect(samePlace(preferences.chosenPath, inUse))
+        #expect(a.sync.folder == inUse)
+        #expect(a.sync.state == state)
+        #expect(a.sync.watching)
+        #expect(a.sync.pending == nil)
+        #expect(!FileManager.default.fileExists(atPath: libraryFile(in: unreachable).path))
+        #expect(try Data(contentsOf: libraryFile(in: inUse)) == bytes)
+        #expect(try a.titles() == titles)
+    }
+
+    @Test func aWriteOverThatFailsKeepsNothing() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a0 = try place.mac(Device(hardware: "mac-a", name: "Study MacBook"), folder: nil)
+        let b = try choosingMac(place, "mac-b", "Kitchen MacBook", preferences: preferencesB)
+        var core = FolderCore.real(a0.store)
+        core.put = { _, _, _, _ in throw CoreError.Io(message: "The folder is read-only.") }
+        let a = a0.choosing(preferencesA, core: core)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        let folder = try place.folder("Shared")
+        _ = await b.sync.choose(folder)
+        let bytes = try Data(contentsOf: libraryFile(in: folder))
+        try a.page("Garden plan")
+
+        let choice = await a.sync.choose(folder)
+
+        #expect(choice == .cannotBeReached(folder))
+        #expect(preferencesA.chosenPath == nil)
+        #expect(a.sync.folder == nil)
+        #expect(a.sync.state == .off)
+        #expect(a.sync.pending == nil)
+        #expect(try Data(contentsOf: libraryFile(in: folder)) == bytes)
+    }
+
+    @Test func aWriteOverRefusedIsChosenAgainFromAFreshLook() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a0 = try place.mac(Device(hardware: "mac-a", name: "Study MacBook"), folder: nil)
+        let b = try choosingMac(place, "mac-b", "Kitchen MacBook", preferences: preferencesB)
+        let folder = try place.folder("Shared")
+        // Between the look and the put, a third Mac's library with notes
+        // takes the place of the one never used.
+        let (loft, _) = try place.anotherLibrary(withPage: "Packing list")
+        let replaced = Box(false)
+        let carries = Box(0)
+        var core = FolderCore.real(a0.store)
+        let put = core.put
+        let carry = core.carry
+        core.put = { file, into, copyID, expect in
+            if !replaced.value {
+                replaced.value = true
+                let arriving = URL(fileURLWithPath: into).appendingPathComponent(".arriving-\(UUID().uuidString)")
+                try FileManager.default.copyItem(at: loft, to: arriving)
+                _ = try FileManager.default.replaceItemAt(
+                    URL(fileURLWithPath: into).appendingPathComponent("library.heracles"), withItemAt: arriving)
+            }
+            return try put(file, into, copyID, expect)
+        }
+        core.carry = { into in
+            carries.change { $0 += 1 }
+            return try carry(into)
+        }
+        let a = a0.choosing(preferencesA, core: core)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        _ = await b.sync.choose(folder)
+        try a.page("Garden plan")
+
+        let choice = await a.sync.choose(folder)
+
+        #expect(choice == .ask(folder))
+        #expect(a.sync.pending != nil)
+        #expect(preferencesA.chosenPath == nil)
+        let inFolder = try place.titles(in: libraryFile(in: folder))
+        #expect(inFolder.contains("Packing list"))
+        #expect(!inFolder.contains("Garden plan"))
+        // Nothing of this Mac's was carried into a folder it did not get.
+        #expect(carries.value == 0)
+    }
+
+    @Test func aMacThatGainsANoteWhileChoosingIsAskedInstead() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a = try choosingMac(place, "mac-a", "Study MacBook", preferences: preferencesA)
+        let b = try choosingMac(place, "mac-b", "Kitchen MacBook", preferences: preferencesB)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        let folder = try place.folder("Shared")
+        _ = await a.sync.choose(folder)
+        let bytes = try Data(contentsOf: libraryFile(in: folder))
+        // B holds nothing yet, but an open editor saves a page when asked to hand over.
+        let editor = TypingEditor(store: b.store, title: "Seed order")
+        b.model.register(editor)
+
+        let choice = await b.sync.choose(folder)
+
+        #expect(choice == .ask(folder))
+        #expect(b.sync.pending != nil)
+        #expect(try b.titles().contains("Seed order"))
+        #expect(preferencesB.chosenPath == nil)
+        #expect(try Data(contentsOf: libraryFile(in: folder)) == bytes)
+        _ = editor
+    }
+
+    @Test func anAnswerThatFailsLeavesTheQuestionWaiting() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a = try choosingMac(place, "mac-a", "Study MacBook", preferences: preferencesA)
+        let b0 = try place.mac(Device(hardware: "mac-b", name: "Kitchen MacBook"), folder: nil)
+        // Once spoilt, the private copy of the folder's file is not a library:
+        // the core's call to take it in fails.
+        let spoilt = Box(false)
+        let garbage = place.file("garbage")
+        try Data("not a library".utf8).write(to: garbage)
+        var core = FolderCore.real(b0.store)
+        let look = core.look
+        core.look = { folder, privateDir, seen, readAnyway in
+            var found = try look(folder, privateDir, seen, readAnyway)
+            if spoilt.value, found.copy != nil { found.copy = garbage.path }
+            return found
+        }
+        let b = b0.choosing(preferencesB, core: core)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        try b.page("Shopping list")
+        let folder = try place.folder("Shared")
+        _ = await a.sync.choose(folder)
+        let bytes = try Data(contentsOf: libraryFile(in: folder))
+        let titles = try b.titles()
+        let choice = await b.sync.choose(folder)
+        #expect(choice == .ask(folder))
+        spoilt.value = true
+
+        for answer in [LibraryFolderSync.Answer.addMine, .useThat] {
+            let answered = await b.sync.answer(answer)
+
+            #expect(answered == .failed)
+            #expect(b.sync.pending != nil)
+            #expect(b.sync.state == .off)
+            #expect(b.sync.folder == nil)
+            #expect(b.sync.setAside == nil)
+            #expect(preferencesB.chosenPath == nil)
+            #expect(try b.titles() == titles)
+            #expect(try Data(contentsOf: libraryFile(in: folder)) == bytes)
+        }
+    }
+
+    @Test func anAnswerToAFolderThatChangedFollowsTheTableAgain() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a = try choosingMac(place, "mac-a", "Study MacBook", preferences: preferencesA)
+        let b = try choosingMac(place, "mac-b", "Kitchen MacBook", preferences: preferencesB)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        try b.page("Shopping list")
+        let folder = try place.folder("Shared")
+        _ = await a.sync.choose(folder)
+        let choice = await b.sync.choose(folder)
+        #expect(choice == .ask(folder))
+        // Meanwhile a library never used took the place of A's.
+        let loft = try Store(dataDir: place.root.appendingPathComponent("data-loft-\(UUID().uuidString)").path)
+        _ = try loft.folderBegin(device: Device(hardware: "mac-c", name: "Loft iMac"))
+        let unused = place.file("loft")
+        _ = try loft.folderWriteFile(path: unused.path, device: Device(hardware: "mac-c", name: "Loft iMac"))
+        _ = try FileManager.default.replaceItemAt(libraryFile(in: folder), withItemAt: unused)
+
+        let answered = await b.sync.answer(.useThat)
+
+        #expect(answered == .chose(.writeOver(folder)))
+        #expect(b.sync.pending == nil)
+        #expect(b.sync.setAside == nil)
+        #expect(try b.titles().contains("Shopping list"))
+        let after = try place.inspect(libraryFile(in: folder))
+        let idB = try b.store.folderLibraryId()
+        #expect(after.libraryId == idB)
+        #expect(samePlace(preferencesB.chosenPath, folder))
+    }
+
+    @Test func closingTheSheetWhileChoosingForgetsTheQuestion() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a = try choosingMac(place, "mac-a", "Study MacBook", preferences: preferencesA)
+        let b0 = try place.mac(Device(hardware: "mac-b", name: "Kitchen MacBook"), folder: nil)
+        let entered = Box(false)
+        let letGo = Box(false)
+        let b = b0.choosing(preferencesB, core: slowLook(b0.store, entered: entered, letGo: letGo))
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        try b.page("Shopping list")
+        let folder = try place.folder("Shared")
+        _ = await a.sync.choose(folder)
+        let bytes = try Data(contentsOf: libraryFile(in: folder))
+        b.sync.sheetOpened()
+
+        let choosing = Task { await b.sync.choose(folder) }
+        let looking = await wait { entered.value }
+        #expect(looking)
+        // While the look runs the sheet says so, and its buttons are off.
+        #expect(b.sync.isLooking)
+        #expect(b.sync.isBusy)
+        b.sync.sheetClosed()
+        letGo.value = true
+        let choice = await choosing.value
+
+        #expect(choice == .ask(folder))
+        #expect(b.sync.pending == nil)
+        #expect(!b.sync.isAsking)
+        #expect(!b.sync.isLooking)
+        #expect(b.sync.state == .off)
+        #expect(preferencesB.chosenPath == nil)
+        #expect(try Data(contentsOf: libraryFile(in: folder)) == bytes)
+    }
+
+    @Test func aTrialRunChoosesNoOtherFolderAndDoesNotStop() async throws {
+        let place = TestPlace()
+        let given = try place.folder("Given")
+        let a = try trialMac(place, "mac-a", "Study MacBook", given: given)
+        defer { a.sync.stopWatching() }
+        try a.page("Garden plan")
+        let launched = a.sync.launch()
+        await launched?.value
+        let upToDate = if case .upToDate = a.sync.state { true } else { false }
+        #expect(upToDate)
+        let bytes = try Data(contentsOf: libraryFile(in: given))
+        let state = a.sync.state
+        let other = try place.folder("Elsewhere")
+
+        let choice = await a.sync.choose(other)
+        a.sync.stop()
+
+        #expect(choice == .cannotBeReached(other))
+        #expect(a.sync.folder == given)
+        #expect(a.sync.state == state)
+        #expect(a.sync.watching)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: other.path).isEmpty)
+        #expect(try Data(contentsOf: libraryFile(in: given)) == bytes)
+    }
+
+    @Test func aSecondTrialCopyNeverUsedTakesTheFirstCopysLibraryAtLaunch() async throws {
+        let place = TestPlace()
+        let given = try place.folder("Given")
+        let a = try trialMac(place, "mac-a", "Study MacBook", given: given)
+        let b = try trialMac(place, "mac-b", "Kitchen MacBook", given: given)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        let first = a.sync.launch()
+        await first?.value
+
+        let second = b.sync.launch()
+        await second?.value
+
+        #expect(b.sync.pending == nil)
+        #expect(try b.titles().contains("Garden plan"))
+        #expect(b.sync.folder == given)
+        let idA = try a.store.folderLibraryId()
+        let idB = try b.store.folderLibraryId()
+        #expect(idA == idB)
+    }
+
+    @Test func aTrialCopyWithNotesIsAskedAtLaunchAndItsDriverAnswers() async throws {
+        let place = TestPlace()
+        let given = try place.folder("Given")
+        let a = try trialMac(place, "mac-a", "Study MacBook", given: given)
+        let b = try trialMac(place, "mac-b", "Kitchen MacBook", given: given)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        try b.page("Shopping list")
+        let first = a.sync.launch()
+        await first?.value
+
+        let second = b.sync.launch()
+        await second?.value
+
+        #expect(b.sync.pending != nil)
+        #expect(b.sync.line == LibraryLocationView.question)
+        #expect(b.sync.attention == LibraryLocationView.question)
+        let answered = await b.sync.answer(.addMine)
+        #expect(answered == .done)
+        let onB = try b.titles()
+        #expect(onB.contains("Garden plan") && onB.contains("Shopping list"))
+    }
+
+    @Test func cancellingTheQuestionOfAFolderInUseStopsUsingIt() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a = try choosingMac(place, "mac-a", "Study MacBook", preferences: preferencesA)
+        let b = try choosingMac(place, "mac-b", "Kitchen MacBook", preferences: preferencesB)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        try b.page("Shopping list")
+        let folder = try place.folder("Shared")
+        _ = await a.sync.choose(folder)
+        // B's own library took the folder's place, as a service may do.
+        _ = try b.store.folderBegin(device: b.device)
+        let written = place.file("kitchen")
+        _ = try b.store.folderWriteFile(path: written.path, device: b.device)
+        _ = try FileManager.default.replaceItemAt(libraryFile(in: folder), withItemAt: written)
+        let bytes = try Data(contentsOf: libraryFile(in: folder))
+        await a.sync.round()
+        let different = if case .different = a.sync.state { true } else { false }
+        #expect(different)
+        let titles = try a.titles()
+
+        await a.sync.answer(.cancel)
+
+        #expect(a.sync.state == .off)
+        #expect(a.sync.folder == nil)
+        #expect(preferencesA.chosenPath == nil)
+        #expect(try a.titles() == titles)
         #expect(try Data(contentsOf: libraryFile(in: folder)) == bytes)
     }
 
@@ -365,7 +873,7 @@ struct LibraryFolderAskingTests {
                 .newer,
                 "The folder's library was written by a newer version of Heracles. Update Heracles on this Mac to carry on sharing it."
             ),
-            (.different(other), "The folder holds a different library."),
+            (.different(other), "This folder already holds a Heracles library."),
             (
                 .unreadable,
                 "The library file in the folder couldn't be read. It has been set aside, and this Mac's library saved in its place."
@@ -379,6 +887,13 @@ struct LibraryFolderAskingTests {
             a.sync.show(state)
             #expect(a.sync.line == line)
         }
+        // What the sheet says of a choice or an answer not carried out, and of a trial run.
+        #expect(LibraryLocationView.cannotBeReached == "That folder can't be reached. Nothing was changed.")
+        #expect(LibraryLocationView.couldNotBeDone == "That couldn't be done. The folder was left as it was.")
+        #expect(LibraryLocationView.trialRun == "This is a trial run. It uses only the folder it was started with.")
+        #expect(LibraryLocationView.looking == "Looking at the folder…")
+        #expect(LibraryLocationView.notice(for: .cannotBeReached(URL(fileURLWithPath: "/x"))) == LibraryLocationView.cannotBeReached)
+        #expect(LibraryLocationView.notice(for: .needsAnEmptyFolder) == LibraryLocationView.needsAnEmptyFolder)
         // The question the sheet asks, in the design's words.
         #expect(LibraryLocationView.question == "This folder already holds a Heracles library.")
         #expect(

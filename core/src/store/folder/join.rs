@@ -12,7 +12,7 @@ use super::file::inspect;
 use super::parts::{Kind, Times};
 use super::read::{Plan, copies, insides, plan, rows, times};
 use super::stamp::stamp;
-use super::{apply, delete, identity, twice};
+use super::{apply, delete, identity, right, twice};
 use crate::error::{CoreError, Result};
 use crate::folder::{Device, JoinReport, LibraryFile, LibraryFileState};
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction};
@@ -399,6 +399,7 @@ pub(super) fn join_in(
     for (key, mark) in &gone.marks {
         delete::record(tx, key, mark)?;
     }
+    right::put_right(tx, changes, &identity::library_id(tx)?.unwrap_or_default())?;
     stamp(tx, &copy, now)?;
 
     // This Mac is ahead when it holds something the file lacks: a thing

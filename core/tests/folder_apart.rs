@@ -197,7 +197,9 @@ fn a_page_changed_on_both_is_kept_twice() {
     assert_eq!(text_of(&kitchen.store, &copy.id), "Beans");
     let original = kitchen.store.get_note(&garden.id).unwrap().unwrap();
     assert!(original.favorited);
-    assert_eq!((&copy.parent_id, copy.position), (&original.parent_id, original.position), "it sits beside it");
+    // Made at the original's place, it shares its position until the join
+    // puts that right: it then sits just after it.
+    assert_eq!((&copy.parent_id, copy.position), (&original.parent_id, original.position + 1), "it sits beside it");
     assert!(!copy.favorited, "a copy is not a favourite");
     assert_eq!(report.kept_twice, std::slice::from_ref(&copy.id));
     assert!(report.ahead, "Kitchen holds a copy Study's file lacks: {report:?}");

@@ -6,7 +6,9 @@ mod support;
 
 use heracles_core::store::DATABASE_FILE;
 use heracles_core::store::folder_internals::things;
-use heracles_core::{Change, ChangeObserver, CoreError, JoinReport, NoteKind, NewNote, Note, Store, UseReport};
+use heracles_core::{
+    Change, ChangeObserver, CoreError, JoinReport, NoteKind, NewNote, Note, PdfText, Store, UseReport,
+};
 use rusqlite::{Connection, params};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -98,6 +100,36 @@ fn back_up(mac: &Mac) -> tempfile::TempDir {
     let saved = tempfile::tempdir().unwrap();
     copy_folder(mac.dir.path(), saved.path());
     saved
+}
+
+/// A page on `mac` that shows a picture of `bytes`, and the picture's hash.
+fn picture_page(mac: &Mac, title: &str, bytes: &[u8]) -> (Note, String) {
+    let picture = mac.store.store_image(bytes, "image/png").unwrap();
+    let content = json!({"type": "doc", "content": [
+        {"type": "image", "attrs": {"src": picture.url, "alt": "The bean rows"}}
+    ]})
+    .to_string();
+    let note = mac
+        .store
+        .create_note(NewNote { title: Some(title.to_string()), content: Some(content), ..NewNote::default() })
+        .unwrap();
+    (note, picture.hash)
+}
+
+/// A PDF of `bytes` imported on `mac`, and its hash.
+fn pdf(mac: &Mac, bytes: &[u8]) -> (Note, String) {
+    let source = mac.dir.path().join("Timetable.pdf");
+    std::fs::write(&source, bytes).unwrap();
+    let text = PdfText { pages: vec!["Buses to town".to_string()], copyable: true };
+    let note = mac.store.import_pdf(&source.to_string_lossy(), None, text).unwrap();
+    std::fs::remove_file(&source).unwrap();
+    let hash = mac.store.note_file(&note.id).unwrap().expect("the PDF's file").hash;
+    (note, hash)
+}
+
+/// Where the folder kept beside a copy of the database keeps a file.
+fn kept_beside(copy: &Path, kind: &str, hash: &str) -> PathBuf {
+    copy.with_extension("").join(kind).join(&hash[..2]).join(hash)
 }
 
 /// A document of one paragraph of `text`.
@@ -500,6 +532,42 @@ fn using_that_library_moves_a_shared_notes_revision_forward() {
 }
 
 #[test]
+fn the_library_set_aside_keeps_its_pictures_and_pdfs() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    page(&study.store, "Garden plan", "Beans by the wall");
+    const TIMETABLE: &[u8] = b"%PDF-1.4\nwhat stands in for the bus timetable";
+    const ROWS: &[u8] = b"what stands in for a picture of the bean rows";
+    let (_, timetable) = pdf(&kitchen, TIMETABLE);
+    let (_, rows) = picture_page(&kitchen, "Bean rows", ROWS);
+    study.store.folder_begin(study.device.clone()).unwrap();
+    kitchen.store.folder_begin(kitchen.device.clone()).unwrap();
+
+    let report = use_that(&kitchen, &file_of(&study)).unwrap();
+    let set_aside = Path::new(&report.set_aside);
+
+    // A note of the library taken, deleted for good, lets go of every file
+    // no note shows; and pictures no page uses are cleared away.
+    let seeds = page(&kitchen.store, "Seed list", "Runner beans");
+    kitchen.store.delete_note(&seeds.id).unwrap();
+    kitchen.store.collect_unused_images(0).unwrap();
+    assert_eq!(kitchen.store.image_path(&rows).unwrap(), None, "the working copy has let the picture go");
+
+    assert_eq!(std::fs::read(kept_beside(set_aside, "files", &timetable)).unwrap(), TIMETABLE);
+    assert_eq!(std::fs::read(kept_beside(set_aside, "images", &rows)).unwrap(), ROWS);
+    // And the library set aside, opened with its folder as a data folder,
+    // shows them.
+    let (dir, aside) = opened(set_aside);
+    drop(aside);
+    copy_folder(&set_aside.with_extension(""), dir.path());
+    let aside = Store::open(dir.path()).unwrap();
+    let shown = aside.list_notes().unwrap().into_iter().find(|note| note.kind == NoteKind::Pdf).expect("the PDF");
+    let path = aside.note_file(&shown.id).unwrap().and_then(|file| file.path).expect("its file is there");
+    assert_eq!(std::fs::read(path).unwrap(), TIMETABLE);
+    assert_eq!(std::fs::read(aside.image_path(&rows).unwrap().expect("the picture is there")).unwrap(), ROWS);
+}
+
+#[test]
 fn using_that_library_keeps_this_macs_github_board() {
     let study = mac(STUDY);
     let kitchen = mac(KITCHEN);
@@ -832,6 +900,53 @@ fn the_first_join_of_a_day_that_changes_anything_keeps_a_safety_copy() {
     assert_eq!(safety_copies(&kitchen), vec![today.clone()]);
     let (_dir, copy) = opened(&backups(&kitchen).join(&today));
     assert_eq!(copy.get_note(&seeds.id).unwrap(), None);
+}
+
+#[test]
+fn the_days_safety_copy_keeps_a_pdf_the_join_then_deletes() {
+    let (study, kitchen) = two_macs();
+    const TIMETABLE: &[u8] = b"%PDF-1.4\nwhat stands in for the bus timetable";
+    let (timetable, hash) = pdf(&study, TIMETABLE);
+    settle(&[&study, &kitchen]);
+    a_new_day(&study);
+
+    kitchen.store.delete_note(&timetable.id).unwrap();
+    let report = give(&kitchen, &study);
+
+    assert_eq!(report.deleted, 1, "{report:?}");
+    assert_eq!(study.store.note_file(&timetable.id).unwrap(), None);
+    assert!(!study.dir.path().join("files").join(&hash[..2]).join(&hash).exists(), "Study has let the file go");
+    let copy = backups(&study).join(format!("before-folder-{}.db", day(0)));
+    assert_eq!(std::fs::read(kept_beside(&copy, "files", &hash)).unwrap(), TIMETABLE);
+}
+
+#[test]
+fn pruning_the_safety_copies_removes_their_folders_and_leaves_a_set_aside_one() {
+    let (study, kitchen) = two_macs();
+    a_new_day(&kitchen);
+    std::fs::create_dir_all(backups(&kitchen)).unwrap();
+    let kept_file = |name: &str| backups(&kitchen).join(name).join("files").join("ab").join("abcdef");
+    for days in 1..=7 {
+        let name = format!("before-folder-{}", day(days));
+        std::fs::write(backups(&kitchen).join(format!("{name}.db")), b"an older copy").unwrap();
+        std::fs::create_dir_all(kept_file(&name).parent().unwrap()).unwrap();
+        std::fs::write(kept_file(&name), b"a PDF it kept").unwrap();
+    }
+    let set_aside = format!("set-aside-{}-120000", day(30));
+    std::fs::write(backups(&kitchen).join(format!("{set_aside}.db")), b"a library set aside").unwrap();
+    std::fs::create_dir_all(kept_file(&set_aside).parent().unwrap()).unwrap();
+    std::fs::write(kept_file(&set_aside), b"a PDF it kept").unwrap();
+
+    page(&study.store, "Seed list", "Runner beans");
+    give(&study, &kitchen);
+
+    for days in 0..=4 {
+        assert!(backups(&kitchen).join(format!("before-folder-{}", day(days))).is_dir(), "{days} days ago");
+    }
+    for days in 5..=7 {
+        assert!(!backups(&kitchen).join(format!("before-folder-{}", day(days))).exists(), "{days} days ago");
+    }
+    assert_eq!(std::fs::read(kept_file(&set_aside)).unwrap(), b"a PDF it kept");
 }
 
 #[test]

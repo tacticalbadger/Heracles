@@ -95,7 +95,7 @@ extension LibraryFolderSync {
         /// on as it was, and with none the state is off.
         func failed() -> Answered {
             owedByAChoiceThatCameToNothing()
-            show(folder == nil ? .off : before)
+            show(self.folder == nil ? .off : before)
             if wasWatching { start() }
             return .failed
         }
@@ -105,7 +105,16 @@ extension LibraryFolderSync {
         // library was to be made inside, if it was.
         let chosen = madeInside.map { $0.deletingLastPathComponent() } ?? target
         guard let decision = await decide(chosen) else { return failed() }
-        guard case .ask(let folder) = decision.choice else {
+        let folder: URL
+        switch decision.choice {
+        case .ask(let asked):
+            folder = asked
+        case .takeTheirs(let named) where answer == .addMine:
+            // An answer to add is carried out as one, even when this Mac's
+            // library now counts as never used: it is never turned into a
+            // replacement.
+            folder = named
+        default:
             pending = nil
             let choice = await choosing(chosen, decided: decision, wasWatching: wasWatching, before: before)
             forgetIfNobodyIsAsked(choice)

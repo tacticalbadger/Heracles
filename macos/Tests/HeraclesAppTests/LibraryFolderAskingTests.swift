@@ -262,6 +262,100 @@ struct LibraryFolderAskingTests {
         #expect(keptAside.contains("Shopping list"))
     }
 
+    // MARK: Text typed into the first notebook
+
+    @Test func aMacWhoseOnlyNotebookHasTextInItIsAsked() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a = try choosingMac(place, "mac-a", "Study MacBook", preferences: preferencesA)
+        let b = try choosingMac(place, "mac-b", "Kitchen MacBook", preferences: preferencesB)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        let folder = try place.folder("Shared")
+        _ = await a.sync.choose(folder)
+        let bytes = try Data(contentsOf: libraryFile(in: folder))
+        // B's first notebook, and nothing else, holds what was typed there.
+        let notebook = try typeIntoTheFirstNotebook(b.model, "Call the plumber on Tuesday")
+        let neverUsed = try b.store.folderNeverUsed()
+        #expect(!neverUsed)
+
+        let choice = await b.sync.choose(folder)
+
+        #expect(choice == .ask(folder))
+        #expect(b.sync.pending != nil)
+        #expect(preferencesB.chosenPath == nil)
+        #expect(try Data(contentsOf: libraryFile(in: folder)) == bytes)
+        #expect(try b.text(of: notebook)?.contains("Call the plumber on Tuesday") == true)
+        #expect(try !b.titles().contains("Garden plan"))
+    }
+
+    @Test func addingKeepsTheTextTypedIntoTheFirstNotebook() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a = try choosingMac(place, "mac-a", "Study MacBook", preferences: preferencesA)
+        let b = try choosingMac(place, "mac-b", "Kitchen MacBook", preferences: preferencesB)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        let folder = try place.folder("Shared")
+        _ = await a.sync.choose(folder)
+        let notebook = try typeIntoTheFirstNotebook(b.model, "Call the plumber on Tuesday")
+        let choice = await b.sync.choose(folder)
+        #expect(choice == .ask(folder))
+
+        let answered = await b.sync.answer(.addMine)
+
+        #expect(answered == .done)
+        #expect(b.sync.pending == nil)
+        #expect(b.sync.setAside == nil)
+        #expect(try b.text(of: notebook)?.contains("Call the plumber on Tuesday") == true)
+        #expect(try b.titles().contains("Garden plan"))
+        #expect(samePlace(preferencesB.chosenPath, folder))
+        await a.sync.round()
+        #expect(try a.text(of: notebook)?.contains("Call the plumber on Tuesday") == true)
+        #expect(try a.titles().contains("Garden plan"))
+    }
+
+    @Test func anAnswerToAddIsNeverCarriedOutAsAReplacement() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a = try choosingMac(place, "mac-a", "Study MacBook", preferences: preferencesA)
+        let b = try choosingMac(place, "mac-b", "Kitchen MacBook", preferences: preferencesB)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        let folder = try place.folder("Shared")
+        _ = await a.sync.choose(folder)
+        // The question waits, though by now the table would have B, never
+        // used, simply take the folder's library.
+        b.sync.pending = LibraryFolderSync.Pending(folder: folder, madeInside: nil)
+        let neverUsed = try b.store.folderNeverUsed()
+        #expect(neverUsed)
+
+        let answered = await b.sync.answer(.addMine)
+
+        #expect(answered == .done)
+        #expect(b.sync.pending == nil)
+        #expect(b.sync.setAside == nil)
+        #expect(try b.titles().contains("Garden plan"))
+        #expect(samePlace(preferencesB.chosenPath, folder))
+        // `folderUse` sets this Mac's library aside before it replaces it; adding sets nothing aside.
+        let privateFolder = try #require(b.model.privateFolder)
+        let backups = privateFolder.deletingLastPathComponent().appendingPathComponent("backups")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: backups.path)) ?? []
+        #expect(!names.contains { $0.hasPrefix("set-aside-") })
+    }
+
     @Test func cancellingLeavesEverythingAsItWas() async throws {
         let place = TestPlace()
         let preferencesA = try OwnPreferences()

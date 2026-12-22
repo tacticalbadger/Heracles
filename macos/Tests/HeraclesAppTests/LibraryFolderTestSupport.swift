@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import HeraclesCore
 import SQLite3
+import Testing
 
 @testable import HeraclesApp
 
@@ -156,6 +157,19 @@ struct TestMac {
         window.layoutIfNeeded()
         return (coordinator, window)
     }
+}
+
+/// Type text into a library's first notebook, saved through the model as
+/// its page editor saves it. Returns the notebook's id.
+@MainActor
+@discardableResult
+func typeIntoTheFirstNotebook(_ model: AppModel, _ text: String) throws -> String {
+    let notes = try model.store.listNotes()
+    let notebook = try #require(notes.first { $0.kind == .notebook })
+    let base = model.document(for: notebook.id)?.revision ?? 0
+    let saved = model.saveDocument(notebook.id, content: paragraphDocument(text), origin: "test-editor", basedOn: base)
+    try #require(saved != nil)
+    return notebook.id
 }
 
 /// A document of one paragraph, `p1`.

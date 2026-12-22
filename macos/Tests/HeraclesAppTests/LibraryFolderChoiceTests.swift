@@ -208,6 +208,21 @@ struct LibraryFolderChoiceTests {
         #expect(choice == .writeOver(folder))
     }
 
+    @Test func aLibraryInTheFolderWhoseNotebookHasTextIsNotWrittenOver() throws {
+        let scratch = Scratch()
+        let mine = try scratch.library(withNotes: true)
+        let theirs = try scratch.library(withNotes: false)
+        try typeIntoTheFirstNotebook(AppModel(store: theirs), "Call the plumber on Tuesday")
+        let neverUsed = try theirs.folderNeverUsed()
+        #expect(!neverUsed)
+        let folder = try scratch.folder("Notes")
+        try scratch.put(theirs, into: folder)
+        let inFolder = try scratch.look(at: folder).file
+        #expect(inFolder?.neverUsed == false)
+        let choice = try scratch.decide(folder, for: mine)
+        #expect(choice == .ask(folder))
+    }
+
     @Test func twoLibrariesWithNotesAreAskedAbout() throws {
         let scratch = Scratch()
         let mine = try scratch.library(withNotes: true)

@@ -252,7 +252,7 @@ final class LibraryFolderSync {
     /// The line for the foot of the sidebar, or nil when there is nothing to say there.
     var attention: String? {
         // A question left waiting, as a trial run's launch may leave one.
-        if pending != nil { return line }
+        if pending != nil && !isBusy { return line }
         return switch state {
         case .off, .upToDate, .saving, .takingIn: nil
         default: line
@@ -261,7 +261,8 @@ final class LibraryFolderSync {
 
     /// The line for the sheet.
     var line: String {
-        if pending != nil { return "This folder already holds a Heracles library." }
+        // While an answer is carried out, the round's own words.
+        if pending != nil && !isBusy { return "This folder already holds a Heracles library." }
         return switch state {
         case .off:
             "The library is kept on this Mac only."

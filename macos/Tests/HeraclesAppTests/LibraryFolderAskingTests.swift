@@ -101,13 +101,15 @@ private func titles(inSetAside file: URL, _ place: TestPlace) throws -> [String]
 /// A Mac in a trial run: the folder it uses is the one the environment
 /// names, as the policy reads it, and it keeps no choice anywhere.
 @MainActor
-private func trialMac(_ place: TestPlace, _ hardware: String, _ name: String, given: URL) throws -> TestMac {
+private func trialMac(
+    _ place: TestPlace, _ hardware: String, _ name: String, given: URL, core: ((Store) -> FolderCore)? = nil
+) throws -> TestMac {
     let mac = try place.mac(Device(hardware: hardware, name: name), folder: nil)
     let environment = ["HERACLES_DATA_DIR": place.root.path, "HERACLES_LIBRARY_FOLDER": given.path]
     let elsewhere = place.root.appendingPathComponent("Chosen before", isDirectory: true)
     let folder = LibraryFolderPolicy.folder(environment: environment, chosen: elsewhere)
     let sync = LibraryFolderSync(
-        model: mac.model, device: mac.device, folder: folder, outside: mac.sync.outside,
+        model: mac.model, device: mac.device, folder: folder, outside: mac.sync.outside, core: core?(mac.store),
         afterAChange: .seconds(3600), every: .seconds(3600), trial: true)
     sync.watchesFolder = false
     return TestMac(
@@ -818,6 +820,190 @@ struct LibraryFolderAskingTests {
         #expect(answered == .done)
         let onB = try b.titles()
         #expect(onB.contains("Garden plan") && onB.contains("Shopping list"))
+    }
+
+    // MARK: Round 2
+
+    @Test func theQuestionCanBePutAwayWhileAnAnswerRuns() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a = try choosingMac(place, "mac-a", "Study MacBook", preferences: preferencesA)
+        let b0 = try place.mac(Device(hardware: "mac-b", name: "Kitchen MacBook"), folder: nil)
+        let entered = Box(false)
+        let letGo = Box(true)
+        let b = b0.choosing(preferencesB, core: slowLook(b0.store, entered: entered, letGo: letGo))
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        try b.page("Shopping list")
+        let folder = try place.folder("Shared")
+        _ = await a.sync.choose(folder)
+        let choice = await b.sync.choose(folder)
+        #expect(choice == .ask(folder))
+        #expect(b.sync.canAnswer)
+        #expect(b.sync.canCancel)
+        b.sync.sheetOpened()
+        entered.value = false
+        letGo.value = false
+
+        let answering = Task { await b.sync.answer(.addMine) }
+        let looking = await wait { entered.value }
+        #expect(looking)
+        // The answers and Cancel are off; the sheet can still be put away.
+        #expect(!b.sync.canAnswer)
+        #expect(!b.sync.canCancel)
+        #expect(LibraryLocationView.doneIsAlwaysEnabled)
+        b.sync.sheetClosed()
+        letGo.value = true
+        let answered = await answering.value
+
+        // Putting the sheet away neither stops nor forgets the answer.
+        #expect(answered == .done)
+        #expect(b.sync.pending == nil)
+        let onB = try b.titles()
+        #expect(onB.contains("Garden plan") && onB.contains("Shopping list"))
+        #expect(samePlace(preferencesB.chosenPath, folder))
+    }
+
+    @Test func aChoiceThatComesToNothingLeavesTheFolderInUseOwedItsChanges() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesC = try OwnPreferences()
+        let a0 = try place.mac(Device(hardware: "mac-a", name: "Study MacBook"), folder: nil)
+        let c = try choosingMac(place, "mac-c", "Loft iMac", preferences: preferencesC)
+        let other = try place.folder("Other")
+        var core = FolderCore.real(a0.store)
+        let put = core.put
+        core.put = { file, into, copyID, expect in
+            if URL(fileURLWithPath: into).lastPathComponent == other.lastPathComponent {
+                throw CoreError.Io(message: "The folder is read-only.")
+            }
+            return try put(file, into, copyID, expect)
+        }
+        let a = a0.choosing(preferencesA, core: core)
+        defer {
+            a.sync.stopWatching()
+            c.sync.stopWatching()
+        }
+        // A library never used is in the other folder.
+        _ = await c.sync.choose(other)
+        try a.page("Garden plan")
+        let inUse = try place.folder("Shared")
+        _ = await a.sync.choose(inUse)
+        // A note typed just before another folder is chosen.
+        try a.page("Seed order")
+
+        let choice = await a.sync.choose(other)
+        #expect(choice == .cannotBeReached(other))
+        await a.sync.round()
+
+        #expect(try place.titles(in: libraryFile(in: inUse)).contains("Seed order"))
+    }
+
+    @Test func aTrialWhoseFolderCannotBeReachedAtLaunchKeepsTrying() async throws {
+        let place = TestPlace()
+        let given = try place.folder("Given")
+        let a = try trialMac(place, "mac-a", "Study MacBook", given: given) { store in
+            var core = FolderCore.real(store)
+            core.look = { _, _, _, _ in throw CoreError.Io(message: "The disk was unplugged.") }
+            return core
+        }
+        defer { a.sync.stopWatching() }
+
+        let launched = a.sync.launch()
+        await launched?.value
+
+        #expect(a.sync.watching)
+        #expect(a.sync.folder == given)
+        let unreachable = await wait {
+            if case .unreachable = a.sync.state { return true }
+            return false
+        }
+        #expect(unreachable)
+    }
+
+    @Test func aTrialsQuestionIsKeptWhenTheSheetIsClosed() async throws {
+        let place = TestPlace()
+        let given = try place.folder("Given")
+        let entered = Box(false)
+        let letGo = Box(false)
+        let a = try trialMac(place, "mac-a", "Study MacBook", given: given)
+        let b = try trialMac(place, "mac-b", "Kitchen MacBook", given: given) { store in
+            slowLook(store, entered: entered, letGo: letGo)
+        }
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        try b.page("Shopping list")
+        let first = a.sync.launch()
+        await first?.value
+        b.sync.sheetOpened()
+
+        let second = b.sync.launch()
+        let looking = await wait { entered.value }
+        #expect(looking)
+        b.sync.sheetClosed()
+        letGo.value = true
+        await second?.value
+
+        #expect(b.sync.pending != nil)
+        // Cancel would do nothing in a trial, and is off; the answers work.
+        #expect(!b.sync.canCancel)
+        #expect(b.sync.canAnswer)
+    }
+
+    @Test func strayJoinedByAnAnswerIsTrashedOnlyOnceTheFolderHoldsIt() async throws {
+        let place = TestPlace()
+        let preferencesA = try OwnPreferences()
+        let preferencesB = try OwnPreferences()
+        let a = try choosingMac(place, "mac-a", "Study MacBook", preferences: preferencesA)
+        let b0 = try place.mac(Device(hardware: "mac-b", name: "Kitchen MacBook"), folder: nil)
+        let failing = Box(false)
+        var core = FolderCore.real(b0.store)
+        let put = core.put
+        core.put = { file, into, copyID, expect in
+            if failing.value { throw CoreError.Io(message: "No space left on the folder's disk.") }
+            return try put(file, into, copyID, expect)
+        }
+        let b = b0.choosing(preferencesB, core: core)
+        defer {
+            a.sync.stopWatching()
+            b.sync.stopWatching()
+        }
+        try a.page("Garden plan")
+        try b.page("Shopping list")
+        let folder = try place.folder("Shared")
+        _ = await a.sync.choose(folder)
+        // A stray of B's own library, holding a page B never saw.
+        _ = try b.store.folderBegin(device: b.device)
+        let mine = place.file("kitchen")
+        _ = try b.store.folderWriteFile(path: mine.path, device: b.device)
+        let loft = try Store(dataDir: place.root.appendingPathComponent("data-loft-\(UUID().uuidString)").path)
+        let loftDevice = Device(hardware: "mac-c", name: "Loft iMac")
+        _ = try loft.folderAddTo(path: mine.path, device: loftDevice)
+        _ = try loft.createNote(new: NewNote(kind: .page, title: "Packing list"))
+        let strayFile = place.file("stray")
+        _ = try loft.folderWriteFile(path: strayFile.path, device: loftDevice)
+        let stray = folder.appendingPathComponent("library (Kitchen MacBook).heracles")
+        try FileManager.default.copyItem(at: strayFile, to: stray)
+        let choice = await b.sync.choose(folder)
+        #expect(choice == .ask(folder))
+        failing.value = true
+
+        await b.sync.answer(.addMine)
+
+        #expect(FileManager.default.fileExists(atPath: stray.path))
+        #expect(b.trashed.value.isEmpty)
+        failing.value = false
+        await b.sync.round()
+        #expect(b.trashed.value.map(\.lastPathComponent).contains("library (Kitchen MacBook).heracles"))
+        #expect(!FileManager.default.fileExists(atPath: stray.path))
+        #expect(try place.titles(in: libraryFile(in: folder)).contains("Packing list"))
     }
 
     @Test func cancellingTheQuestionOfAFolderInUseStopsUsingIt() async throws {

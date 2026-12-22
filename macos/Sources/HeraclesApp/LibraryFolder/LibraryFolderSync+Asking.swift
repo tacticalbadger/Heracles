@@ -52,7 +52,11 @@ extension LibraryFolderSync {
             start()
             return nil
         }
-        return Task { _ = await self.choose(folder) }
+        return Task {
+            // A folder that cannot be reached now is used all the same: the
+            // rounds try again, and the state says so.
+            if case .cannotBeReached = await self.choose(folder) { self.start() }
+        }
     }
 
     /// The answer to `.ask`, or to the state `.different`. A trial run's answers are for its one folder, the only one it can have chosen.
@@ -71,7 +75,12 @@ extension LibraryFolderSync {
             return .done
         }
         guard answer != .cancel else {
-            if wasPending { pending = nil } else { stop() }
+            if wasPending {
+                pending = nil
+                owedByAChoiceThatCameToNothing()
+            } else {
+                stop()
+            }
             return .done
         }
 
@@ -85,6 +94,7 @@ extension LibraryFolderSync {
         /// Nothing was done. The question still waits; a folder in use goes
         /// on as it was, and with none the state is off.
         func failed() -> Answered {
+            owedByAChoiceThatCameToNothing()
             show(folder == nil ? .off : before)
             if wasWatching { start() }
             return .failed
@@ -138,6 +148,10 @@ extension LibraryFolderSync {
             self.owesTheFolder = ahead
         }
 
+        // The strays go to the Trash only once the folder's file holds what
+        // they held. Otherwise a later round joins them again, which changes
+        // nothing, and trashes them once it has written.
+        guard case .upToDate = state else { return .done }
         let outside = outside
         let trashing = strays
         await queue.run {
@@ -167,6 +181,15 @@ extension LibraryFolderSync {
         if case .different = state { return true }
         return false
     }
+
+    // MARK: What the sheet may offer
+
+    /// Whether the question's answers can be given now.
+    var canAnswer: Bool { !isBusy }
+    /// Whether Cancel can be clicked. Never in a trial, where it would do nothing.
+    var canCancel: Bool { !isBusy && !trial }
+    /// Whether Choose Folder… and Stop Using This Folder can be clicked.
+    var canChoose: Bool { !isBusy && !trial }
 
     /// The sheet was shown.
     func sheetOpened() {
@@ -204,6 +227,7 @@ extension LibraryFolderSync {
     ) async -> FolderChoice {
         /// Nothing was kept or written.
         func nothingDone(_ choice: FolderChoice) -> FolderChoice {
+            owedByAChoiceThatCameToNothing()
             show(before)
             if wasWatching { start() }
             return choice
@@ -296,8 +320,17 @@ extension LibraryFolderSync {
 
     /// A question, or a word about the folder, that comes of a choice made
     /// while the sheet was put away is forgotten, as Cancel forgets it.
+    /// A choice or an answer that did not take a new folder into use may
+    /// have written this Mac's library aside, which stamped it and let go of
+    /// the word that it had changed. The folder still in use is owed a
+    /// write: one more than needed is harmless.
+    private func owedByAChoiceThatCameToNothing() {
+        if folder != nil { owesTheFolder = true }
+    }
+
+    /// A trial's question is its driver's to answer, and is kept.
     private func forgetIfNobodyIsAsked(_ choice: FolderChoice) {
-        guard sheetClosedWhileBusy else { return }
+        guard sheetClosedWhileBusy, !trial else { return }
         switch choice {
         case .ask, .needsAnEmptyFolder, .cannotBeReached: pending = nil
         case .write, .join, .takeTheirs, .writeOver: break

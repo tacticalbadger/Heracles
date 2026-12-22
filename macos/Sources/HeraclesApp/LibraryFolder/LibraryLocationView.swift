@@ -21,6 +21,9 @@ struct LibraryLocationView: View {
     static let couldNotBeDone = "That couldn't be done. The folder was left as it was."
     static let trialRun = "This is a trial run. It uses only the folder it was started with."
     static let looking = "Looking at the folder…"
+    /// Done is never off, in the question as in the rest of the sheet: the
+    /// sheet can always be put away while the folder is slow.
+    static let doneIsAlwaysEnabled = true
 
     let sync: LibraryFolderSync
     @Environment(\.dismiss) private var dismiss
@@ -60,7 +63,7 @@ struct LibraryLocationView: View {
         }
         noticeLine
         HStack {
-            Button("Choose Folder…", action: chooseFolder).disabled(sync.isBusy || sync.trial)
+            Button("Choose Folder…", action: chooseFolder).disabled(!sync.canChoose)
             if let folder = sync.folder {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
                     .disabled(sync.isBusy)
@@ -68,11 +71,11 @@ struct LibraryLocationView: View {
                     notice = nil
                     sync.stop()
                 }
-                .disabled(sync.isBusy || sync.trial)
+                .disabled(!sync.canChoose)
             }
             Spacer()
             // Always in reach: the sheet can be put away while the folder is slow.
-            Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).disabled(!Self.doneIsAlwaysEnabled)
         }
     }
 
@@ -90,12 +93,18 @@ struct LibraryLocationView: View {
         }
         noticeLine
         HStack {
-            Button("Cancel") { answer(.cancel) }.keyboardShortcut(.cancelAction)
+            // Putting the sheet away while an answer runs neither stops nor
+            // forgets it: the sidebar's line, and the sheet opened again, say
+            // what is happening. Esc puts it away.
+            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(!Self.doneIsAlwaysEnabled)
+            Button("Cancel") { answer(.cancel) }.disabled(!sync.canCancel)
             Spacer()
-            Button("Use That Library") { answer(.useThat) }
-            Button("Add This Mac's Notes to It") { answer(.addMine) }.keyboardShortcut(.defaultAction)
+            Group {
+                Button("Use That Library") { answer(.useThat) }
+                Button("Add This Mac's Notes to It") { answer(.addMine) }.keyboardShortcut(.defaultAction)
+            }
+            .disabled(!sync.canAnswer)
         }
-        .disabled(sync.isBusy)
     }
 
     /// The state's line, or while a choice or an answer looks at the

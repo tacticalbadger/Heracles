@@ -281,3 +281,52 @@ fn with_no_folder_ever_used_it_is_an_ordinary_save() {
     let rows: i64 = raw(&alone).query_row("SELECT COUNT(*) FROM folder_things", [], |row| row.get(0)).unwrap();
     assert_eq!(rows, 0);
 }
+
+#[test]
+fn a_stale_save_over_an_empty_page_of_this_macs_own_keeps_no_copy() {
+    let (study, kitchen) = two_macs();
+    // A page with no document stored, on both Macs.
+    let garden = study
+        .store
+        .create_note(heracles_core::NewNote { title: Some("Garden plan".to_string()), ..Default::default() })
+        .unwrap();
+    settle(&[&study, &kitchen]);
+    let stored = |mac: &Mac| -> i64 {
+        raw(mac).query_row("SELECT count(*) FROM documents WHERE note_id = ?1", [&garden.id], |row| row.get(0)).unwrap()
+    };
+    assert_eq!((stored(&study), stored(&kitchen)), (0, 0));
+
+    // Kitchen types in it; Study, later, renames it and has no document.
+    kitchen.store.save_document(&garden.id, &paragraph("Beans by the wall"), None).unwrap();
+    assert!(stamp_at(&kitchen, TEN));
+    study.store.rename_note(&garden.id, "Garden plan, spring").unwrap();
+    assert!(stamp_at(&study, TEN_PAST));
+    let opened_at = revision(&kitchen, &garden.id);
+
+    // Study's version wins as the later, with no document: Kitchen keeps
+    // an empty one of its own, and its own text as a copy.
+    let report = give(&study, &kitchen);
+    assert_eq!(report.kept_twice.len(), 1, "{report:?}");
+    assert_eq!(text_of(&kitchen.store, &garden.id), "");
+    let taken: Option<i64> = raw(&kitchen)
+        .query_row("SELECT taken_revision FROM folder_things WHERE id = ?1", [&garden.id], |row| row.get(0))
+        .unwrap();
+    assert_eq!(taken, None, "the empty page was not taken from the folder");
+
+    // An editor still open on Kitchen's text saves: it writes over an empty
+    // page, and no empty page is kept "(from …)".
+    kitchen.store.save_document_from(&garden.id, &paragraph("Beans and peas"), Some("editor"), opened_at).unwrap();
+    let copies: Vec<Note> = kitchen
+        .store
+        .list_notes()
+        .unwrap()
+        .into_iter()
+        .filter(|note| note.id != garden.id && note.kind == NoteKind::Page)
+        .collect();
+    assert_eq!(copies.len(), 1, "only the copy of Kitchen's own text: {copies:?}");
+    assert_eq!(text_of(&kitchen.store, &copies[0].id), "Beans by the wall");
+    assert_eq!(text_of(&kitchen.store, &garden.id), "Beans and peas");
+
+    settle(&[&study, &kitchen]);
+    same(&study, &kitchen);
+}

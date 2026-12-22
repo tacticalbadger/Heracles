@@ -3,7 +3,8 @@
 //! that cannot be read set aside.
 //!
 //! Nothing here opens a database inside the folder. A file is copied out
-//! before it is looked at, and goes in only by a rename of a whole one.
+//! before it is looked at, and goes in only by a rename or a link of a
+//! whole one.
 
 use super::file::inspect;
 use crate::error::{CoreError, Result};
@@ -177,6 +178,9 @@ pub(super) fn put(
     try_rename: bool,
 ) -> Result<Option<FileMark>> {
     let target = folder.join(LIBRARY_FILE);
+    if expect.is_none() {
+        return put_new(file, folder, copy_id, &target, try_rename);
+    }
     if mark_at(&target)? != expect {
         return Ok(None);
     }
@@ -186,6 +190,53 @@ pub(super) fn put(
         copy_into(file, folder, copy_id, &target)?;
     }
     mark_at(&target)
+}
+
+/// Put the file in place where no file is expected, in one step: a whole
+/// file is linked to the library file's name, which the system refuses if
+/// the name is taken, and then its own name is removed. A file another Mac
+/// put there a moment ago is never replaced, however late it came: `None`.
+///
+/// On one disk the file itself is linked. Across two, it is copied in under
+/// a dotted name first, if no file is there yet, and that is linked. Only
+/// where no link can be made at all is it checked for and renamed instead.
+fn put_new(file: &Path, folder: &Path, copy_id: &str, target: &Path, try_rename: bool) -> Result<Option<FileMark>> {
+    if try_rename && on_the_disk(file).is_ok() {
+        match std::fs::hard_link(file, target) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(file);
+                return mark_at(target);
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(None),
+            // Another disk, or one that has no links: copied in instead.
+            Err(_) => {}
+        }
+    }
+    if mark_at(target)?.is_some() {
+        return Ok(None);
+    }
+    let partial = folder.join(format!(".heracles-{copy_id}-{}.partial", uuid::Uuid::new_v4()));
+    let linked = (|| -> std::io::Result<bool> {
+        let mut from = std::fs::File::open(file)?;
+        let mut to = std::fs::File::create(&partial)?;
+        std::io::copy(&mut from, &mut to)?;
+        // On the disk before it is given a name that promises all of it.
+        to.sync_all()?;
+        drop(to);
+        match std::fs::hard_link(&partial, target) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
+            Err(_) if std::fs::symlink_metadata(target).is_ok() => Ok(false),
+            // A disk with no links: checked for, and renamed, as before.
+            Err(_) => std::fs::rename(&partial, target).map(|()| true),
+        }
+    })();
+    let _ = std::fs::remove_file(&partial);
+    match linked {
+        Ok(true) => mark_at(target),
+        Ok(false) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Sync a file of this working copy's, so that it is all on the disk

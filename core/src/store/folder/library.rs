@@ -6,10 +6,12 @@
 use super::super::notes::next_position;
 use super::super::{Changes, Store, lock, new_id, query_ids, query_optional};
 use super::identity::{board_id, library_id, meta, set_meta};
+use super::apply;
 use super::join::{self, File};
 use crate::error::{CoreError, Result};
 use crate::folder::{Device, JoinReport, UseReport};
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// The folder in the data directory where whole copies of the library are
@@ -54,12 +56,13 @@ pub(super) fn add_to(store: &Store, path: &str, device: &Device, now: &str) -> R
 }
 
 /// "Use That Library": this Mac's library is copied whole to
-/// `backups/set-aside-<date and time>.db`, and then, in one write, every
-/// note but the GitHub board is deleted with no mark made, what this
-/// library recorded for the folder is forgotten, the file's library id is
-/// taken, the file is joined, and the board is put at the end of the first
-/// notebook the library now has. If the copy cannot be made, nothing else
-/// is done; if the join fails, none of it is stored.
+/// `backups/set-aside-<date and time>.db`, its pictures and PDFs beside it,
+/// and then, in one write, every note but the GitHub board is deleted with
+/// no mark made, what this library recorded for the folder is forgotten,
+/// the file's library id is taken and no former one is kept, the file is
+/// joined, and the board is put at the end of the first notebook the
+/// library now has. If the copy cannot be made, nothing else is done; if
+/// the join fails, none of it is stored.
 pub(super) fn use_library(store: &Store, path: &str, device: &Device, now: &str) -> Result<UseReport> {
     let file = join::open(path)?;
     // The store is held from the copy to the end of the write, so that
@@ -79,10 +82,18 @@ pub(super) fn use_library(store: &Store, path: &str, device: &Device, now: &str)
                 tx.execute("UPDATE notes SET parent_id = ?2 WHERE id = ?1", params![board, new_id()])?;
             }
             let notes = query_ids(tx, "SELECT id FROM notes WHERE id IS NOT ?1", [&board])?;
+            // A note taken again keeps the revisions of its document going
+            // on from where they were here, so that no window or editor is
+            // ever told of a revision it has had.
+            apply::remember_revisions(tx, board.as_deref())?;
             tx.execute("DELETE FROM notes WHERE id IS NOT ?1", [&board])?;
             tx.execute_batch("DELETE FROM folder_things; DELETE FROM folder_let_go;")?;
             take_id(tx, &file)?;
+            // The library set aside is answered for good: no file of it, nor
+            // of any library it had been, is joined into this one again.
+            tx.execute("DELETE FROM folder_meta WHERE key = 'former'", [])?;
             let report = join::join_in(store, tx, changes, &file, device, now, None)?;
+            apply::forget_revisions(tx)?;
             if let Some(board) = &board {
                 rehouse_board(tx, board)?;
                 changes.note(board);
@@ -121,12 +132,12 @@ fn take_id(tx: &Connection, file: &File) -> Result<()> {
     set_meta(tx, "library", theirs)
 }
 
-/// Put the GitHub board at the end of the first notebook the library has,
-/// by position, then id.
+/// Put the GitHub board at the end of the first notebook the library has:
+/// one not in the Trash before one that is, then by position, then id.
 fn rehouse_board(tx: &Connection, board: &str) -> Result<()> {
     let home: Option<String> = query_optional(
         tx,
-        "SELECT id FROM notes WHERE kind = 'notebook' AND id IS NOT ?1 ORDER BY position, id LIMIT 1",
+        "SELECT id FROM notes WHERE kind = 'notebook' AND id IS NOT ?1 ORDER BY trashed, position, id LIMIT 1",
         [board],
         |row| row.get(0),
     )?;
@@ -181,18 +192,67 @@ pub(super) fn safety_copy(
 
 /// Copy the database whole, as the connection sees it, to `backups/<name>`
 /// in the data directory, and return the copy's path. It is made outside
-/// any write.
+/// any write. Beside it a folder of the same name without `.db` keeps every
+/// picture and PDF the copy's records name, so that the copy is whole by
+/// itself. If that folder cannot be made whole, the copy has failed: what
+/// was made of it is removed, and the error is returned.
 fn copy_whole(connection: &Connection, data_dir: &Path, name: &str) -> Result<PathBuf> {
     let folder = data_dir.join(BACKUPS);
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(name);
     connection.execute("VACUUM INTO ?1", [path.to_string_lossy().into_owned()])?;
+    let beside = beside(&path);
+    if let Err(error) = keep_files(connection, data_dir, &beside) {
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&beside);
+        return Err(error);
+    }
     Ok(path)
 }
 
-/// Remove all but the newest five safety copies, by name. Nothing else in
-/// the folder is touched. A copy that cannot be removed now is removed
-/// another day.
+/// The folder kept beside a copy of the database: its name without `.db`.
+fn beside(copy: &Path) -> PathBuf {
+    copy.with_extension("")
+}
+
+/// Keep in `beside`, laid out as in the data directory, every picture and
+/// PDF the library's `images` and `files` tables name: a link to the same
+/// bytes where one can be made, a copy where it cannot. A data directory
+/// never changes a stored file, it only removes it, so what is kept is
+/// never changed either. One whose file has not arrived yet is not stored,
+/// and there is nothing to keep of it.
+fn keep_files(connection: &Connection, data_dir: &Path, beside: &Path) -> Result<()> {
+    for (table, kind) in [("files", "files"), ("images", "images")] {
+        std::fs::create_dir_all(beside.join(kind))?;
+        for hash in query_ids(connection, &format!("SELECT hash FROM {table} ORDER BY hash"), [])? {
+            // Only a name the data directory could have stored it under.
+            if hash.len() < 2 || !hash.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+                continue;
+            }
+            let stored = data_dir.join(kind).join(&hash[..2]).join(&hash);
+            if !stored.is_file() {
+                continue;
+            }
+            let shelf = beside.join(kind).join(&hash[..2]);
+            std::fs::create_dir_all(&shelf)?;
+            let kept = shelf.join(&hash);
+            let made = std::fs::hard_link(&stored, &kept).or_else(|error| match error.kind() {
+                ErrorKind::AlreadyExists | ErrorKind::NotFound => Err(error),
+                _ => std::fs::copy(&stored, &kept).map(|_| ()),
+            });
+            match made {
+                // Kept already, or let go of since it was listed.
+                Err(error) if matches!(error.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound) => {}
+                made => made?,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Remove all but the newest five safety copies, by name, each with the
+/// folder kept beside it. Nothing else in the folder is touched. A copy
+/// that cannot be removed now is removed another day.
 fn prune(folder: &Path) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     let mut copies: Vec<PathBuf> = entries
@@ -207,7 +267,9 @@ fn prune(folder: &Path) {
     copies.sort();
     let surplus = copies.len().saturating_sub(SAFETY_COPIES);
     for old in &copies[..surplus] {
-        let _ = std::fs::remove_file(old);
+        if std::fs::remove_file(old).is_ok() {
+            let _ = std::fs::remove_dir_all(beside(old));
+        }
     }
 }
 

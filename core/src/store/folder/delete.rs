@@ -30,6 +30,7 @@ pub(super) fn delete(
     if doomed.is_empty() {
         return Ok(0);
     }
+    let doomed = &super::right::before_deleting(tx, doomed, theirs, changes)?;
     rehouse_board(tx, doomed, changes)?;
 
     let mut order: Vec<&Key> = doomed.iter().collect();

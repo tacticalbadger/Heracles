@@ -12,7 +12,7 @@ use super::file::inspect;
 use super::parts::{Kind, Times};
 use super::read::{Plan, copies, insides, plan, rows, times};
 use super::stamp::stamp;
-use super::{apply, delete, identity, twice};
+use super::{apply, delete, identity, right, twice};
 use crate::error::{CoreError, Result};
 use crate::folder::{Device, JoinReport, LibraryFile, LibraryFileState};
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction};
@@ -376,7 +376,9 @@ pub(super) fn join_in(
     // is a new working copy from here on: what it changes is then apart
     // from what it sent before, and overrules nothing.
     if gone_back(tx, file, &copy)? {
+        let lost = copy;
         copy = identity::fresh_copy_id(tx, device)?;
+        set_apart(tx, file, &lost, &copy)?;
     }
     stamp(tx, &copy, now)?;
 
@@ -399,6 +401,7 @@ pub(super) fn join_in(
     for (key, mark) in &gone.marks {
         delete::record(tx, key, mark)?;
     }
+    right::put_right(tx, changes, &identity::library_id(tx)?.unwrap_or_default())?;
     stamp(tx, &copy, now)?;
 
     // This Mac is ahead when it holds something the file lacks: a thing
@@ -423,6 +426,44 @@ fn gone_back(tx: &Connection, file: &Connection, copy: &str) -> Result<bool> {
         row.says.counts.of(copy) > here.map_or(0, |here| here.says.counts.of(copy))
             || row.sits.counts.of(copy) > here.map_or(0, |here| here.sits.counts.of(copy))
     }))
+}
+
+/// After a working copy has gone back, and before it stamps: of every part
+/// it has lost changes of its own to, under its old id `lost`, set apart
+/// from the file's each that may hold something typed since it went back.
+/// Such a part has the count of the new id `fresh` put up by one, its time
+/// left as it is, so that it is apart from the file's and never behind it.
+/// What the file holds the same, or is plainly ahead of, is left to catch up.
+fn set_apart(tx: &Connection, file: &Connection, lost: &str, fresh: &str) -> Result<()> {
+    let theirs = rows(file)?;
+    for (key, here) in rows(tx)? {
+        let Some(there) = theirs.get(&key) else { continue };
+        for (part, ours, file) in [("says", &here.says, &there.says), ("sits", &here.sits, &there.sits)] {
+            if !kept_apart(ours, file, lost) {
+                continue;
+            }
+            let mut counts = ours.counts.clone();
+            counts.bump(fresh);
+            let sql = format!("UPDATE folder_things SET {part}_counts = ?3 WHERE kind = ?1 AND id = ?2");
+            tx.execute(&sql, rusqlite::params![key.0.as_str(), key.1, counts.to_json()])?;
+        }
+    }
+    Ok(())
+}
+
+/// True if a part of a working copy that has gone back must be set apart
+/// from the file's: the file has a greater count for the old id `lost`
+/// than this library, and says something else, and it cannot be shown
+/// that this library's part is plainly behind. It is plainly behind only
+/// when the two counts differ in `lost`'s count alone, so that the file's
+/// time was set by this Mac's own clock, and this library's time is the
+/// earlier. When in doubt it is set apart, which keeps both versions.
+fn kept_apart(here: &Part, there: &Part, lost: &str) -> bool {
+    if there.counts.of(lost) <= here.counts.of(lost) || here.hash == there.hash {
+        return false;
+    }
+    let behind = here.counts.differ_only_in(&there.counts, lost) && here.at < there.at;
+    !behind
 }
 
 /// A join's error, said in the join's own words: a rule of the database
@@ -689,6 +730,43 @@ mod tests {
         let decisions = decide(&mine, &side);
         let kept = decisions.iter().find(|decision| decision.id == marked).expect("a decision for what is held");
         assert_eq!((kept.here, kept.says, kept.sits), (true, Verdict::Keep, Verdict::Keep));
+    }
+
+    #[test]
+    fn a_part_lost_by_going_back_is_set_apart_unless_it_is_plainly_behind() {
+        let at = |counts: &str, hash: Option<&str>, at: &str| Part { at: at.to_string(), ..part(counts, hash) };
+        let apart = |here: Part, file: Part| kept_apart(&here, &file, "a");
+
+        // Behind in the old id's count alone, and earlier: it catches up.
+        assert!(!apart(at(r#"{"a":1}"#, Some("h"), TEN), at(r#"{"a":3}"#, Some("i"), ELEVEN)));
+        assert!(!apart(at(r#"{"a":1,"b":2}"#, Some("h"), TEN), at(r#"{"a":3,"b":2}"#, Some("i"), ELEVEN)));
+        // The same as the file's: nothing to keep.
+        assert!(!apart(at(r#"{"a":1}"#, Some("h"), ELEVEN), at(r#"{"a":3}"#, Some("h"), TEN)));
+        assert!(!apart(at(r#"{"a":1}"#, None, ELEVEN), at(r#"{"a":3}"#, None, TEN)));
+        // The file has lost nothing of the old id's.
+        assert!(!apart(at(r#"{"a":3}"#, Some("h"), ELEVEN), at(r#"{"a":3,"b":1}"#, Some("i"), TEN)));
+        assert!(!apart(at(r#"{"a":3}"#, Some("h"), TEN), at(r#"{"a":2}"#, Some("i"), ELEVEN)));
+
+        // Changed here later than the file's change: typed since it went back.
+        assert!(apart(at(r#"{"a":2}"#, Some("h"), ELEVEN), at(r#"{"a":3}"#, Some("i"), TEN)));
+        // At the same moment: it cannot be shown to be behind.
+        assert!(apart(at(r#"{"a":2}"#, Some("h"), TEN), at(r#"{"a":3}"#, Some("i"), TEN)));
+        // Another working copy changed it too, so the times are two clocks'.
+        assert!(apart(at(r#"{"a":1}"#, Some("h"), TEN), at(r#"{"a":3,"b":1}"#, Some("i"), ELEVEN)));
+        assert!(apart(at(r#"{"a":1,"c":1}"#, Some("h"), TEN), at(r#"{"a":3}"#, Some("i"), ELEVEN)));
+        // A gone mark in the file, against a part typed here since.
+        assert!(apart(at(r#"{"a":2}"#, Some("h"), ELEVEN), at(r#"{"a":3}"#, None, TEN)));
+    }
+
+    #[test]
+    fn counts_that_differ_in_one_copy_alone() {
+        let counts = |json: &str| Counts::parse(json).unwrap();
+        assert!(counts(r#"{"a":1}"#).differ_only_in(&counts(r#"{"a":3}"#), "a"));
+        assert!(counts("{}").differ_only_in(&counts(r#"{"a":3}"#), "a"));
+        assert!(counts(r#"{"a":1,"b":2}"#).differ_only_in(&counts(r#"{"a":3,"b":2}"#), "a"));
+        assert!(!counts(r#"{"a":1}"#).differ_only_in(&counts(r#"{"a":3,"b":1}"#), "a"));
+        assert!(!counts(r#"{"a":1,"b":2}"#).differ_only_in(&counts(r#"{"a":3,"b":1}"#), "a"));
+        assert!(!counts(r#"{"a":1}"#).differ_only_in(&counts(r#"{"a":3}"#), "b"));
     }
 
     #[test]

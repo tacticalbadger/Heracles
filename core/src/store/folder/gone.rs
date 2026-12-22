@@ -19,10 +19,12 @@ pub(super) struct Gone {
     /// What this Mac holds and the join deletes: the file's mark against
     /// it holds, and nothing staying is inside it.
     pub deleted: BTreeSet<Key>,
-    /// What stays against a mark: kept here against the file's mark, or
-    /// brought back from the file against this Mac's own. Its says counts
-    /// are made the greater of the two, and this working copy's count is
-    /// put up by one, so that its staying outranks the mark on every Mac.
+    /// What stays against a mark, kept here against the file's mark or
+    /// brought back from the file against this Mac's own, and does not yet
+    /// outrank it. Its says counts are made the greater of the two, and
+    /// this working copy's count is put up by one, so that its staying
+    /// outranks the mark on every Mac. A thing whose says counts are ahead
+    /// of the mark's outranks it already, and is counted no more.
     pub kept: BTreeSet<Key>,
     /// Marks this Mac records as they are here: the file's mark for a thing
     /// this Mac has never heard of, and the greater of two marks that differ.
@@ -91,7 +93,9 @@ pub(super) fn settle(mine: &Side, theirs: &Side, decisions: &mut [Decision]) -> 
                     decision.sits = Verdict::Take;
                 }
                 if stays {
-                    gone.kept.insert(key);
+                    if !outranks(here, there) {
+                        gone.kept.insert(key);
+                    }
                 } else if there.gone {
                     gone.deleted.insert(key);
                 }
@@ -125,6 +129,16 @@ fn against<'a>(here: Option<&'a Row>, there: Option<&'a Row>) -> Option<(&'a Row
 fn holds(mark: &Row, thing: &Row) -> bool {
     mark.says.counts.compare(&thing.says.counts) == Order::Ahead
         && matches!(mark.sits.counts.compare(&thing.sits.counts), Order::Ahead | Order::Same)
+}
+
+/// True if a thing outranks the mark against it, one on each side: what it
+/// says has been counted ahead of the mark, so that the mark holds against
+/// it on no Mac. A join that has counted it so once counts it no more.
+fn outranks(here: &Row, there: &Row) -> bool {
+    match against(Some(here), Some(there)) {
+        Some((mark, thing)) => thing.says.counts.compare(&mark.says.counts) == Order::Ahead,
+        None => false,
+    }
 }
 
 /// The greater of each working copy's counts in two marks of one part, at
@@ -240,6 +254,29 @@ mod tests {
         let (decided, _) = settled(&mine, &side(&[(page.clone(), gone(r#"{"a":1}"#, r#"{"a":1}"#))], &[]));
         assert!(decided.deleted.is_empty());
         assert_eq!(decided.kept, [page].into());
+    }
+
+    #[test]
+    fn a_thing_that_outranks_the_mark_already_is_counted_no_more() {
+        let page = key(Kind::Note, "page");
+        let mark = || side(&[(page.clone(), gone(r#"{"a":2}"#, r#"{"a":1}"#))], &[]);
+
+        // Apart from the mark: it stays, and is counted to outrank it.
+        let edited = side(&[(page.clone(), there(r#"{"a":1,"b":1}"#, r#"{"a":1}"#))], &[]);
+        let (decided, _) = settled(&edited, &mark());
+        assert_eq!(decided.kept, [page.clone()].into());
+
+        // Counted so already, by an earlier join of the same file: it
+        // stays, and nothing more is counted.
+        let counted = side(&[(page.clone(), there(r#"{"a":2,"b":2}"#, r#"{"a":1}"#))], &[]);
+        let (decided, _) = settled(&counted, &mark());
+        assert!(decided.kept.is_empty() && decided.deleted.is_empty());
+
+        // The same, brought back from the file against this Mac's own mark:
+        // it is taken whole, and what is taken outranks the mark already.
+        let (decided, decisions) = settled(&mark(), &counted);
+        assert!(decided.kept.is_empty() && decided.deleted.is_empty());
+        assert_eq!((decisions[0].says, decisions[0].sits), (Verdict::Take, Verdict::Take));
     }
 
     #[test]

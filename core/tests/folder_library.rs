@@ -6,13 +6,15 @@ mod support;
 
 use heracles_core::store::DATABASE_FILE;
 use heracles_core::store::folder_internals::things;
-use heracles_core::{Change, ChangeObserver, CoreError, JoinReport, NoteKind, NewNote, Note, Store, UseReport};
+use heracles_core::{
+    Change, ChangeObserver, CoreError, JoinReport, NoteKind, NewNote, Note, PdfText, Store, UseReport,
+};
 use rusqlite::{Connection, params};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use support::folder::{
-    KITCHEN, LOFT, Mac, STUDY, adopt, file_of, give, join, mac, page, raw, same, settle, text_of,
+    KITCHEN, LOFT, Mac, STUDY, adopt, file_of, give, join, mac, page, raw, same, settle, stamp_at, text_of,
 };
 use support::{ALMANAC, Issue, board_with, first_look};
 
@@ -67,6 +69,67 @@ fn two_macs() -> (Mac, Mac) {
     adopt(&study, &kitchen);
     settle(&[&study, &kitchen]);
     (study, kitchen)
+}
+
+/// Study, Kitchen and Loft as three Macs of one library.
+fn three_macs() -> (Mac, Mac, Mac) {
+    let (study, kitchen) = two_macs();
+    let loft = mac(LOFT);
+    adopt(&study, &loft);
+    settle(&[&study, &kitchen, &loft]);
+    (study, kitchen, loft)
+}
+
+/// The text of every page the Mac holds, in order.
+fn texts(mac: &Mac) -> Vec<String> {
+    let mut texts: Vec<String> = mac
+        .store
+        .list_notes()
+        .unwrap()
+        .into_iter()
+        .filter(|note| note.kind == NoteKind::Page && mac.store.get_document(&note.id).unwrap().is_some())
+        .map(|note| text_of(&mac.store, &note.id))
+        .collect();
+    texts.sort();
+    texts
+}
+
+/// Keep a copy of the Mac's data folder as it is now: its backup.
+fn back_up(mac: &Mac) -> tempfile::TempDir {
+    mac.store.checkpoint().unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    copy_folder(mac.dir.path(), saved.path());
+    saved
+}
+
+/// A page on `mac` that shows a picture of `bytes`, and the picture's hash.
+fn picture_page(mac: &Mac, title: &str, bytes: &[u8]) -> (Note, String) {
+    let picture = mac.store.store_image(bytes, "image/png").unwrap();
+    let content = json!({"type": "doc", "content": [
+        {"type": "image", "attrs": {"src": picture.url, "alt": "The bean rows"}}
+    ]})
+    .to_string();
+    let note = mac
+        .store
+        .create_note(NewNote { title: Some(title.to_string()), content: Some(content), ..NewNote::default() })
+        .unwrap();
+    (note, picture.hash)
+}
+
+/// A PDF of `bytes` imported on `mac`, and its hash.
+fn pdf(mac: &Mac, bytes: &[u8]) -> (Note, String) {
+    let source = mac.dir.path().join("Timetable.pdf");
+    std::fs::write(&source, bytes).unwrap();
+    let text = PdfText { pages: vec!["Buses to town".to_string()], copyable: true };
+    let note = mac.store.import_pdf(&source.to_string_lossy(), None, text).unwrap();
+    std::fs::remove_file(&source).unwrap();
+    let hash = mac.store.note_file(&note.id).unwrap().expect("the PDF's file").hash;
+    (note, hash)
+}
+
+/// Where the folder kept beside a copy of the database keeps a file.
+fn kept_beside(copy: &Path, kind: &str, hash: &str) -> PathBuf {
+    copy.with_extension("").join(kind).join(&hash[..2]).join(hash)
 }
 
 /// A document of one paragraph of `text`.
@@ -294,7 +357,10 @@ fn a_file_that_cannot_be_added_leaves_this_library_as_it_was() {
         connection.execute("UPDATE notes SET kind = 'notebook', parent_id = NULL WHERE id = ?1", [&ferry.id]).unwrap();
         let held = things(&connection).unwrap();
         let thing = held.iter().find(|thing| thing.id == ferry.id).unwrap();
-        let counts = format!(r#"{{"{}":1,"{}":9}}"#, copy_id(&study), copy_id(&kitchen));
+        // Ahead of Kitchen's by a change of Study's. A greater count for
+        // Kitchen's own id would say that Kitchen had gone back, and what it
+        // holds would be kept apart from the file's.
+        let counts = format!(r#"{{"{}":1,"{}":1}}"#, copy_id(&study), copy_id(&kitchen));
         let changed = connection
             .execute(
                 "UPDATE folder_things SET says_counts = ?2, says_hash = ?3, sits_hash = ?4 WHERE id = ?1",
@@ -353,7 +419,8 @@ fn using_that_library_sets_this_one_aside_and_takes_the_other() {
     assert_eq!(text_of(&kitchen.store, &garden.id), "Beans by the wall");
     assert_eq!(kitchen.store.get_note(&ferry.id).unwrap(), None);
     assert_eq!(library_id(&kitchen), studys);
-    assert_eq!(former(&kitchen), vec![kitchens]);
+    assert_ne!(library_id(&kitchen), kitchens);
+    assert_eq!(former(&kitchen), Vec::<String>::new(), "the library set aside is no former one");
     assert!(report.join.taken >= 1, "{report:?}");
 
     let set_aside = Path::new(&report.set_aside);
@@ -372,6 +439,132 @@ fn using_that_library_sets_this_one_aside_and_takes_the_other() {
         raw(&study).query_row("SELECT count(*) FROM folder_things WHERE gone = 1", [], |row| row.get(0)).unwrap();
     assert_eq!(marked, 0, "nothing of Kitchen's is marked gone on Study");
     same(&study, &kitchen);
+}
+
+#[test]
+fn a_late_file_of_the_library_set_aside_is_refused() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    page(&study.store, "Garden plan", "Beans by the wall");
+    let ferry = page(&kitchen.store, "Ferry times", "Morning sailing 07:40");
+    study.store.folder_begin(study.device.clone()).unwrap();
+    // A file of Kitchen's own library, made before the answer and carried
+    // by the service after it.
+    let late = file_of(&kitchen);
+    // Loft was added to Kitchen's library, and has files of that and of
+    // the library it had before.
+    let loft = mac(LOFT);
+    page(&loft.store, "Loft plan", "Boxes under the eaves");
+    let lofts = file_of(&loft);
+    let lofts_id = library_id(&loft);
+    add_to(&loft, &late).unwrap();
+    let older = file_of(&loft);
+    assert_eq!(former(&loft), vec![lofts_id]);
+
+    use_that(&kitchen, &file_of(&study)).unwrap();
+    use_that(&loft, &file_of(&study)).unwrap();
+
+    let before = database(&kitchen);
+    let refused = join(&kitchen, &late);
+    assert!(matches!(refused, Err(CoreError::Invalid(_))), "{refused:?}");
+    assert_eq!(database(&kitchen), before, "Kitchen's database is byte for byte what it was");
+    assert_eq!(kitchen.store.get_note(&ferry.id).unwrap(), None);
+    for file in [&older, &lofts] {
+        let refused = join(&loft, file);
+        assert!(matches!(refused, Err(CoreError::Invalid(_))), "{refused:?}");
+    }
+    assert_eq!(former(&loft), Vec::<String>::new());
+    assert!(!titles(&loft.store).contains(&"Loft plan".to_string()));
+
+    settle(&[&study, &kitchen, &loft]);
+    same(&study, &kitchen);
+    same(&study, &loft);
+}
+
+#[test]
+fn using_that_library_moves_a_shared_notes_revision_forward() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    for text in ["two", "three", "four"] {
+        kitchen.store.save_document(&p.id, &paragraph(text), None).unwrap();
+    }
+    let ferry = page(&kitchen.store, "Ferry times", "Morning sailing 07:40");
+    let revision = |mac: &Mac| -> i64 {
+        raw(mac).query_row("SELECT revision FROM documents WHERE note_id = ?1", [&p.id], |row| row.get(0)).unwrap()
+    };
+    let before = revision(&kitchen);
+    assert_eq!(before, 4);
+    // Study's library put back from a backup, under an id of its own: the
+    // way back from a mistake in the joining.
+    raw(&study)
+        .execute("UPDATE folder_meta SET value = ?1 WHERE key = 'library'", [uuid::Uuid::new_v4().to_string()])
+        .unwrap();
+    let window = Arc::new(Window::default());
+    kitchen.store.subscribe(window.clone());
+
+    use_that(&kitchen, &file_of(&study)).unwrap();
+
+    let after = revision(&kitchen);
+    assert!(after > before, "the document's revision went from {before} to {after}");
+    assert_eq!(text_of(&kitchen.store, &p.id), "first");
+    let (seen, taken): (Option<i64>, Option<i64>) = raw(&kitchen)
+        .query_row("SELECT seen_revision, taken_revision FROM folder_things WHERE id = ?1", [&p.id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((seen, taken), (Some(after), Some(after)));
+
+    let batches = window.batches.lock().unwrap().clone();
+    assert_eq!(batches.len(), 1, "{batches:?}");
+    let batch = &batches[0];
+    assert!(batch.iter().any(|change| matches!(change, Change::NotesChanged { ids } if ids.contains(&p.id))));
+    assert!(batch.contains(&Change::DocumentChanged { note_id: p.id.clone(), revision: after, origin: None }));
+    assert!(batch.iter().any(|change| matches!(change, Change::NotesDeleted { ids } if ids.contains(&ferry.id))));
+    assert!(!batch.iter().any(|change| matches!(change, Change::NotesDeleted { ids } if ids.contains(&p.id))));
+
+    // Typed on Kitchen after, the page is saved above it, and goes to Study.
+    kitchen.store.save_document(&p.id, &paragraph("five"), None).unwrap();
+    assert_eq!(revision(&kitchen), after + 1);
+    settle(&[&study, &kitchen]);
+    assert_eq!(text_of(&study.store, &p.id), "five");
+    same(&study, &kitchen);
+}
+
+#[test]
+fn the_library_set_aside_keeps_its_pictures_and_pdfs() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    page(&study.store, "Garden plan", "Beans by the wall");
+    const TIMETABLE: &[u8] = b"%PDF-1.4\nwhat stands in for the bus timetable";
+    const ROWS: &[u8] = b"what stands in for a picture of the bean rows";
+    let (_, timetable) = pdf(&kitchen, TIMETABLE);
+    let (_, rows) = picture_page(&kitchen, "Bean rows", ROWS);
+    study.store.folder_begin(study.device.clone()).unwrap();
+    kitchen.store.folder_begin(kitchen.device.clone()).unwrap();
+
+    let report = use_that(&kitchen, &file_of(&study)).unwrap();
+    let set_aside = Path::new(&report.set_aside);
+
+    // A note of the library taken, deleted for good, lets go of every file
+    // no note shows; and pictures no page uses are cleared away.
+    let seeds = page(&kitchen.store, "Seed list", "Runner beans");
+    kitchen.store.delete_note(&seeds.id).unwrap();
+    kitchen.store.collect_unused_images(0).unwrap();
+    assert_eq!(kitchen.store.image_path(&rows).unwrap(), None, "the working copy has let the picture go");
+
+    assert_eq!(std::fs::read(kept_beside(set_aside, "files", &timetable)).unwrap(), TIMETABLE);
+    assert_eq!(std::fs::read(kept_beside(set_aside, "images", &rows)).unwrap(), ROWS);
+    // And the library set aside, opened with its folder as a data folder,
+    // shows them.
+    let (dir, aside) = opened(set_aside);
+    drop(aside);
+    copy_folder(&set_aside.with_extension(""), dir.path());
+    let aside = Store::open(dir.path()).unwrap();
+    let shown = aside.list_notes().unwrap().into_iter().find(|note| note.kind == NoteKind::Pdf).expect("the PDF");
+    let path = aside.note_file(&shown.id).unwrap().and_then(|file| file.path).expect("its file is there");
+    assert_eq!(std::fs::read(path).unwrap(), TIMETABLE);
+    assert_eq!(std::fs::read(aside.image_path(&rows).unwrap().expect("the picture is there")).unwrap(), ROWS);
 }
 
 #[test]
@@ -405,6 +598,29 @@ fn using_that_library_keeps_this_macs_github_board() {
     let drafted = kitchen.store.github_card(&card.id).unwrap().expect("the card's issue");
     assert_eq!(drafted.draft.as_deref(), Some("Stake them in pairs"));
     assert!(!titles(&kitchen.store).contains(&"Ferry times".to_string()));
+}
+
+#[test]
+fn using_that_library_never_puts_the_github_board_in_a_notebook_in_the_trash() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    page(&study.store, "Garden plan", "Beans by the wall");
+    let allotment = note(&study.store, NoteKind::Notebook, "Allotment");
+    // The first notebook by position is in the Trash.
+    let mut notebooks: Vec<Note> =
+        study.store.list_notes().unwrap().into_iter().filter(|note| note.kind == NoteKind::Notebook).collect();
+    notebooks.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
+    assert_ne!(notebooks[0].id, allotment.id);
+    study.store.trash_note(&notebooks[0].id).unwrap();
+    let board = board_with(&kitchen.store, &[ALMANAC]);
+    first_look(&kitchen.store, &ALMANAC, &[Issue::open(1).titled("Beans need staking")], &[]);
+    kitchen.store.folder_begin(kitchen.device.clone()).unwrap();
+
+    use_that(&kitchen, &file_of(&study)).unwrap();
+
+    let kept = kitchen.store.get_note(&board.id).unwrap().expect("the board is there");
+    assert_eq!(kept.parent_id.as_deref(), Some(allotment.id.as_str()), "in the first notebook not in the Trash");
+    assert!(!kept.trashed);
 }
 
 #[test]
@@ -470,6 +686,189 @@ fn a_page_untouched_since_the_backup_simply_catches_up() {
 }
 
 #[test]
+fn what_was_typed_after_a_restore_and_already_stamped_is_kept() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+
+    study.store.save_document(&p.id, &paragraph("newer"), None).unwrap();
+    give(&study, &kitchen);
+    study.store.save_document(&p.id, &paragraph("newest"), None).unwrap();
+    give(&study, &kitchen);
+    assert_eq!(text_of(&kitchen.store, &p.id), "newest");
+
+    let study = restore(study, saved.path());
+    study.store.save_document(&p.id, &paragraph("after the restore"), None).unwrap();
+    // The write step of a round whose take-in had nothing to take: the
+    // folder's file looked unchanged, or the folder was out of reach. It
+    // stamps what was typed under the id the backup had.
+    file_of(&study);
+    let report = give(&kitchen, &study);
+
+    assert_eq!(report.kept_twice.len(), 1, "{report:?}");
+    assert_eq!(texts(&study), ["after the restore", "newest"]);
+    settle(&[&study, &kitchen]);
+    assert_eq!(texts(&kitchen), ["after the restore", "newest"]);
+    same(&study, &kitchen);
+}
+
+#[test]
+fn it_is_kept_even_when_a_third_mac_took_the_restored_copys_file_first() {
+    let (study, kitchen, loft) = three_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen, &loft]);
+    let saved = back_up(&study);
+
+    study.store.save_document(&p.id, &paragraph("newer"), None).unwrap();
+    give(&study, &kitchen);
+    study.store.save_document(&p.id, &paragraph("newest"), None).unwrap();
+    give(&study, &kitchen);
+
+    let study = restore(study, saved.path());
+    study.store.save_document(&p.id, &paragraph("after the restore"), None).unwrap();
+    // Loft, which was behind, takes the restored copy's file before Study
+    // has seen Kitchen's.
+    give(&study, &loft);
+    assert_eq!(text_of(&loft.store, &p.id), "after the restore");
+    give(&kitchen, &study);
+
+    settle(&[&study, &kitchen, &loft]);
+    for mac in [&study, &kitchen, &loft] {
+        assert_eq!(texts(mac), ["after the restore", "newest"], "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+    same(&study, &loft);
+}
+
+#[test]
+fn it_is_kept_when_the_other_mac_changed_the_page_too() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+
+    study.store.save_document(&p.id, &paragraph("newer"), None).unwrap();
+    give(&study, &kitchen);
+    study.store.save_document(&p.id, &paragraph("newest"), None).unwrap();
+    give(&study, &kitchen);
+    kitchen.store.save_document(&p.id, &paragraph("newest, and the kitchen's"), None).unwrap();
+    file_of(&kitchen);
+
+    let study = restore(study, saved.path());
+    study.store.save_document(&p.id, &paragraph("after the restore"), None).unwrap();
+    file_of(&study);
+    give(&kitchen, &study);
+
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(texts(mac), ["after the restore", "newest, and the kitchen's"], "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+}
+
+#[test]
+fn a_title_changed_after_a_restore_and_stamped_wins_as_the_later() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+
+    study.store.rename_note(&p.id, "Plan").unwrap();
+    stamp_at(&study, "2026-12-21T10:00:00.000Z");
+    give(&study, &kitchen);
+    study.store.rename_note(&p.id, "Plan, revised").unwrap();
+    stamp_at(&study, "2026-12-21T10:05:00.000Z");
+    give(&study, &kitchen);
+
+    let study = restore(study, saved.path());
+    study.store.rename_note(&p.id, "Plan after the restore").unwrap();
+    stamp_at(&study, "2026-12-21T11:00:00.000Z");
+    let report = give(&kitchen, &study);
+
+    assert!(report.kept_twice.is_empty(), "a title is not kept twice: {report:?}");
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(mac.store.get_note(&p.id).unwrap().unwrap().title, "Plan after the restore", "{}", mac.device.name);
+        assert_eq!(texts(mac), ["first"], "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+}
+
+#[test]
+fn a_page_deleted_before_a_restore_and_edited_after_it_stays() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+
+    // Changed, then deleted, and both seen by Kitchen.
+    study.store.save_document(&p.id, &paragraph("newer"), None).unwrap();
+    give(&study, &kitchen);
+    study.store.delete_note(&p.id).unwrap();
+    give(&study, &kitchen);
+    assert_eq!(kitchen.store.get_note(&p.id).unwrap(), None);
+
+    let study = restore(study, saved.path());
+    study.store.save_document(&p.id, &paragraph("after the restore"), None).unwrap();
+    file_of(&study);
+    give(&kitchen, &study);
+
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(text_of(&mac.store, &p.id), "after the restore", "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+}
+
+#[test]
+fn a_page_deleted_and_never_changed_before_a_restore_and_edited_after_it_stays() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+
+    // Only deleted: the mark's counts and those of the page typed in after
+    // the restore are then the same, and the mark holds against nothing.
+    study.store.delete_note(&p.id).unwrap();
+    give(&study, &kitchen);
+
+    let study = restore(study, saved.path());
+    study.store.save_document(&p.id, &paragraph("after the restore"), None).unwrap();
+    file_of(&study);
+    give(&kitchen, &study);
+
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(text_of(&mac.store, &p.id), "after the restore", "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+}
+
+#[test]
+fn a_page_deleted_before_a_restore_and_untouched_after_it_goes_again() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    let saved = back_up(&study);
+
+    study.store.save_document(&p.id, &paragraph("newer"), None).unwrap();
+    give(&study, &kitchen);
+    study.store.delete_note(&p.id).unwrap();
+    give(&study, &kitchen);
+
+    let study = restore(study, saved.path());
+    file_of(&study);
+    give(&kitchen, &study);
+
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(mac.store.get_note(&p.id).unwrap(), None, "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+}
+
+#[test]
 fn the_first_join_of_a_day_that_changes_anything_keeps_a_safety_copy() {
     let (study, kitchen) = two_macs();
     a_new_day(&kitchen);
@@ -501,6 +900,53 @@ fn the_first_join_of_a_day_that_changes_anything_keeps_a_safety_copy() {
     assert_eq!(safety_copies(&kitchen), vec![today.clone()]);
     let (_dir, copy) = opened(&backups(&kitchen).join(&today));
     assert_eq!(copy.get_note(&seeds.id).unwrap(), None);
+}
+
+#[test]
+fn the_days_safety_copy_keeps_a_pdf_the_join_then_deletes() {
+    let (study, kitchen) = two_macs();
+    const TIMETABLE: &[u8] = b"%PDF-1.4\nwhat stands in for the bus timetable";
+    let (timetable, hash) = pdf(&study, TIMETABLE);
+    settle(&[&study, &kitchen]);
+    a_new_day(&study);
+
+    kitchen.store.delete_note(&timetable.id).unwrap();
+    let report = give(&kitchen, &study);
+
+    assert_eq!(report.deleted, 1, "{report:?}");
+    assert_eq!(study.store.note_file(&timetable.id).unwrap(), None);
+    assert!(!study.dir.path().join("files").join(&hash[..2]).join(&hash).exists(), "Study has let the file go");
+    let copy = backups(&study).join(format!("before-folder-{}.db", day(0)));
+    assert_eq!(std::fs::read(kept_beside(&copy, "files", &hash)).unwrap(), TIMETABLE);
+}
+
+#[test]
+fn pruning_the_safety_copies_removes_their_folders_and_leaves_a_set_aside_one() {
+    let (study, kitchen) = two_macs();
+    a_new_day(&kitchen);
+    std::fs::create_dir_all(backups(&kitchen)).unwrap();
+    let kept_file = |name: &str| backups(&kitchen).join(name).join("files").join("ab").join("abcdef");
+    for days in 1..=7 {
+        let name = format!("before-folder-{}", day(days));
+        std::fs::write(backups(&kitchen).join(format!("{name}.db")), b"an older copy").unwrap();
+        std::fs::create_dir_all(kept_file(&name).parent().unwrap()).unwrap();
+        std::fs::write(kept_file(&name), b"a PDF it kept").unwrap();
+    }
+    let set_aside = format!("set-aside-{}-120000", day(30));
+    std::fs::write(backups(&kitchen).join(format!("{set_aside}.db")), b"a library set aside").unwrap();
+    std::fs::create_dir_all(kept_file(&set_aside).parent().unwrap()).unwrap();
+    std::fs::write(kept_file(&set_aside), b"a PDF it kept").unwrap();
+
+    page(&study.store, "Seed list", "Runner beans");
+    give(&study, &kitchen);
+
+    for days in 0..=4 {
+        assert!(backups(&kitchen).join(format!("before-folder-{}", day(days))).is_dir(), "{days} days ago");
+    }
+    for days in 5..=7 {
+        assert!(!backups(&kitchen).join(format!("before-folder-{}", day(days))).exists(), "{days} days ago");
+    }
+    assert_eq!(std::fs::read(kept_file(&set_aside)).unwrap(), b"a PDF it kept");
 }
 
 #[test]

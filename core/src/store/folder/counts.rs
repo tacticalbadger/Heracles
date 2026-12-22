@@ -87,6 +87,13 @@ impl Counts {
         self.0.get(copy).copied().unwrap_or(0)
     }
 
+    /// True if these counts and `other` differ in the count of the working
+    /// copy `copy` alone: every other copy's count is the same in both.
+    pub fn differ_only_in(&self, other: &Counts, copy: &str) -> bool {
+        let ids = self.0.keys().chain(other.0.keys());
+        ids.filter(|id| *id != copy).all(|id| self.of(id) == other.of(id))
+    }
+
     /// The working copy whose change `other` has not seen: one whose count
     /// here is greater than its count there. The smallest id, if several.
     pub fn beyond(&self, other: &Counts) -> Option<&str> {

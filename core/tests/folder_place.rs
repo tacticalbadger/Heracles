@@ -250,6 +250,43 @@ fn putting_refuses_when_the_folders_file_is_not_the_one_expected() {
 }
 
 #[test]
+fn putting_where_no_file_was_expected_never_replaces_one() {
+    let place = place();
+    place.with_a_library();
+    let theirs = std::fs::read(place.library()).unwrap();
+    let file = outgoing(&place);
+
+    // The folder's file came after this Mac last looked: the whole file is
+    // linked to the name, which is refused, and nothing is replaced. On
+    // one disk and across two.
+    let put = folder_put(text(&file), text(place.folder.path()), COPY.to_string(), None).unwrap();
+    assert_eq!(put, None);
+    let copied = folder_put_copying(text(&file), text(place.folder.path()), COPY.to_string(), None).unwrap();
+    assert_eq!(copied, None);
+
+    assert_eq!(std::fs::read(place.library()).unwrap(), theirs, "the folder's file is untouched");
+    assert_eq!(place.names(), ["library.heracles"], "nothing else is left in the folder");
+    assert!(file.exists(), "the private file is still there");
+}
+
+#[test]
+fn putting_where_no_file_was_expected_leaves_one_name_for_the_file() {
+    for copying in [false, true] {
+        let place = place();
+        let file = outgoing(&place);
+        let bytes = std::fs::read(&file).unwrap();
+        let put = if copying { folder_put_copying } else { folder_put };
+
+        let mark = put(text(&file), text(place.folder.path()), COPY.to_string(), None).unwrap();
+
+        assert_eq!(std::fs::read(place.library()).unwrap(), bytes, "copying: {copying}");
+        assert_eq!(place.names(), ["library.heracles"], "copying: {copying}");
+        assert_eq!(place.look(mark, false).unwrap().copy, None, "the mark is the one of the file now there");
+        assert_eq!(file.exists(), copying, "a file moved on one disk keeps no second name");
+    }
+}
+
+#[test]
 fn putting_across_two_disks_goes_by_a_dotted_name() {
     let place = place();
     let file = outgoing(&place);

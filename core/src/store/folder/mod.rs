@@ -8,6 +8,7 @@ mod join;
 mod library;
 mod parts;
 mod read;
+mod right;
 pub(super) mod saves;
 mod stamp;
 mod twice;

@@ -898,6 +898,7 @@ fn a_page_deleted_before_a_restore_and_untouched_after_it_goes_again() {
 
 /// After a settle: no Mac has anything left to count, and one more file
 /// given each way takes, deletes and copies nothing.
+#[cfg(unix)]
 fn nothing_left(macs: &[&Mac]) {
     for mac in macs {
         assert!(!mac.store.folder_stamp(mac.device.clone()).unwrap(), "{} still had something to count", mac.device.name);
@@ -918,6 +919,7 @@ fn nothing_left(macs: &[&Mac]) {
 }
 
 /// The titles of the notes a Mac holds that are copies kept twice.
+#[cfg(unix)]
 fn copies_kept(mac: &Mac) -> Vec<String> {
     titles(&mac.store).into_iter().filter(|title| title.contains(" (from ")).collect()
 }

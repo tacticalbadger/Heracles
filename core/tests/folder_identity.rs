@@ -1,4 +1,7 @@
 //! A library kept in a folder: who is who.
+// Where a database file lives is known on Unix alone, and the tests of it
+// are Unix's alone too.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 mod support;
 

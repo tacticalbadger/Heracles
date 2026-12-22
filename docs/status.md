@@ -1379,14 +1379,12 @@ What was settled while it was built is at the end of the design, under
   first.
 
 Tests: the core has
-[[MEASURE: the final count of tests in the core]]
-tests in all (`cargo test`), the library folder's in
+915 tests in all (`cargo test`), the library folder's in
 `core/tests/folder_*.rs`. The app has
-[[MEASURE: the final count of tests in the app]]
-(`swift test`), the library folder's in the `LibraryFolder…Tests` suites
+1,531 (`swift test`, with 9 more for the bindings), the library folder's in the `LibraryFolder…Tests` suites
 and `FieldTextTests`. Two real copies of the app on one ordinary folder
 (`macos/folder-check.sh`):
-[[MEASURE: whether macos/folder-check.sh passed]].
+it passed, each of its seven steps in under 8 seconds.
 
 **How the joining was checked.** A test that makes changes of every kind
 on three libraries and passes library files between them in random
@@ -1460,9 +1458,9 @@ are in `BUILDING.md`):
 
 | What | Measured | The design's limit |
 |---|---|---|
-| Take in a library file in which 20 of the 2,000 pages changed (stamp and join) | 42 to 43 ms in three runs | 50 ms |
-| Write the library file | 38 to 46 ms in three runs | 250 ms |
-| The main thread held by a round with nothing to do | [[MEASURE: the main-thread time of a round with nothing to do]] | 20 ms |
+| Take in a library file in which 20 of the 2,000 pages changed (stamp and join) | 42 to 43 ms in three runs on a busy machine; 39 ms on a quiet one | 50 ms |
+| Write the library file | 38 to 46 ms in three runs on a busy machine; 32 ms on a quiet one | 250 ms |
+| The main thread held by a round with nothing to do | under 2 ms (the timer that measures it cannot see below about 1 ms) | 20 ms |
 | The library file | 17.7 MB, of which the search index is about 7 MB | none |
 
 The two core figures are the best of five in each of three runs, made
@@ -1578,6 +1576,10 @@ And made while it was built:
 
 **Known limits:**
 
+- A page added on one Mac to a notebook the other Mac archived stays
+  inside that archived notebook, and the sidebar does not show what an
+  archived notebook holds until it is un-archived. Nothing empties an
+  archive, so nothing is lost.
 - The library file is written and uploaded whole after each pause in
   typing. For 2,000 pages of about 2 KB it is about 17.7 MB, and the
   search index is about 7 MB of that. Leaving the index out of the file

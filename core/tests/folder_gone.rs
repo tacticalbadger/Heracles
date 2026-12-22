@@ -155,6 +155,46 @@ fn an_edit_the_deleter_had_not_seen_keeps_the_note() {
 }
 
 #[test]
+fn the_same_file_with_a_mark_that_does_not_hold_is_joined_three_times_and_counts_once() {
+    let (study, kitchen) = two_macs();
+    let garden = page(&study.store, "Garden plan", "Beans by the wall");
+    settle(&[&study, &kitchen]);
+    study.store.delete_note(&garden.id).unwrap();
+    let with_mark = file_of(&study);
+    kitchen.store.save_document(&garden.id, &paragraph("Peas by the wall"), None).unwrap();
+    let counts = |mac: &Mac| -> String {
+        raw(mac)
+            .query_row("SELECT says_counts FROM folder_things WHERE id = ?1", [&garden.id], |row| row.get(0))
+            .unwrap()
+    };
+
+    let first = join(&kitchen, &with_mark).unwrap();
+    let once = counts(&kitchen);
+    assert!(first.ahead, "{first:?}");
+    // The same file again, as a round does that cannot write the folder:
+    // what stays is counted once, and nothing more is changed.
+    for _ in 0..2 {
+        let again = join(&kitchen, &with_mark).unwrap();
+        assert_eq!(counts(&kitchen), once);
+        assert_eq!((again.taken, again.deleted, again.kept_twice.len()), (0, 0, 0), "{again:?}");
+        // Kitchen still holds what the file lacks: the page stays.
+        assert!(again.ahead, "{again:?}");
+    }
+    assert!(!kitchen.store.folder_stamp(kitchen.device.clone()).unwrap(), "nothing is left to count");
+
+    // Once Study has taken Kitchen's file, neither holds anything the
+    // other's file lacks.
+    give(&kitchen, &study);
+    assert!(!give(&study, &kitchen).ahead);
+    assert_eq!(counts(&kitchen), once);
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(text_of(&mac.store, &garden.id), "Peas by the wall", "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+}
+
+#[test]
 fn a_restore_the_deleter_had_not_seen_keeps_the_note() {
     let (study, kitchen) = two_macs();
     let garden = page(&study.store, "Garden plan", "Beans by the wall");

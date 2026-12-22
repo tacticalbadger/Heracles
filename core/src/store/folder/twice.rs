@@ -83,7 +83,13 @@ pub(super) fn copy_of(decision: &Decision, mine: &Side, theirs: &Side) -> Option
 /// The name a copy's title gives: that of the working copy whose change the
 /// winner lacked, the smallest id if several, as this library records it.
 pub(super) fn name(tx: &Connection, losing: &Counts, winning: &Counts) -> Result<String> {
-    let Some(copy) = losing.beyond(winning) else { return Ok(ANOTHER_MAC.to_string()) };
+    name_of(tx, losing.beyond(winning))
+}
+
+/// The name this library records for the working copy `copy`, or what a
+/// title says when there is no working copy or it has no name.
+pub(super) fn name_of(tx: &Connection, copy: Option<&str>) -> Result<String> {
+    let Some(copy) = copy else { return Ok(ANOTHER_MAC.to_string()) };
     let sql = "SELECT name FROM folder_copies WHERE id = ?1";
     let named: Option<String> = query_optional(tx, sql, [copy], |row| row.get(0))?;
     Ok(named.unwrap_or_else(|| ANOTHER_MAC.to_string()))

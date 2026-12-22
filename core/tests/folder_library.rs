@@ -1,14 +1,20 @@
 //! A library kept in a folder: the folder holds another library, and this
-//! Mac's notes are added to it.
+//! Mac's notes are added to it or set aside for it; a working copy that
+//! went back in time; and the copies kept for safety.
 
 mod support;
 
 use heracles_core::store::DATABASE_FILE;
 use heracles_core::store::folder_internals::things;
-use heracles_core::{CoreError, JoinReport, NoteKind, NewNote, Note, Store};
+use heracles_core::{Change, ChangeObserver, CoreError, JoinReport, NoteKind, NewNote, Note, Store, UseReport};
 use rusqlite::{Connection, params};
-use std::path::Path;
-use support::folder::{KITCHEN, LOFT, Mac, STUDY, file_of, join, mac, page, raw, same, settle, text_of};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use support::folder::{
+    KITCHEN, LOFT, Mac, STUDY, adopt, file_of, give, join, mac, page, raw, same, settle, text_of,
+};
+use support::{ALMANAC, Issue, board_with, first_look};
 
 /// A private copy of the library file at `file`, added to by `to`: "Add
 /// This Mac's Notes to It". The file itself is left as it was.
@@ -41,6 +47,128 @@ fn copy_id(mac: &Mac) -> String {
 
 fn note(store: &Store, kind: NoteKind, title: &str) -> Note {
     store.create_note(NewNote { kind: Some(kind), title: Some(title.to_string()), ..NewNote::default() }).unwrap()
+}
+
+/// A private copy of the library file at `file`, taken by `to` in place of
+/// its own: "Use That Library". The file itself is left as it was.
+fn use_that(to: &Mac, file: &Path) -> Result<UseReport, CoreError> {
+    let copy = to.dir.path().join(format!("incoming-{}.heracles", uuid::Uuid::new_v4()));
+    std::fs::copy(file, &copy).unwrap();
+    let report = to.store.folder_use(copy.to_string_lossy().into_owned(), to.device.clone());
+    std::fs::remove_file(&copy).unwrap();
+    report
+}
+
+/// Study and Kitchen as two Macs of one library that have each taken in
+/// what the other began with.
+fn two_macs() -> (Mac, Mac) {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    adopt(&study, &kitchen);
+    settle(&[&study, &kitchen]);
+    (study, kitchen)
+}
+
+/// A document of one paragraph of `text`.
+fn paragraph(text: &str) -> String {
+    json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": text}]}
+    ]})
+    .to_string()
+}
+
+/// A database copied out of a working copy, opened as a library of its own
+/// in a throwaway folder.
+fn opened(database: &Path) -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(database, dir.path().join(DATABASE_FILE)).unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    (dir, store)
+}
+
+fn titles(store: &Store) -> Vec<String> {
+    store.list_notes().unwrap().into_iter().map(|note| note.title).collect()
+}
+
+/// The day `days` before today, in UTC, as `YYYY-MM-DD`.
+fn day(days: i64) -> String {
+    (time::OffsetDateTime::now_utc().date() - time::Duration::days(days)).to_string()
+}
+
+fn backups(mac: &Mac) -> PathBuf {
+    mac.dir.path().join("backups")
+}
+
+/// The names of the safety copies in a Mac's `backups/`, in order.
+fn safety_copies(mac: &Mac) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(backups(mac))
+        .map(|entries| entries.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    names.retain(|name| name.starts_with("before-folder-") && name.ends_with(".db"));
+    names.sort();
+    names
+}
+
+fn safety(mac: &Mac) -> Option<String> {
+    raw(mac).query_row("SELECT value FROM folder_meta WHERE key = 'safety'", [], |row| row.get(0)).ok()
+}
+
+/// Make it as if the Mac's last safety copy was made yesterday, and none
+/// is left: the joins that made two Macs one made one today.
+fn a_new_day(mac: &Mac) {
+    for name in safety_copies(mac) {
+        std::fs::remove_file(backups(mac).join(name)).unwrap();
+    }
+    raw(mac).execute("INSERT OR REPLACE INTO folder_meta (key, value) VALUES ('safety', ?1)", [day(1)]).unwrap();
+}
+
+/// A window that listens to the change feed.
+#[derive(Default)]
+struct Window {
+    batches: Mutex<Vec<Vec<Change>>>,
+}
+
+impl ChangeObserver for Window {
+    fn on_changes(&self, changes: Vec<Change>) {
+        self.batches.lock().unwrap().push(changes);
+    }
+}
+
+/// The ids of the working copies a Mac knows by `name`.
+fn copies_named(mac: &Mac, name: &str) -> i64 {
+    raw(mac).query_row("SELECT count(*) FROM folder_copies WHERE name = ?1", [name], |row| row.get(0)).unwrap()
+}
+
+/// Copy a folder and all it holds.
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// Close the Mac's library, put its data folder back as `saved` holds it,
+/// and open it again: a working copy restored from a backup.
+fn restore(mac: Mac, saved: &Path) -> Mac {
+    let Mac { dir, store, device } = mac;
+    drop(store);
+    for entry in std::fs::read_dir(dir.path()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            std::fs::remove_dir_all(path).unwrap();
+        } else {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    copy_folder(saved, dir.path());
+    let store = Store::open(dir.path()).unwrap();
+    Mac { dir, store, device }
 }
 
 #[test]
@@ -185,4 +313,212 @@ fn a_file_that_cannot_be_added_leaves_this_library_as_it_was() {
         raw(&kitchen).query_row("SELECT count(*) FROM folder_meta WHERE key = 'former'", [], |row| row.get(0)).unwrap();
     assert_eq!(in_meta, 0, "no record of former ids is left behind");
     assert_eq!(kitchen.store.get_note(&ferry.id).unwrap().unwrap().parent_id.as_deref(), Some(shed.id.as_str()));
+}
+
+#[test]
+fn a_library_that_takes_back_an_id_it_had_holds_it_once() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    page(&study.store, "Garden plan", "Beans by the wall");
+    page(&kitchen.store, "Ferry times", "Morning sailing 07:40");
+    // A file of Kitchen's own library, made before it was added to Study's.
+    let own = file_of(&kitchen);
+    let kitchens = library_id(&kitchen);
+    let studys = file_of(&study);
+    add_to(&kitchen, &studys).unwrap();
+    assert_eq!(former(&kitchen), vec![kitchens.clone()]);
+
+    // Kitchen's own id becomes its id again: it is no longer a former one,
+    // and the id it replaces is.
+    add_to(&kitchen, &own).unwrap();
+    assert_eq!(library_id(&kitchen), kitchens);
+    assert_eq!(former(&kitchen), vec![library_id(&study)]);
+
+    add_to(&kitchen, &studys).unwrap();
+    assert_eq!(library_id(&kitchen), library_id(&study));
+    assert_eq!(former(&kitchen), vec![kitchens], "each id once");
+}
+
+#[test]
+fn using_that_library_sets_this_one_aside_and_takes_the_other() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    let garden = page(&study.store, "Garden plan", "Beans by the wall");
+    let ferry = page(&kitchen.store, "Ferry times", "Morning sailing 07:40");
+    let studys = study.store.folder_begin(study.device.clone()).unwrap();
+    let kitchens = kitchen.store.folder_begin(kitchen.device.clone()).unwrap();
+
+    let report = use_that(&kitchen, &file_of(&study)).unwrap();
+
+    assert_eq!(text_of(&kitchen.store, &garden.id), "Beans by the wall");
+    assert_eq!(kitchen.store.get_note(&ferry.id).unwrap(), None);
+    assert_eq!(library_id(&kitchen), studys);
+    assert_eq!(former(&kitchen), vec![kitchens]);
+    assert!(report.join.taken >= 1, "{report:?}");
+
+    let set_aside = Path::new(&report.set_aside);
+    assert_eq!(set_aside.parent(), Some(backups(&kitchen).as_path()), "{report:?}");
+    let name = set_aside.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with("set-aside-") && name.ends_with(".db"), "{name}");
+    let (_dir, aside) = opened(set_aside);
+    assert!(titles(&aside).contains(&"Ferry times".to_string()));
+    assert!(!titles(&aside).contains(&"Garden plan".to_string()));
+    assert_eq!(text_of(&aside, &ferry.id), "Morning sailing 07:40");
+    assert_eq!(safety_copies(&kitchen), Vec::<String>::new(), "the set-aside copy is the whole library");
+
+    settle(&[&study, &kitchen]);
+    assert_eq!(study.store.get_note(&ferry.id).unwrap(), None);
+    let marked: i64 =
+        raw(&study).query_row("SELECT count(*) FROM folder_things WHERE gone = 1", [], |row| row.get(0)).unwrap();
+    assert_eq!(marked, 0, "nothing of Kitchen's is marked gone on Study");
+    same(&study, &kitchen);
+}
+
+#[test]
+fn using_that_library_keeps_this_macs_github_board() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    page(&study.store, "Garden plan", "Beans by the wall");
+    note(&study.store, NoteKind::Notebook, "Allotment");
+    let board = board_with(&kitchen.store, &[ALMANAC]);
+    first_look(&kitchen.store, &ALMANAC, &[Issue::open(1).titled("Beans need staking")], &[]);
+    let card = support::card(&kitchen.store, &ALMANAC, 1).expect("the card");
+    kitchen.store.github_set_draft(&card.id, Some("Stake them in pairs".to_string())).unwrap();
+    page(&kitchen.store, "Ferry times", "Morning sailing 07:40");
+    kitchen.store.folder_begin(kitchen.device.clone()).unwrap();
+
+    use_that(&kitchen, &file_of(&study)).unwrap();
+
+    let mut notebooks: Vec<Note> =
+        study.store.list_notes().unwrap().into_iter().filter(|note| note.kind == NoteKind::Notebook).collect();
+    notebooks.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
+    let first = &notebooks[0];
+    let kept = kitchen.store.get_note(&board.id).unwrap().expect("the board is there");
+    assert_eq!(kitchen.store.github_board().unwrap().map(|note| note.id), Some(board.id.clone()));
+    assert_eq!(kept.parent_id.as_deref(), Some(first.id.as_str()), "in the first notebook of the library taken");
+    for sibling in kitchen.store.list_notes().unwrap() {
+        if sibling.parent_id.as_deref() == Some(first.id.as_str()) && sibling.id != board.id {
+            assert!(kept.position > sibling.position, "the board goes at the end");
+        }
+    }
+    assert!(support::card(&kitchen.store, &ALMANAC, 1).is_some(), "its card is still on it");
+    let drafted = kitchen.store.github_card(&card.id).unwrap().expect("the card's issue");
+    assert_eq!(drafted.draft.as_deref(), Some("Stake them in pairs"));
+    assert!(!titles(&kitchen.store).contains(&"Ferry times".to_string()));
+}
+
+#[test]
+fn a_working_copy_put_back_from_a_backup_overrules_nothing() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    study.store.checkpoint().unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    copy_folder(study.dir.path(), saved.path());
+    let before = copy_id(&study);
+
+    study.store.save_document(&p.id, &paragraph("newer"), None).unwrap();
+    give(&study, &kitchen);
+    assert_eq!(text_of(&kitchen.store, &p.id), "newer");
+
+    let study = restore(study, saved.path());
+    assert_eq!(text_of(&study.store, &p.id), "first");
+    // The join is the day's first, so it is tried before it is run.
+    a_new_day(&study);
+    study.store.save_document(&p.id, &paragraph("after the restore"), None).unwrap();
+    let report = give(&kitchen, &study);
+
+    let after = copy_id(&study);
+    assert_eq!(after.split_once('-').unwrap().0, before.split_once('-').unwrap().0, "the same Mac");
+    assert_ne!(after.split_once('-').unwrap().1, before.split_once('-').unwrap().1, "a new working copy");
+    assert_eq!(copies_named(&study, STUDY), 2, "one new working copy, and none left by the trial");
+    assert_eq!(report.kept_twice.len(), 1, "{report:?}");
+    let copy = &report.kept_twice[0];
+    let both = |mac: &Mac| {
+        let mut texts = vec![text_of(&mac.store, &p.id), text_of(&mac.store, copy)];
+        texts.sort();
+        texts
+    };
+    assert_eq!(both(&study), ["after the restore", "newer"]);
+
+    settle(&[&study, &kitchen]);
+    assert_eq!(both(&kitchen), ["after the restore", "newer"]);
+    same(&study, &kitchen);
+}
+
+#[test]
+fn a_page_untouched_since_the_backup_simply_catches_up() {
+    let (study, kitchen) = two_macs();
+    let p = page(&study.store, "P", "first");
+    settle(&[&study, &kitchen]);
+    study.store.checkpoint().unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    copy_folder(study.dir.path(), saved.path());
+    let before = copy_id(&study);
+
+    study.store.save_document(&p.id, &paragraph("newer"), None).unwrap();
+    give(&study, &kitchen);
+
+    let study = restore(study, saved.path());
+    let report = give(&kitchen, &study);
+
+    assert_ne!(copy_id(&study), before, "a new working copy");
+    assert_eq!(text_of(&study.store, &p.id), "newer");
+    assert!(report.kept_twice.is_empty(), "{report:?}");
+    settle(&[&study, &kitchen]);
+    same(&study, &kitchen);
+}
+
+#[test]
+fn the_first_join_of_a_day_that_changes_anything_keeps_a_safety_copy() {
+    let (study, kitchen) = two_macs();
+    a_new_day(&kitchen);
+
+    // A join that takes nothing makes no copy.
+    let nothing = give(&study, &kitchen);
+    assert_eq!(nothing.taken, 0, "{nothing:?}");
+    assert_eq!(safety_copies(&kitchen), Vec::<String>::new());
+    assert_eq!(safety(&kitchen), Some(day(1)));
+
+    let seeds = page(&study.store, "Seed list", "Runner beans");
+    let window = Arc::new(Window::default());
+    kitchen.store.subscribe(window.clone());
+    let report = give(&study, &kitchen);
+
+    assert_eq!(report.taken, 1, "{report:?}");
+    assert_eq!(window.batches.lock().unwrap().len(), 1, "the trial announced nothing");
+    let today = format!("before-folder-{}.db", day(0));
+    assert_eq!(safety_copies(&kitchen), vec![today.clone()]);
+    assert_eq!(safety(&kitchen), Some(day(0)));
+    let (_dir, copy) = opened(&backups(&kitchen).join(&today));
+    assert_eq!(copy.get_note(&seeds.id).unwrap(), None, "the copy is the library before the join");
+    assert!(!titles(&copy).is_empty());
+    assert_eq!(text_of(&kitchen.store, &seeds.id), "Runner beans");
+
+    // A second join that day makes no second copy, and leaves the first.
+    page(&study.store, "Frost dates", "Mid May");
+    assert_eq!(give(&study, &kitchen).taken, 1);
+    assert_eq!(safety_copies(&kitchen), vec![today.clone()]);
+    let (_dir, copy) = opened(&backups(&kitchen).join(&today));
+    assert_eq!(copy.get_note(&seeds.id).unwrap(), None);
+}
+
+#[test]
+fn only_the_newest_five_safety_copies_are_kept() {
+    let (study, kitchen) = two_macs();
+    a_new_day(&kitchen);
+    std::fs::create_dir_all(backups(&kitchen)).unwrap();
+    for days in 1..=7 {
+        std::fs::write(backups(&kitchen).join(format!("before-folder-{}.db", day(days))), b"an older copy").unwrap();
+    }
+    let set_aside = backups(&kitchen).join(format!("set-aside-{}-120000.db", day(30)));
+    std::fs::write(&set_aside, b"a library set aside").unwrap();
+
+    page(&study.store, "Seed list", "Runner beans");
+    give(&study, &kitchen);
+
+    let mut kept: Vec<String> = (0..=4).map(|days| format!("before-folder-{}.db", day(days))).collect();
+    kept.sort();
+    assert_eq!(safety_copies(&kitchen), kept);
+    assert_eq!(std::fs::read(&set_aside).unwrap(), b"a library set aside");
 }

@@ -1,13 +1,23 @@
 //! A different library: the folder holds another library than this one,
-//! and this Mac's notes are added to it.
+//! and this Mac's notes are added to it, or set aside for it. And the
+//! copies of the whole library kept for safety: one before the first join
+//! of a day that changes anything, and one of a library set aside.
 
-use super::super::Store;
-use super::file::inspect;
-use super::identity::{library_id, meta, set_meta};
-use super::join;
+use super::super::notes::next_position;
+use super::super::{Changes, Store, lock, new_id, query_ids, query_optional};
+use super::identity::{board_id, library_id, meta, set_meta};
+use super::join::{self, File};
 use crate::error::{CoreError, Result};
-use crate::folder::{Device, JoinReport, LibraryFileState};
-use rusqlite::Connection;
+use crate::folder::{Device, JoinReport, UseReport};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use std::path::{Path, PathBuf};
+
+/// The folder in the data directory where whole copies of the library are
+/// kept.
+const BACKUPS: &str = "backups";
+
+/// How many safety copies are kept.
+const SAFETY_COPIES: usize = 5;
 
 /// The ids this library had before the one it has, in the order it had
 /// them, each once.
@@ -30,53 +40,180 @@ pub(super) fn is_ours(connection: &Connection, id: Option<&str>) -> Result<bool>
 }
 
 /// "Add This Mac's Notes to It": the file's library id becomes this
-/// library's, the one it had is remembered, and the file is joined.
-///
-/// The join makes its own write, so the id is changed in a write before it.
-/// If the join then fails, the id and the ids remembered are put back as
-/// they were, and the library is what it was. A file that is not good is
-/// refused before anything is changed.
+/// library's, the one it had is remembered, and the file is joined, all in
+/// one write. If the join fails, none of it is stored.
 pub(super) fn add_to(store: &Store, path: &str, device: &Device, now: &str) -> Result<JoinReport> {
-    let looked = inspect(path);
-    let Some(theirs) = looked.library_id.filter(|_| looked.state == LibraryFileState::Good) else {
-        return Err(CoreError::invalid("the file is not a library file this version of Heracles can take in"));
+    let file = join::open(path)?;
+    let work = |tx: &Transaction, changes: &mut Changes| {
+        take_id(tx, &file)?;
+        join::join_in(store, tx, changes, &file, device, now, None)
     };
-
-    let was = store.write(|tx, _| {
-        let was = (library_id(tx)?, meta(tx, "former")?);
-        if let Some(ours) = &was.0
-            && *ours != theirs
-        {
-            let mut former = former_ids(tx)?;
-            if !former.contains(ours) {
-                former.push(ours.clone());
-            }
-            let former = serde_json::to_string(&former).map_err(|error| CoreError::invalid(error.to_string()))?;
-            set_meta(tx, "former", &former)?;
-        }
-        set_meta(tx, "library", &theirs)?;
-        Ok(was)
-    })?;
-
-    let joined = join::join(store, path, device, now, None);
-    if joined.is_err() {
-        let (library, former) = was;
-        store.write(|tx, _| {
-            put_back(tx, "library", library.as_deref())?;
-            put_back(tx, "former", former.as_deref())
-        })?;
-    }
-    joined
+    let mut connection = lock(&store.connection);
+    safety_copy(store, &mut connection, now, &work)?;
+    store.write_holding(connection, work).map_err(join::in_its_own_words)
 }
 
-/// Set a key of `folder_meta` to what it was, or remove it if it was not
-/// there.
-fn put_back(tx: &Connection, key: &str, value: Option<&str>) -> Result<()> {
-    match value {
-        Some(value) => set_meta(tx, key, value),
-        None => {
-            tx.execute("DELETE FROM folder_meta WHERE key = ?1", [key])?;
-            Ok(())
-        }
+/// "Use That Library": this Mac's library is copied whole to
+/// `backups/set-aside-<date and time>.db`, and then, in one write, every
+/// note but the GitHub board is deleted with no mark made, what this
+/// library recorded for the folder is forgotten, the file's library id is
+/// taken, the file is joined, and the board is put at the end of the first
+/// notebook the library now has. If the copy cannot be made, nothing else
+/// is done; if the join fails, none of it is stored.
+pub(super) fn use_library(store: &Store, path: &str, device: &Device, now: &str) -> Result<UseReport> {
+    let file = join::open(path)?;
+    // The store is held from the copy to the end of the write, so that
+    // nothing is deleted that the copy lacks.
+    let connection = lock(&store.connection);
+    let set_aside = copy_whole(&connection, store.data_dir(), &format!("set-aside-{}.db", moment(now)))?;
+    let join = store
+        .write_holding(connection, |tx, changes| {
+            // What is deleted here may be taken again from the file under
+            // the same id. The rules are checked when the write is
+            // committed, and not before.
+            tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
+            let board = board_id(tx)?;
+            if let Some(board) = &board {
+                // The board is let go of its notebook, so that the notebook
+                // does not take it when it goes. It is given one below.
+                tx.execute("UPDATE notes SET parent_id = ?2 WHERE id = ?1", params![board, new_id()])?;
+            }
+            let notes = query_ids(tx, "SELECT id FROM notes WHERE id IS NOT ?1", [&board])?;
+            tx.execute("DELETE FROM notes WHERE id IS NOT ?1", [&board])?;
+            tx.execute_batch("DELETE FROM folder_things; DELETE FROM folder_let_go;")?;
+            take_id(tx, &file)?;
+            let report = join::join_in(store, tx, changes, &file, device, now, None)?;
+            if let Some(board) = &board {
+                rehouse_board(tx, board)?;
+                changes.note(board);
+            }
+            // A note the library taken holds too is changed, not deleted.
+            let held = query_ids(tx, "SELECT id FROM notes", [])?;
+            changes.deleted(notes.iter().filter(|id| !held.contains(id)));
+            Ok(report)
+        })
+        .map_err(join::in_its_own_words)?;
+    Ok(UseReport { set_aside: set_aside.to_string_lossy().into_owned(), join })
+}
+
+/// Make the file's library id this library's. The id it replaces, if any,
+/// is remembered among the former ids; an id that becomes this library's
+/// again is no longer among them. Each is remembered once, in the order
+/// they were had.
+fn take_id(tx: &Connection, file: &File) -> Result<()> {
+    let Some(theirs) = file.looked.library_id.as_deref() else {
+        return Err(CoreError::invalid("the file is not a library file this version of Heracles can take in"));
+    };
+    let ours = library_id(tx)?;
+    if ours.as_deref() == Some(theirs) {
+        return Ok(());
     }
+    let had = former_ids(tx)?;
+    let mut former: Vec<String> = had.iter().filter(|id| *id != theirs).cloned().collect();
+    if let Some(ours) = ours {
+        former.retain(|id| *id != ours);
+        former.push(ours);
+    }
+    if former != had {
+        let former = serde_json::to_string(&former).map_err(|error| CoreError::invalid(error.to_string()))?;
+        set_meta(tx, "former", &former)?;
+    }
+    set_meta(tx, "library", theirs)
+}
+
+/// Put the GitHub board at the end of the first notebook the library has,
+/// by position, then id.
+fn rehouse_board(tx: &Connection, board: &str) -> Result<()> {
+    let home: Option<String> = query_optional(
+        tx,
+        "SELECT id FROM notes WHERE kind = 'notebook' AND id IS NOT ?1 ORDER BY position, id LIMIT 1",
+        [board],
+        |row| row.get(0),
+    )?;
+    let home = home.ok_or_else(|| CoreError::Join("no notebook to keep the GitHub board in".to_string()))?;
+    tx.execute(
+        "UPDATE notes SET parent_id = ?2, position = ?3 WHERE id = ?1",
+        params![board, home, next_position(tx, Some(&home))?],
+    )?;
+    Ok(())
+}
+
+/// Before the first join of a day that changes anything, copy the library
+/// whole to `backups/before-folder-<date>.db`, record the day, and keep
+/// only the newest five such copies. `work` is the join, as it will be run.
+///
+/// On a day that has its copy, this does nothing more. Otherwise `work` is
+/// run first as a trial, in a write that is undone, and whatever it would
+/// have stored or deleted, the copy is made of the library as it is before
+/// it. If the copy cannot be made, the join must not run, and the error is
+/// returned. A trial that fails fails as the join would.
+pub(super) fn safety_copy(
+    store: &Store,
+    connection: &mut Connection,
+    now: &str,
+    work: &impl Fn(&Transaction, &mut Changes) -> Result<JoinReport>,
+) -> Result<()> {
+    let today = &now[..10];
+    if meta(connection, "safety")?.as_deref() == Some(today) {
+        return Ok(());
+    }
+    let changes_anything = {
+        // Dropped without a commit: the trial is undone, and what it would
+        // have announced is never announced.
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut changes = Changes::default();
+        let report = work(&tx, &mut changes).map_err(join::in_its_own_words)?;
+        report.taken > 0 || report.deleted > 0 || !report.kept_twice.is_empty() || !changes.is_empty()
+    };
+    if !changes_anything {
+        return Ok(());
+    }
+    let name = format!("before-folder-{today}.db");
+    // A copy made earlier today, by a library since put back, is the
+    // library before the first join of the day, and stays.
+    if !store.data_dir().join(BACKUPS).join(&name).exists() {
+        copy_whole(connection, store.data_dir(), &name)?;
+    }
+    set_meta(connection, "safety", today)?;
+    prune(&store.data_dir().join(BACKUPS));
+    Ok(())
+}
+
+/// Copy the database whole, as the connection sees it, to `backups/<name>`
+/// in the data directory, and return the copy's path. It is made outside
+/// any write.
+fn copy_whole(connection: &Connection, data_dir: &Path, name: &str) -> Result<PathBuf> {
+    let folder = data_dir.join(BACKUPS);
+    std::fs::create_dir_all(&folder)?;
+    let path = folder.join(name);
+    connection.execute("VACUUM INTO ?1", [path.to_string_lossy().into_owned()])?;
+    Ok(path)
+}
+
+/// Remove all but the newest five safety copies, by name. Nothing else in
+/// the folder is touched. A copy that cannot be removed now is removed
+/// another day.
+fn prune(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    let mut copies: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("before-folder-") && name.ends_with(".db"))
+        })
+        .collect();
+    copies.sort();
+    let surplus = copies.len().saturating_sub(SAFETY_COPIES);
+    for old in &copies[..surplus] {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
+/// A time in the stored format, `2026-12-21T10:04:05.000Z`, as
+/// `2026-12-21-100405`.
+fn moment(now: &str) -> String {
+    let time: String = now[11..19].chars().filter(char::is_ascii_digit).collect();
+    format!("{}-{time}", &now[..10])
 }

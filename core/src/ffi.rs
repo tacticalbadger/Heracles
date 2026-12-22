@@ -39,6 +39,20 @@ impl Store {
         self.save_document(note_id, content, origin.as_deref())
     }
 
+    /// Save a note's content from an editor that began from the document at
+    /// revision `based_on`. A version from the folder stored since is kept
+    /// first as a copy beside the note, and the copy is announced too.
+    #[uniffi::method(name = "save_document_from")]
+    pub fn ffi_save_document_from(
+        &self,
+        note_id: &str,
+        content: &str,
+        origin: Option<String>,
+        based_on: i64,
+    ) -> Result<StoredDocument> {
+        self.save_document_from(note_id, content, origin.as_deref(), based_on)
+    }
+
     /// Create a page from a file: Markdown, HTML, a Word document, an Excel
     /// workbook, or CSV; or a mind map from an OPML or FreeMind file.
     /// `import_extensions()` lists what is read, and a PDF, which goes to

@@ -8,6 +8,7 @@ mod join;
 mod library;
 mod parts;
 mod read;
+pub(super) mod saves;
 mod stamp;
 mod twice;
 mod place;
@@ -82,6 +83,11 @@ impl Store {
     /// thing, in one write: all of it or none, and the windows hear of it
     /// in one batch. A join that would break a rule of the database fails
     /// with `CoreError::Join`, and changes nothing either.
+    ///
+    /// Before the first join of a day that stores or deletes anything, the
+    /// library is copied whole to `backups/before-folder-<date>.db` in the
+    /// data directory, and only the newest five such copies are kept. If
+    /// the copy cannot be made, nothing is joined.
     pub fn folder_join(&self, path: String, device: Device) -> Result<JoinReport> {
         join::join(self, &path, &device, &now(), None)
     }
@@ -115,7 +121,7 @@ impl Store {
 
 // Files in the folder: the library file, and the pictures and PDFs.
 
-use crate::folder::{CarryReport, FileMark, Look};
+use crate::folder::{CarryReport, FileMark, Look, UseReport};
 use std::path::Path;
 
 /// Look at the folder. `mark` is that of `library.heracles`, `None` if the
@@ -185,6 +191,17 @@ impl Store {
     /// joined. A file that cannot be joined leaves this library as it was.
     pub fn folder_add_to(&self, path: String, device: Device) -> Result<JoinReport> {
         library::add_to(self, &path, &device, &now())
+    }
+
+    /// "Use That Library": copy this library whole to
+    /// `backups/set-aside-<date and time>.db` in the data directory, then
+    /// take in place of it the library of the library file at `path`, a
+    /// private copy of the folder's file that `folder_inspect` calls good.
+    /// This Mac's GitHub board is kept, at the end of the first notebook of
+    /// the library taken. If the copy cannot be made nothing else is done,
+    /// and a file that cannot be joined leaves this library as it was.
+    pub fn folder_use(&self, path: String, device: Device) -> Result<UseReport> {
+        library::use_library(self, &path, &device, &now())
     }
 
     /// The ids this library had before the one it has, oldest first.

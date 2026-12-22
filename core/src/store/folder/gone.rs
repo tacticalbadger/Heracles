@@ -118,8 +118,9 @@ fn against<'a>(here: Option<&'a Row>, there: Option<&'a Row>) -> Option<(&'a Row
 }
 
 /// True if a mark holds against a thing: its counts are ahead of the
-/// thing's, or the same, on both parts. The Mac that made it had seen
-/// every change to what the thing says and to where it sits.
+/// thing's on what it says, and ahead or the same on where it sits. The Mac
+/// that made it had seen every change to what the thing says and to where
+/// it sits.
 ///
 /// A delete is counted as a change to what a thing says, so a mark is
 /// always ahead there of the thing it deleted. A mark whose says counts

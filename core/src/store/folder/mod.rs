@@ -134,8 +134,9 @@ use std::path::Path;
 /// folder has none. The file is copied to `private_dir` and looked at when
 /// `seen` is not its mark, or when `read_anyway`; a `library.heracles` that
 /// is not a file is unreadable, and is not copied. Every other `.heracles`
-/// file is a stray, always copied and looked at. The copies of an earlier
-/// look are removed first. A folder that is not there is an error.
+/// file is a stray, always copied and looked at, but for one Heracles set
+/// aside as unreadable, which is skipped. The copies of an earlier look are
+/// removed first. A folder that is not there is an error.
 #[uniffi::export]
 pub fn folder_look(folder: String, private_dir: String, seen: Option<FileMark>, read_anyway: bool) -> Result<Look> {
     place::look(Path::new(&folder), Path::new(&private_dir), seen, read_anyway)

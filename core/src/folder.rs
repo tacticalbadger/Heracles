@@ -99,7 +99,8 @@ pub struct Look {
     /// What that copy was found to be. Unreadable, with no copy, when
     /// `library.heracles` is not a file.
     pub file: Option<LibraryFile>,
-    /// Every other `*.heracles` file in the folder, copied and looked at.
+    /// Every other `*.heracles` file in the folder, copied and looked at,
+    /// but for those Heracles set aside as unreadable, which are skipped.
     pub strays: Vec<Stray>,
     /// True if the folder holds something that is not Heracles's: anything
     /// but a `.heracles` file, `images`, `files`, or a name that begins

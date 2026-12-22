@@ -405,7 +405,8 @@ pub(super) fn join_in(
         None => gone.deleted,
         Some(ids) => mine.times.keys().filter(|key| ids.contains(&key.1)).cloned().collect(),
     };
-    // There is always a notebook not in the trash, for the GitHub board.
+    // There is always a notebook the sidebar shows, neither in the trash
+    // nor archived, for the GitHub board.
     let doomed = right::before_deleting(tx, &doomed, &mine, &theirs, &copy, changes)?;
     let deleted = delete::delete(store, tx, &doomed, &gone.places, &theirs, changes)?;
     for (key, mark) in &gone.marks {

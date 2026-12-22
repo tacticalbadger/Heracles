@@ -580,10 +580,15 @@ fn two_macs_reordering_the_same_pages_end_with_three_places() {
     stamp_at(&kitchen, TEN);
     settle(&[&study, &kitchen]);
 
+    // Three places of their own, gaps left where they fall, and one order
+    // on both Macs.
+    let order: Vec<String> = inside(&study, &shed.id).into_iter().map(|note| note.id).collect();
     for mac in [&study, &kitchen] {
-        let mut positions: Vec<i64> = inside(mac, &shed.id).into_iter().map(|note| note.position).collect();
-        positions.sort();
-        assert_eq!(positions, [0, 1, 2], "{}", mac.device.name);
+        let positions: Vec<i64> = inside(mac, &shed.id).into_iter().map(|note| note.position).collect();
+        let distinct: std::collections::BTreeSet<i64> = positions.iter().copied().collect();
+        assert_eq!((positions.len(), distinct.len()), (3, 3), "{}: {positions:?}", mac.device.name);
+        let ids: Vec<String> = inside(mac, &shed.id).into_iter().map(|note| note.id).collect();
+        assert_eq!(ids, order, "{}", mac.device.name);
     }
     same(&study, &kitchen);
     quiet(&study, &kitchen);
@@ -696,6 +701,75 @@ fn two_macs_that_each_make_the_copy_end_with_one_place_for_it() {
     for mac in [&study, &kitchen] {
         let positions: Vec<i64> = inside(mac, &notebook).into_iter().map(|note| note.position).collect();
         assert_eq!(positions, (0..positions.len() as i64).collect::<Vec<_>>(), "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+    quiet(&study, &kitchen);
+}
+
+#[test]
+fn a_tie_at_the_end_moves_one_page_and_a_delete_elsewhere_still_holds() {
+    let (study, kitchen) = two_macs();
+    let shed = note(&study.store, NoteKind::Section, "Shed", None);
+    let pages: Vec<Note> =
+        ["A", "B", "C", "D"].iter().map(|title| page_in(&study.store, &shed, title, "Seeds")).collect();
+    settle(&[&study, &kitchen]);
+    // A gap at the front, as any delete leaves.
+    study.store.delete_note(&pages[0].id).unwrap();
+    settle(&[&study, &kitchen]);
+
+    let ours = page_in(&study.store, &shed, "S new", "Sown on the study's side");
+    let theirs = page_in(&kitchen.store, &shed, "K new", "Sown on the kitchen's side");
+    assert_eq!(ours.position, theirs.position, "both at the end");
+    let before: Vec<String> = pages[1..].iter().map(|page| sits_counts(&study, "note", &page.id)).collect();
+    let report = give(&kitchen, &study);
+    assert!(report.ahead, "{report:?}");
+
+    let expected = [(1, "B"), (2, "C"), (3, "D"), (4, "K new"), (5, "S new")].map(|(at, title)| (at, title.to_string()));
+    assert_eq!(places(&study, &shed.id), expected, "the gap stays and one page moves");
+    let after: Vec<String> = pages[1..].iter().map(|page| sits_counts(&study, "note", &page.id)).collect();
+    assert_eq!(after, before, "B, C and D are not moved, and nothing is counted for them");
+    let study_copy = copy_id(&study);
+    assert!(!sits_counts(&study, "note", &theirs.id).contains(&study_copy), "Kitchen's page stays where it is");
+    assert!(sits_counts(&study, "note", &ours.id).contains(&study_copy), "Study's page is moved");
+
+    // The person deletes C on Kitchen, which has not seen Study's file.
+    kitchen.store.delete_note(&pages[2].id).unwrap();
+    settle(&[&study, &kitchen]);
+    for mac in [&study, &kitchen] {
+        assert_eq!(mac.store.get_note(&pages[2].id).unwrap(), None, "C stays deleted on {}", mac.device.name);
+        let expected = [(1, "B"), (3, "D"), (4, "K new"), (5, "S new")].map(|(at, title)| (at, title.to_string()));
+        assert_eq!(places(mac, &shed.id), expected, "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+    quiet(&study, &kitchen);
+}
+
+#[test]
+fn a_copy_whose_title_sorts_first_still_sits_after_its_original() {
+    let (study, kitchen) = two_macs();
+    let garden = page(&study.store, "Garden plan", "Seeds");
+    page(&study.store, "Herb bed", "Thyme");
+    settle(&[&study, &kitchen]);
+    study.store.rename_note(&garden.id, "A plan").unwrap();
+    study.store.save_document(&garden.id, &paragraph("Beans"), None).unwrap();
+    assert!(stamp_at(&study, TEN));
+    kitchen.store.save_document(&garden.id, &paragraph("Peas"), None).unwrap();
+    assert!(stamp_at(&kitchen, FIVE_PAST));
+    let before = sits_counts(&kitchen, "note", &garden.id);
+
+    let report = give(&study, &kitchen);
+    let copy = report.kept_twice.first().expect("a copy is made").clone();
+    assert_eq!(get(&kitchen, &copy).title, "A plan (from Study MacBook)");
+    assert_eq!(sits_counts(&kitchen, "note", &garden.id), before, "the original is not moved");
+    settle(&[&study, &kitchen]);
+
+    for mac in [&study, &kitchen] {
+        let name = &mac.device.name;
+        let original = get(mac, &garden.id);
+        assert_eq!(get(mac, &copy).position, original.position + 1, "{name}");
+        let parent = original.parent_id.clone().expect("the page is in a notebook");
+        let titles: Vec<String> = inside(mac, &parent).into_iter().map(|note| note.title).collect();
+        assert_eq!(titles, ["Garden plan", "A plan (from Study MacBook)", "Herb bed"], "{name}");
     }
     same(&study, &kitchen);
     quiet(&study, &kitchen);

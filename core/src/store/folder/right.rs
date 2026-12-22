@@ -24,6 +24,7 @@ use super::parts::{self, Kind};
 use crate::error::Result;
 use crate::model::NoteKind;
 use rusqlite::{Connection, params};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The tag of the derived id of the notebook made when none is left.
@@ -302,58 +303,111 @@ fn in_order(tx: &Connection, table: &str, ids: &BTreeSet<String>) -> Result<Vec<
     Ok(positioned.into_iter().map(|(_, id)| id).collect())
 }
 
-/// Siblings left sharing a position are given positions of their own,
-/// `0…n-1` in order of position, then name or title, then id: notes by
-/// their parent, columns by their list, tasks by their column or their
-/// parent task. A group in which no two share a position is left as it is,
-/// gaps and all, and so is the GitHub board and all that is in it.
+/// One of a group of siblings, as the renumbering orders it.
+#[derive(Debug, Clone)]
+struct Sibling {
+    id: String,
+    position: i64,
+    /// True for a kept-twice copy nobody has moved by hand: its counts for
+    /// where it sits are exactly the fixed ones.
+    kept: bool,
+    /// Its title, or a column's name.
+    name: String,
+}
+
+/// The order siblings are given places in: by position; at one position a
+/// kept-twice copy nobody has moved after everything else, so that a copy
+/// never takes its original's place; then by name, ignoring the case of
+/// ASCII letters as SQLite's `NOCASE` does; then by id. It reads nothing
+/// but what every Mac holds alike.
+fn sibling_order(a: &Sibling, b: &Sibling) -> Ordering {
+    let folded = |name: &str| name.bytes().map(|byte| byte.to_ascii_lowercase()).collect::<Vec<u8>>();
+    (a.position, a.kept)
+        .cmp(&(b.position, b.kept))
+        .then_with(|| folded(&a.name).cmp(&folded(&b.name)))
+        .then_with(|| a.id.cmp(&b.id))
+}
+
+/// The new places of a group of siblings: each that must move, with the
+/// position it is given. Going through the group in order, each takes the
+/// greater of its own position and one more than the place just given.
+/// A thing that has a place of its own keeps it unless one before it
+/// pushes it, and gaps stay: nothing is moved that neither shares a place
+/// nor is pushed.
+fn new_places(mut group: Vec<Sibling>) -> Vec<(String, i64)> {
+    group.sort_by(sibling_order);
+    let mut moved = Vec::new();
+    let mut given: Option<i64> = None;
+    for sibling in group {
+        let place = given.map_or(sibling.position, |given| sibling.position.max(given.saturating_add(1)));
+        if place != sibling.position {
+            moved.push((sibling.id, place));
+        }
+        given = Some(place);
+    }
+    moved
+}
+
+/// Siblings left sharing a position are given positions of their own, as
+/// `new_places` gives them: notes by their parent, columns by their list,
+/// tasks by their column or their parent task. The GitHub board and all
+/// that is in it are left as they are.
 fn places_of_their_own(tx: &Connection, changes: &mut Changes, board: Option<&str>) -> Result<()> {
-    // Each query gives a thing's group, its id, its position, and what is
-    // announced when it moves: a note itself, or a column's or task's list.
+    // Each query gives a thing's group, its id, its position, whether it is
+    // a copy nobody has moved, its name, and what is announced when it
+    // moves: a note itself, or a column's or task's list.
     let siblings = [
         (
-            "SELECT parent_id, id, position, id FROM notes WHERE id IS NOT ?1
-             ORDER BY position, title COLLATE NOCASE, id",
+            "SELECT thing.parent_id, thing.id, thing.position, kept.id IS NOT NULL, thing.title, thing.id
+             FROM notes thing
+             LEFT JOIN folder_things kept
+                 ON kept.kind = 'note' AND kept.id = thing.id AND kept.gone = 0 AND kept.sits_counts = ?2
+             WHERE thing.id IS NOT ?1",
             "UPDATE notes SET position = ?2 WHERE id = ?1",
             Kind::Note,
         ),
         (
-            "SELECT todo_list_id, id, position, todo_list_id FROM task_columns WHERE todo_list_id IS NOT ?1
-             ORDER BY position, name COLLATE NOCASE, id",
+            "SELECT thing.todo_list_id, thing.id, thing.position, kept.id IS NOT NULL, thing.name, thing.todo_list_id
+             FROM task_columns thing
+             LEFT JOIN folder_things kept
+                 ON kept.kind = 'column' AND kept.id = thing.id AND kept.gone = 0 AND kept.sits_counts = ?2
+             WHERE thing.todo_list_id IS NOT ?1",
             "UPDATE task_columns SET position = ?2 WHERE id = ?1",
             Kind::Column,
         ),
         (
-            "SELECT coalesce('task ' || parent_task_id, 'column ' || column_id), id, position, todo_list_id
-             FROM tasks WHERE todo_list_id IS NOT ?1
-             ORDER BY position, title COLLATE NOCASE, id",
+            "SELECT coalesce('task ' || thing.parent_task_id, 'column ' || thing.column_id), thing.id, thing.position,
+                    kept.id IS NOT NULL, thing.title, thing.todo_list_id
+             FROM tasks thing
+             LEFT JOIN folder_things kept
+                 ON kept.kind = 'task' AND kept.id = thing.id AND kept.gone = 0 AND kept.sits_counts = ?2
+             WHERE thing.todo_list_id IS NOT ?1",
             "UPDATE tasks SET position = ?2 WHERE id = ?1",
             Kind::Task,
         ),
     ];
+    let fixed = Counts::kept().to_json();
     for (select, update, kind) in siblings {
-        // Rows come in the order wanted, so each group keeps it.
-        let mut groups: BTreeMap<Option<String>, Vec<(String, i64, String)>> = BTreeMap::new();
+        let mut groups: BTreeMap<Option<String>, Vec<Sibling>> = BTreeMap::new();
+        let mut announced: HashMap<String, String> = HashMap::new();
         let mut statement = tx.prepare(select)?;
-        let mut rows = statement.query([board])?;
+        let mut rows = statement.query(params![board, fixed])?;
         while let Some(row) = rows.next()? {
-            groups.entry(row.get(0)?).or_default().push((row.get(1)?, row.get(2)?, row.get(3)?));
+            let sibling = Sibling { id: row.get(1)?, position: row.get(2)?, kept: row.get(3)?, name: row.get(4)? };
+            announced.insert(sibling.id.clone(), row.get(5)?);
+            groups.entry(row.get(0)?).or_default().push(sibling);
         }
-        for siblings in groups.values() {
+        for group in groups.into_values() {
             let mut positions = HashSet::new();
-            if siblings.iter().all(|(_, position, _)| positions.insert(*position)) {
+            if group.iter().all(|sibling| positions.insert(sibling.position)) {
                 continue;
             }
-            for (position, (id, old, announced)) in siblings.iter().enumerate() {
-                let position = position as i64;
-                if *old == position {
-                    continue;
-                }
+            for (id, position) in new_places(group) {
                 tx.execute(update, params![id, position])?;
-                keep_fixed(tx, kind, id)?;
+                keep_fixed(tx, kind, &id)?;
                 match kind {
-                    Kind::Note => changes.note(announced),
-                    _ => changes.board(announced),
+                    Kind::Note => changes.note(&announced[&id]),
+                    _ => changes.board(&announced[&id]),
                 }
             }
         }
@@ -407,6 +461,57 @@ mod tests {
             ("outside", Some("unlisted")),
         ]));
         assert_eq!(ids(&found), ["self", "x", "y"]);
+    }
+
+    fn sibling(id: &str, position: i64, name: &str) -> Sibling {
+        Sibling { id: id.to_string(), position, kept: false, name: name.to_string() }
+    }
+
+    /// What moves, each as its id and its new position.
+    fn moved(group: Vec<Sibling>) -> Vec<String> {
+        new_places(group).into_iter().map(|(id, at)| format!("{id} {at}")).collect()
+    }
+
+    #[test]
+    fn a_tie_at_the_end_moves_only_the_one_that_sorts_last() {
+        let group = vec![
+            sibling("b", 1, "B"),
+            sibling("c", 2, "C"),
+            sibling("d", 3, "D"),
+            sibling("s", 4, "S new"),
+            sibling("k", 4, "K new"),
+        ];
+        assert_eq!(moved(group), ["s 5"], "the gap at the front stays");
+    }
+
+    #[test]
+    fn a_tie_pushes_only_what_it_runs_into_and_gaps_stay() {
+        let group = vec![
+            sibling("a", 0, "Apples"),
+            sibling("b", 0, "Beans"),
+            sibling("c", 1, "Canes"),
+            sibling("d", 2, "Dill"),
+            sibling("e", 7, "Eggs"),
+        ];
+        assert_eq!(moved(group), ["b 1", "c 2", "d 3"]);
+        // Nothing shared: nothing moves, gaps and all.
+        assert!(moved(vec![sibling("a", 2, "A"), sibling("b", 5, "B")]).is_empty());
+        assert!(moved(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn the_order_of_places_is_position_then_an_unmoved_copy_last_then_name_then_id() {
+        let mut copy = sibling("copy", 3, "A plan (from Study MacBook)");
+        copy.kept = true;
+        let group = vec![copy, sibling("original", 3, "Garden plan"), sibling("herb", 4, "Herb bed")];
+        assert_eq!(moved(group), ["copy 4", "herb 5"], "a copy never takes its original's place");
+
+        // Names ignore the case of ASCII letters; the id settles a tie.
+        let group = vec![sibling("z", 0, "beans"), sibling("y", 0, "Apples"), sibling("x", 0, "BEANS")];
+        assert_eq!(moved(group), ["x 1", "z 2"]);
+        // Read in any order, the same places are given.
+        let group = vec![sibling("x", 0, "BEANS"), sibling("z", 0, "beans"), sibling("y", 0, "Apples")];
+        assert_eq!(moved(group), ["x 1", "z 2"]);
     }
 
     #[test]

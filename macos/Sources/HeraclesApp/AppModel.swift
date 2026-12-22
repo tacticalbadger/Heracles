@@ -199,8 +199,10 @@ public final class AppModel {
     /// its own last save became. If a version from the library folder was
     /// stored since, the core keeps that version as a copy beside the note
     /// before this save writes over it. Otherwise, and always with no
-    /// folder, this is `saveDocument(_:content:origin:)`.
-    public func saveDocument(_ noteID: String, content: String, origin: String?, basedOn revision: Int64) {
+    /// folder, this is `saveDocument(_:content:origin:)`. Returns what was
+    /// stored, or nil when the save failed.
+    @discardableResult
+    public func saveDocument(_ noteID: String, content: String, origin: String?, basedOn revision: Int64) -> StoredDocument? {
         attempt { try store.saveDocumentFrom(noteId: noteID, content: content, origin: origin, basedOn: revision) }
     }
 

@@ -394,6 +394,12 @@ final class WhiteboardController: NSObject {
         }
     }
 
+    /// Ask again for each picture a card shows as missing, as when files
+    /// have come from the library folder. The board is not read again.
+    func lookAgainForMissingPictures() {
+        for case let card as WhiteboardCardView in views.values { card.editor.lookAgainForMissingPictures() }
+    }
+
     /// Ask the app again what each link's note is called.
     func refreshLinks() {
         for item in document.items {

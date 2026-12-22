@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import HeraclesCore
 import PDFKit
+import SQLite3
 import Testing
 
 @testable import HeraclesApp
@@ -193,7 +194,8 @@ struct LibraryFolderEditorTests {
         coordinator.show(noteID: page.id, editable: true, change: b.model.documentChange(for: page.id))
 
         #expect(coordinator.editor.json.contains("Beans by the shed"))
-        try? await Task.sleep(for: .milliseconds(500))
+        // Whatever the editor would save has been saved, and waited for.
+        await coordinator.flush()
         #expect(try b.text(of: page.id)?.contains("Beans by the shed") == true)
         #expect(try note("Garden plan" + Self.fromA, on: b) == nil)
     }
@@ -217,6 +219,114 @@ struct LibraryFolderEditorTests {
         #expect(await wait { ((try? store.getDocument(noteId: page.id)) ?? nil)?.content.contains("and peas") == true })
         #expect(try store.getDocument(noteId: page.id)?.content.contains("Beans by the fence and peas") == true)
         #expect(try store.listNotes().count == before)
+    }
+
+    // MARK: A save that fails
+
+    @Test func aPageWhoseSaveFailedStillKeepsTheOtherMacsVersion() async throws {
+        let (a, b, _) = try twoMacs()
+        let page = try a.page("Garden plan", "Beans by the fence")
+        await a.sync.round()
+        await b.sync.round()
+        let (coordinator, window) = b.editor(showing: page.id)
+        defer { window.close() }
+        _ = try a.store.saveDocument(noteId: page.id, content: paragraphDocument("Beans by the shed"), origin: nil)
+        await a.sync.round()
+        let allow = try refuseSaves(containing: "and peas", on: b)
+
+        let heard = onFirstSave(of: page.id, in: b) { self.type(" and peas", into: coordinator) }
+        defer { b.store.unsubscribe(subscription: heard) }
+        await b.sync.round()
+        coordinator.show(noteID: page.id, editable: true, change: b.model.documentChange(for: page.id))
+        #expect(await wait { b.model.lastError != nil }, "the save a moment after the typing failed")
+
+        try allow()
+        coordinator.save()
+
+        #expect(try b.text(of: page.id)?.contains("Beans by the fence and peas") == true)
+        let copy = try note("Garden plan" + Self.fromA, on: b)
+        #expect(try copy.flatMap { try b.text(of: $0.id) }?.contains("Beans by the shed") == true)
+    }
+
+    @Test func aWhiteboardWhoseSaveFailedStillKeepsTheOtherMacsVersion() async throws {
+        let (a, b, _) = try twoMacs()
+        let start = BoardDocument(items: [boardShape("s", CGRect(x: 0, y: 0, width: 100, height: 100))])
+        let note = try a.store.createNote(new: NewNote(kind: .whiteboard, title: "Trip board", content: start.json))
+        await a.sync.round()
+        await b.sync.round()
+        let coordinator = WhiteboardCoordinator(model: b.model)
+        let window = window(showing: coordinator.board.scrollView)
+        defer { window.close() }
+        coordinator.show(noteID: note.id, editable: true, change: nil)
+        var theirs = start
+        theirs.add(boardShape("a", CGRect(x: 200, y: 0, width: 100, height: 100)))
+        _ = try a.store.saveDocument(noteId: note.id, content: theirs.json, origin: nil)
+        await a.sync.round()
+        let allow = try refuseSaves(containing: "zzrefused", on: b)
+
+        let heard = onFirstSave(of: note.id, in: b) {
+            coordinator.board.change { $0.add(boardShape("zzrefused", CGRect(x: 0, y: 200, width: 100, height: 100))) }
+        }
+        defer { b.store.unsubscribe(subscription: heard) }
+        await b.sync.round()
+        coordinator.show(noteID: note.id, editable: true, change: b.model.documentChange(for: note.id))
+        #expect(await wait { b.model.lastError != nil }, "the save a moment after the change failed")
+
+        try allow()
+        coordinator.save()
+
+        func items(_ id: String) -> [String] {
+            let content = ((try? b.store.getDocument(noteId: id)) ?? nil)?.content ?? ""
+            return BoardDocument(json: content)?.items.map(\.id).sorted() ?? []
+        }
+        #expect(items(note.id) == ["s", "zzrefused"])
+        let copy = try self.note("Trip board" + Self.fromA, on: b)
+        #expect(copy.map { items($0.id) } == ["a", "s"])
+    }
+
+    @Test func aMindMapWhoseSaveFailedStillKeepsTheOtherMacsVersion() async throws {
+        let (a, b0, _) = try twoMacs()
+        let note = try a.store.createNote(new: NewNote(kind: .mindMap, title: "Trip map", content: treeMap))
+        await a.sync.round()
+        await b0.sync.round()
+        let coordinator = MindMapCoordinator(model: b0.model)
+        let window = window(showing: coordinator.map.scrollView)
+        defer { window.close() }
+        coordinator.show(noteID: note.id, editable: true, change: nil)
+        var theirs = try #require(MindMapDocument(json: treeMap))
+        theirs.update(["a"]) { $0.color = .red }
+        _ = try a.store.saveDocument(noteId: note.id, content: theirs.json, origin: nil)
+        await a.sync.round()
+        let allow = try refuseSaves(containing: "green", on: b0)
+
+        // As in the test above of a map: changed after the hand-over and
+        // before the join.
+        let armed = Box(true)
+        var core = FolderCore.real(b0.store)
+        let join = core.join
+        core.join = { path, device in
+            if armed.value {
+                armed.value = false
+                MainActor.assumeIsolated {
+                    coordinator.map.change { $0.update(["b"]) { $0.color = .green } }
+                }
+            }
+            return try join(path, device)
+        }
+        let b = b0.with(core: core)
+        await b.sync.round()
+        coordinator.show(noteID: note.id, editable: true, change: b.model.documentChange(for: note.id))
+        #expect(await wait { b.model.lastError != nil }, "the save a moment after the change failed")
+
+        try allow()
+        coordinator.save()
+
+        func map(_ id: String) -> MindMapDocument? {
+            ((try? b.store.getDocument(noteId: id)) ?? nil).flatMap { MindMapDocument(json: $0.content) }
+        }
+        #expect(map(note.id)?.topics["b"]?.color == .green)
+        let copy = try self.note("Trip map" + Self.fromA, on: b)
+        #expect(copy.flatMap { map($0.id) }?.topics["a"]?.color == .red)
     }
 
     // MARK: A field writes only what the person changed
@@ -323,6 +433,58 @@ struct LibraryFolderEditorTests {
         #expect(coordinator.editor.json == before)
     }
 
+    @Test func aPictureOnAWhiteboardThatArrivesLaterShowsWithoutTheBoardBeingReopened() async throws {
+        let (a, b, folder) = try twoMacs()
+        b.model.libraryFolder = b.sync
+        let picture = try a.store.storeImage(bytes: try pictureData(), mime: "image/png")
+        let block = try #require(JSONValue(text: imageBlock(picture.url)))
+        let card = BoardItem(id: "c", kind: .card(frame: CGRect(x: 0, y: 0, width: 320, height: 0), color: nil, blocks: [block]))
+        let note = try a.store.createNote(
+            new: NewNote(kind: .whiteboard, title: "Trip board", content: BoardDocument(items: [card]).json))
+        await a.sync.round()
+        let away = try holdBackImages(in: folder)
+        await b.sync.round()
+
+        let coordinator = WhiteboardCoordinator(model: b.model)
+        let window = window(showing: coordinator.board.scrollView)
+        defer { window.close() }
+        coordinator.show(noteID: note.id, editable: true, change: nil)
+        let cardView = try #require(coordinator.board.view(of: "c") as? WhiteboardCardView)
+        let view = try #require(cardView.editor.page.blockView(for: "i1") as? ImageBlockView)
+        #expect(!view.hasPicture)
+
+        try bringBack(away, to: folder)
+        await b.sync.round()
+
+        #expect(await wait { view.hasPicture })
+        #expect(coordinator.board.view(of: "c") === cardView, "the board was not loaded again")
+    }
+
+    @Test func aPictureInAMindMapThatArrivesLaterShowsWithoutTheMapBeingReopened() async throws {
+        let (a, b, folder) = try twoMacs()
+        b.model.libraryFolder = b.sync
+        let picture = try a.store.storeImage(bytes: try pictureData(), mime: "image/png")
+        let content =
+            #"{"type": "doc", "content": [{"type": "mindTopic", "attrs": {"id": "c"}}, {"type": "mindTopic", "attrs": {"id": "p", "parent": "c"}, "content": [{"type": "image", "attrs": {"src": "\#(picture.url)", "alt": null, "title": null}}]}]}"#
+        let note = try a.store.createNote(new: NewNote(kind: .mindMap, title: "Trip map", content: content))
+        await a.sync.round()
+        let away = try holdBackImages(in: folder)
+        await b.sync.round()
+
+        let coordinator = MindMapCoordinator(model: b.model)
+        let window = window(showing: coordinator.map.scrollView)
+        defer { window.close() }
+        coordinator.show(noteID: note.id, editable: true, change: nil)
+        let topic = try #require(coordinator.map.document.topics["p"])
+        #expect(coordinator.map.picture(of: topic) == nil)
+
+        try bringBack(away, to: folder)
+        await b.sync.round()
+
+        #expect(await wait { coordinator.map.picture(of: topic) != nil })
+        #expect(!coordinator.map.canUndo, "the map was not changed")
+    }
+
     @Test func aPdfWhoseFileHasNotArrivedSaysSoAndThenShowsIt() async throws {
         let (a, b, folder) = try twoMacs()
         b.model.libraryFolder = b.sync
@@ -366,6 +528,43 @@ struct LibraryFolderEditorTests {
         harness.controller.show(noteOf: pdf.id, in: model)
         #expect(harness.controller.isMissing)
         #expect(harness.controller.missingLine == "This PDF's file is missing from the library.")
+    }
+
+    /// An image block of one picture, `i1`.
+    private func imageBlock(_ url: String) -> String {
+        #"{"type":"image","attrs":{"blockId":"i1","src":"\#(url)","alt":"The bean rows","title":null}}"#
+    }
+
+    /// Take the folder's pictures out of it, so that a note reaches the
+    /// other Mac before its picture does. Returns where they were put.
+    private func holdBackImages(in folder: URL) throws -> URL {
+        let away = folder.deletingLastPathComponent().appendingPathComponent("images on their way-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("images", isDirectory: true), to: away)
+        return away
+    }
+
+    private func bringBack(_ away: URL, to folder: URL) throws {
+        try FileManager.default.moveItem(at: away, to: folder.appendingPathComponent("images", isDirectory: true))
+    }
+
+    /// Make each save to a Mac's library of a document that holds `marker`
+    /// fail, until the closure returned is called. Anything else, a join
+    /// included, is stored as ever.
+    private func refuseSaves(containing marker: String, on mac: TestMac) throws -> () throws -> Void {
+        let database = URL(fileURLWithPath: try mac.store.folderPrivateDir()).deletingLastPathComponent()
+            .appendingPathComponent("heracles.db")
+        func run(_ sql: String) throws {
+            var connection: OpaquePointer?
+            defer { sqlite3_close(connection) }
+            guard sqlite3_open(database.path, &connection) == SQLITE_OK,
+                sqlite3_exec(connection, sql, nil, nil, nil) == SQLITE_OK
+            else { throw CocoaError(.fileWriteUnknown) }
+        }
+        let refusal = "WHEN NEW.content LIKE '%\(marker)%' BEGIN SELECT RAISE(ABORT, 'refused in a test'); END;"
+        try run(
+            "CREATE TRIGGER test_refuse_insert BEFORE INSERT ON documents \(refusal)"
+                + "CREATE TRIGGER test_refuse_update BEFORE UPDATE ON documents \(refusal)")
+        return { try run("DROP TRIGGER test_refuse_insert; DROP TRIGGER test_refuse_update;") }
     }
 
     /// A small picture of its own: no other test has its bytes, so none has

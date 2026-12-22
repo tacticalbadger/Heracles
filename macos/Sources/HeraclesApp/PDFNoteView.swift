@@ -31,6 +31,8 @@ struct PDFNoteView: View {
         .task(id: note.id) { show() }
         .onChange(of: controller.pageIndex, initial: true) { showPageNumber() }
         .onChange(of: controller.pageCount) { showPageNumber() }
+        // A file that came from the library folder after the pane was put up.
+        .onChange(of: controller.isMissing) { canMakePage = workspace.canMakePage(of: note) }
         .onChange(of: findFocused) { if findFocused { workspace.tree.focus(leafID) } }
         .onChange(of: note.trashed) { canMakePage = workspace.canMakePage(of: note) }
         // Find in PDF, from the menu: the pane with the keyboard answers.

@@ -826,6 +826,13 @@ final class MindMapController: NSObject {
         return missing.contains { pictures[$0] != nil }
     }
 
+    /// Ask again for each picture that did not come, as when files have
+    /// come from the library folder. The map is not read again.
+    func lookAgainForMissingPictures() {
+        askedForPictures = askedForPictures.filter { pictures[$0] != nil }
+        askForMissingPictures()
+    }
+
     private func askForMissingPictures() {
         for id in layout.order {
             guard let topic = document.topics[id], let source = TopicMeasurer.pictureSource(of: topic) else { continue }

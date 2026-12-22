@@ -93,6 +93,13 @@ final class WhiteboardCoordinator: NSObject, WhiteboardHost, Flushable {
         board.host = self
         cards.noteID = { [weak self] in self?.shown?.noteID }
         model.register(self)
+        // A picture on a card whose file had not come from the library
+        // folder yet is asked for again when one comes, as on a page.
+        model.whenFilesArrive { [weak self] in
+            guard let self else { return false }
+            board.lookAgainForMissingPictures()
+            return true
+        }
     }
 
     var shownNoteID: String? { shown?.noteID }
@@ -151,10 +158,14 @@ final class WhiteboardCoordinator: NSObject, WhiteboardHost, Flushable {
         pendingSave = nil
         guard isDirty, let shown else { return }
         isDirty = false
-        model.saveDocument(shown.noteID, content: board.json, origin: coordinatorID, basedOn: shown.revision)
-        if let revision = model.documentChange(for: shown.noteID)?.revision {
-            self.shown?.revision = revision
+        guard let saved = model.saveDocument(shown.noteID, content: board.json, origin: coordinatorID, basedOn: shown.revision) else {
+            // Not saved: what is held is tried again at the next save, and
+            // still says it was made from the revision it was. The latest
+            // revision may be another Mac's, which this has never shown.
+            isDirty = true
+            return
         }
+        self.shown?.revision = saved.revision
     }
 
     /// Save what the board is holding once the view update in progress is

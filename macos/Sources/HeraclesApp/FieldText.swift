@@ -18,9 +18,16 @@ struct FieldText: Equatable {
     /// What it showed when the caret arrived, or since it last wrote. `nil`
     /// with no caret in it.
     private(set) var began: String?
+    /// What the store holds, as the field was last told.
+    private var latest: String
+    /// What the field wrote that the store has not yet been seen to hold:
+    /// a write that failed or was refused, tried again when the caret
+    /// leaves, as long as the store still differs.
+    private var unconfirmed: String?
 
     init(_ stored: String) {
         shown = stored
+        latest = stored
     }
 
     /// The caret arrived.
@@ -39,6 +46,8 @@ struct FieldText: Equatable {
     /// The store changed. An untouched field follows it, caret or not. A
     /// field the person changed keeps their text.
     mutating func stored(_ text: String) {
+        latest = text
+        if text == unconfirmed { unconfirmed = nil }
         guard let began else {
             shown = text
             return
@@ -54,13 +63,19 @@ struct FieldText: Equatable {
     mutating func write() -> String? {
         guard let began, shown != began else { return nil }
         self.began = shown
+        unconfirmed = shown
         return shown
     }
 
     /// The caret left. Returns the text to write, or nil when the person
-    /// changed nothing.
+    /// changed nothing. With nothing to write, the field shows what the
+    /// store holds from then on.
     mutating func blur() -> String? {
         defer { began = nil }
-        return write()
+        if let written = write() { return written }
+        // What was written before and never reached the store is tried again.
+        if began != nil, let unconfirmed, unconfirmed == shown, shown != latest { return shown }
+        shown = latest
+        return nil
     }
 }

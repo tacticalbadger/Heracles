@@ -111,10 +111,14 @@ final class EditorCoordinator: NSObject, BlockEditorHost, Flushable {
         pendingSave = nil
         guard isDirty, let shown else { return }
         isDirty = false
-        model.saveDocument(shown.noteID, content: editor.json, origin: editorID, basedOn: shown.revision)
-        if let revision = model.documentChange(for: shown.noteID)?.revision {
-            self.shown?.revision = revision
+        guard let saved = model.saveDocument(shown.noteID, content: editor.json, origin: editorID, basedOn: shown.revision) else {
+            // Not saved: what is held is tried again at the next save, and
+            // still says it was made from the revision it was. The latest
+            // revision may be another Mac's, which this has never shown.
+            isDirty = true
+            return
         }
+        self.shown?.revision = saved.revision
     }
 
     /// Save what the editor is holding once the view update in progress is

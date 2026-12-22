@@ -78,6 +78,44 @@ struct FieldTextTests {
         #expect(left == nil)
     }
 
+    @Test func aFieldThatWroteNothingShowsWhatTheStoreHolds() {
+        var field = FieldText("Garden plan")
+        field.focus()
+        field.type("Garden plans")
+        field.stored("Vegetable garden")
+        field.type("Garden plan")
+        let written = field.blur()
+        #expect(written == nil)
+        #expect(field.shown == "Vegetable garden")
+    }
+
+    @Test func aWriteThatDidNotTakeIsTriedAgainWhenTheCaretLeaves() {
+        var field = FieldText("Shed")
+        field.focus()
+        field.type("Shed roof")
+        let first = field.write()
+        #expect(first == "Shed roof")
+        // The store never came to hold it: the write failed.
+        let left = field.blur()
+        #expect(left == "Shed roof")
+        // Still not held: tried again the next time the caret leaves.
+        field.focus()
+        let again = field.blur()
+        #expect(again == "Shed roof")
+    }
+
+    @Test func aWriteTheStoreTookIsNotWrittenAgain() {
+        var field = FieldText("Shed")
+        field.focus()
+        field.type("Shed roof")
+        let first = field.write()
+        #expect(first == "Shed roof")
+        field.stored("Shed roof")
+        let left = field.blur()
+        #expect(left == nil)
+        #expect(field.shown == "Shed roof")
+    }
+
     @Test func typingBeforeTheFieldIsToldOfTheCaretIsStillWritten() {
         var field = FieldText("Shed")
         field.type("Shed door")

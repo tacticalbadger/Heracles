@@ -22,12 +22,24 @@ struct LibraryFolderTimingTests {
         return done()
     }
 
+    /// What `folderHolds` last read, and the mark of the file it read.
+    private let lastRead = Box<(mark: String, title: String, holds: Bool)?>(nil)
+
     /// Whether the folder's library file holds a note of that title, as a
-    /// copy of it read through the core says.
+    /// copy of it read through the core says. Polled often, so the file is
+    /// read only when its mark (number, date and size) has changed since
+    /// the last read: until then the answer is the last one.
     private func folderHolds(_ title: String, _ mac: TestMac, _ folder: URL) -> Bool {
         let file = folder.appendingPathComponent("library.heracles")
-        guard FileManager.default.fileExists(atPath: file.path) else { return false }
-        return ((try? mac.place.titles(in: file)) ?? []).contains(title)
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path) else { return false }
+        let number = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+        let date = (attributes[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+        let size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
+        let mark = "\(file.path) \(number) \(date) \(size)"
+        if let last = lastRead.value, last.mark == mark, last.title == title { return last.holds }
+        let holds = ((try? mac.place.titles(in: file)) ?? []).contains(title)
+        lastRead.value = (mark, title, holds)
+        return holds
     }
 
     private func isUpToDate(_ mac: TestMac) -> Bool {

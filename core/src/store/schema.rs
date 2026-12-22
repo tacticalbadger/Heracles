@@ -320,6 +320,11 @@ pub(crate) fn prepare(connection: &mut Connection) -> Result<()> {
         tx.pragma_update(None, "user_version", (index + 1) as u32)?;
         tx.commit()?;
     }
+    // A database an earlier build of the sixth schema made may lack the
+    // index that schema now adds, and a stamp reads by it.
+    if version == 6 {
+        connection.execute_batch("CREATE INDEX IF NOT EXISTS documents_by_revision ON documents(note_id, revision)")?;
+    }
     Ok(())
 }
 
@@ -391,6 +396,27 @@ mod tests {
         assert_eq!(lines.iter().filter(|line| index(line)).count(), 1, "the sixth schema's index on documents");
         lines.retain(|line| !index(line));
         lines
+    }
+
+    #[test]
+    fn a_database_at_the_sixth_schema_without_its_index_is_given_it() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        prepare(&mut connection).unwrap();
+        // As a database made by an earlier build of the sixth schema is.
+        connection.execute_batch("DROP INDEX documents_by_revision").unwrap();
+
+        prepare(&mut connection).unwrap();
+
+        let indexes: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'documents_by_revision'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexes, 1);
+        let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, 6);
     }
 
     fn count(connection: &Connection, table: &str) -> i64 {

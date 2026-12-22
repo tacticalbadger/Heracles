@@ -3,9 +3,10 @@
 Updated 2026-12-21. What is built, the choices behind it, what is missing
 and what has not been checked.
 
-Version 0.7.0, build 13, is the version this describes. It was published
-on 2026-12-21 from commit `b128b89`. The version before it, 0.6.0 (build
-12), was published on 2026-12-13 from commit `1ddbeed`. 0.5.4 (build
+Version 0.8.0, build 14, is the version this describes. It was published
+on 2026-12-21 from commit `d223e85`. The version before it, 0.7.0 (build
+13), was published the same day from commit `b128b89`. 0.6.0 (build
+12) was published on 2026-12-13 from commit `1ddbeed`. 0.5.4 (build
 11) was published on 2026-12-11 from commit `a90d3b8`. 0.5.3 (build
 10) was published on 2026-12-02 from commit `d56d003`:
 the tree was given its number on a Mac that cannot make a release, and the
@@ -17,6 +18,15 @@ reach installed copies over the air: 0.4.0 (build 7, published from commit
 `b5559c6`) was the first that updates itself, and the last installed by
 hand.
 
+New in 0.8.0: a library folder, the library kept in a folder the person
+chooses and shared by every Mac pointed at it (see
+[A library folder](#a-library-folder)). The owner asked for it on
+2026-12-18 and said what it should be on 2026-12-21, and it was built
+that day. **0.8.0 changes the library's format** (a sixth schema): a
+library it has opened is refused by 0.7.0 and everything before it. The
+library folder has not been used by hand, with a real OneDrive or iCloud
+Drive folder, or on a second Mac: see its section.
+
 New in 0.7.0: mind maps, with XMind, FreeMind and OPML files brought in
 as mind maps (see [Mind maps](#mind-maps)); and the library's log folded
 into its database file when the app quits and when a library is opened
@@ -25,11 +35,6 @@ maps on 2026-12-18, and they were built from then to 2026-12-21.
 **0.7.0 changes the library's format** (a fifth schema): a library it
 has opened is refused by 0.6.0 and everything before it. Mind maps have
 not been used by hand: see [Not verified](#not-verified).
-
-Built since 0.7.0 and in no release yet: a library folder, the library
-kept in a folder the person chooses and shared by every Mac pointed at
-it (see [A library folder](#a-library-folder)). It changes the library's
-format again (a sixth schema).
 
 New in 0.6.0: tables, and Word, Excel and CSV files brought in as pages
 (see [Tables and files](#tables-and-files)); PDFs, kept whole (see

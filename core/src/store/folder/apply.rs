@@ -72,7 +72,11 @@ pub(super) fn store(
         let key = decision.key();
         if decision.takes() {
             let kept = thing(tx, decision, &held[&key], changes)?;
-            record(tx, decision, &theirs.rows[&key], mine.rows.get(&key), kept.revision)?;
+            // An empty document of this Mac's own was not taken from the
+            // folder: a save made from before it writes over nothing the
+            // folder sent, and keeps no empty page as a copy.
+            let from_folder = if kept.own { None } else { kept.revision };
+            record(tx, decision, &theirs.rows[&key], mine.rows.get(&key), from_folder)?;
             taken += 1;
             if kept.own {
                 own.insert(key);

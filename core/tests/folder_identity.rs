@@ -299,3 +299,23 @@ fn a_library_never_used_is_one_empty_notebook_named_notebook() {
         .unwrap();
     assert!(!second_notebook.store.folder_never_used().unwrap());
 }
+
+#[test]
+fn a_notebook_with_text_typed_into_it_is_a_library_in_use() {
+    let study = mac(STUDY);
+    let notebook = study.store.list_notes().unwrap().into_iter().next().unwrap();
+    assert_eq!(notebook.kind, NoteKind::Notebook);
+    study.store.save_document(&notebook.id, &paragraph("Call the plumber on Monday"), None).unwrap();
+    assert!(!study.store.folder_never_used().unwrap());
+}
+
+#[test]
+fn a_library_file_whose_one_notebook_has_text_is_not_never_used() {
+    let study = mac(STUDY);
+    let notebook = study.store.list_notes().unwrap().into_iter().next().unwrap();
+    study.store.save_document(&notebook.id, &paragraph("Call the plumber on Monday"), None).unwrap();
+    let file = file_of(&study);
+    let inspected = heracles_core::folder_inspect(file.to_string_lossy().into_owned());
+    assert_eq!(inspected.state, heracles_core::LibraryFileState::Good);
+    assert!(!inspected.never_used);
+}

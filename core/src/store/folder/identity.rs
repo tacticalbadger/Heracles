@@ -104,15 +104,21 @@ pub(super) fn board_id(connection: &Connection) -> Result<Option<String>> {
     query_optional(connection, "SELECT note_id FROM github_board", [], |row| row.get(0))
 }
 
-/// True if the only note is a notebook named `Notebook`, not counting the
-/// GitHub board.
+/// True if the only note is a notebook named `Notebook` with no stored
+/// document, not counting the GitHub board. A notebook shows the page
+/// editor, so text typed into a new library's first notebook is kept in a
+/// document of its own; any document for it, even an empty one, means the
+/// library is in use. A new library's first notebook has none.
 pub(super) fn never_used(connection: &Connection) -> Result<bool> {
     let board = board_id(connection)?;
-    let mut statement = connection.prepare("SELECT kind, title FROM notes WHERE id IS NOT ?1")?;
+    let mut statement = connection.prepare(
+        "SELECT kind, title, EXISTS (SELECT 1 FROM documents WHERE note_id = notes.id)
+         FROM notes WHERE id IS NOT ?1",
+    )?;
     let notes = statement
-        .query_map([board], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .query_map([board], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(matches!(notes.as_slice(), [(kind, title)] if kind == "notebook" && title == "Notebook"))
+    Ok(matches!(notes.as_slice(), [(kind, title, false)] if kind == "notebook" && title == "Notebook"))
 }
 
 /// The first 8 hex characters of the SHA-256 of the hardware's name.

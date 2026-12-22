@@ -265,6 +265,11 @@ CREATE TABLE mind_maps (
 /// `folder_copies` names the working copies, `folder_meta` holds the
 /// library's id and this working copy's, and `folder_let_go` holds the
 /// hashes of files the working copy has put aside.
+///
+/// It also adds one index, `documents_by_revision`, so that a stamp reads
+/// every document's revision from the index alone. In the table the
+/// revision comes after the content, and reading it there means walking
+/// each long document's overflow pages.
 const V6: &str = r#"
 CREATE TABLE folder_things (
     kind        TEXT NOT NULL CHECK (kind IN ('note', 'column', 'task', 'comment')),
@@ -285,6 +290,7 @@ CREATE TABLE folder_things (
 CREATE TABLE folder_copies (id TEXT PRIMARY KEY, name TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE folder_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE folder_let_go (hash TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE INDEX documents_by_revision ON documents(note_id, revision);
 "#;
 
 /// The schema this build writes: how many migrations it knows.
@@ -377,6 +383,16 @@ mod tests {
         lines
     }
 
+    /// Everything in `tables` after the sixth schema has run, but for the
+    /// index it adds on `documents`, which must be there, once.
+    fn come_forward(connection: &Connection, tables: &[&str]) -> Vec<String> {
+        let mut lines = everything(connection, tables);
+        let index = |line: &String| line.contains("documents_by_revision");
+        assert_eq!(lines.iter().filter(|line| index(line)).count(), 1, "the sixth schema's index on documents");
+        lines.retain(|line| !index(line));
+        lines
+    }
+
     fn count(connection: &Connection, table: &str) -> i64 {
         connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0)).unwrap()
     }
@@ -423,7 +439,7 @@ mod tests {
         let mut connection = Connection::open(&path).unwrap();
         prepare(&mut connection).unwrap();
 
-        assert_eq!(everything(&connection, FIRST), before);
+        assert_eq!(come_forward(&connection, FIRST), before);
         // What the GitHub board needs is there beside it, and empty, and so
         // is what a kept file needs.
         for table in SECOND.iter().chain(THIRD).chain(FOURTH).chain(FIFTH).chain(SIXTH) {
@@ -433,7 +449,7 @@ mod tests {
         drop(connection);
         let mut again = Connection::open(&path).unwrap();
         prepare(&mut again).unwrap();
-        assert_eq!(everything(&again, FIRST), before);
+        assert_eq!(come_forward(&again, FIRST), before);
     }
 
     #[test]
@@ -471,7 +487,7 @@ mod tests {
         let mut connection = Connection::open(&path).unwrap();
         prepare(&mut connection).unwrap();
 
-        assert_eq!(everything(&connection, &both), before);
+        assert_eq!(come_forward(&connection, &both), before);
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
         assert_eq!(version as usize, MIGRATIONS.len());
         // What a kept file, a whiteboard and a mind map need is there beside it, and empty.
@@ -511,7 +527,7 @@ mod tests {
         let mut connection = Connection::open(&path).unwrap();
         prepare(&mut connection).unwrap();
 
-        assert_eq!(everything(&connection, &all), before);
+        assert_eq!(come_forward(&connection, &all), before);
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
         assert_eq!(version as usize, MIGRATIONS.len());
         assert_eq!(count(&connection, "whiteboards"), 0);
@@ -551,7 +567,7 @@ mod tests {
         let mut connection = Connection::open(&path).unwrap();
         prepare(&mut connection).unwrap();
 
-        assert_eq!(everything(&connection, &all), before);
+        assert_eq!(come_forward(&connection, &all), before);
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
         assert_eq!(version as usize, MIGRATIONS.len());
         assert_eq!(count(&connection, "whiteboards"), 1);
@@ -593,7 +609,7 @@ mod tests {
         let mut connection = Connection::open(&path).unwrap();
         prepare(&mut connection).unwrap();
 
-        assert_eq!(everything(&connection, &all), before);
+        assert_eq!(come_forward(&connection, &all), before);
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
         assert_eq!(version, 6);
         assert_eq!(count(&connection, "mind_maps"), 1);

@@ -1,10 +1,15 @@
 //! A library kept in a folder: who is who.
+// Where a database file lives is known on Unix alone, and the tests of it
+// are Unix's alone too.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 mod support;
 
-use heracles_core::{Device, NewNote, NoteKind};
+use heracles_core::store::DATABASE_FILE;
+use heracles_core::{CoreError, Device, NewNote, NoteKind, Store};
 use sha2::{Digest, Sha256};
-use support::folder::{KITCHEN, STUDY, mac, page, raw};
+use std::path::Path;
+use support::folder::{KITCHEN, Mac, STUDY, file_of, mac, page, raw};
 
 fn first_eight_hex(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().take(4).map(|byte| format!("{byte:02x}")).collect()
@@ -74,6 +79,199 @@ fn a_name_is_recorded_once() {
     assert_eq!(name, STUDY);
     let rows: i64 = connection.query_row("SELECT COUNT(*) FROM folder_copies", [], |row| row.get(0)).unwrap();
     assert_eq!(rows, 1);
+}
+
+/// A value of `folder_meta` in the Mac's database, if it is there.
+fn meta(mac: &Mac, key: &str) -> Option<String> {
+    raw(mac).query_row("SELECT value FROM folder_meta WHERE key = ?1", [key], |row| row.get(0)).ok()
+}
+
+/// The ids of the working copies the Mac knows, in order.
+fn copies(mac: &Mac) -> Vec<String> {
+    let connection = raw(mac);
+    let mut statement = connection.prepare("SELECT id FROM folder_copies ORDER BY id").unwrap();
+    statement.query_map([], |row| row.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+}
+
+/// The working copy ids counted for what the note says.
+fn counted_for(mac: &Mac, id: &str) -> Vec<String> {
+    let says: String = raw(mac)
+        .query_row("SELECT says_counts FROM folder_things WHERE id = ?1", [id], |row| row.get(0))
+        .unwrap();
+    let says: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&says).unwrap();
+    says.keys().cloned().collect()
+}
+
+/// Copy a folder and all it holds, as new files.
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// The Mac's data folder, copied whole to a new place and opened there as
+/// a library of its own, by the same Mac.
+fn copied_elsewhere(mac: &Mac) -> Mac {
+    mac.store.checkpoint().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    copy_folder(mac.dir.path(), dir.path());
+    let store = Store::open(dir.path()).unwrap();
+    Mac { dir, store, device: mac.device.clone() }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_data_folder_copied_elsewhere_takes_a_fresh_id_before_it_stamps() {
+    let study = mac(STUDY);
+    let p = page(&study.store, "Garden plan", "Beans by the wall");
+    study.store.folder_begin(study.device.clone()).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+    let original = meta(&study, "copy").unwrap();
+    assert!(meta(&study, "home").is_some(), "the working copy knows which file it lives in");
+
+    let twin = copied_elsewhere(&study);
+    assert_eq!(meta(&twin, "copy").unwrap(), original, "the copy starts with the id it was copied with");
+    twin.store.save_document(&p.id, &paragraph("Beans by the wall, and peas"), None).unwrap();
+    assert!(twin.store.folder_stamp(twin.device.clone()).unwrap());
+
+    let fresh = meta(&twin, "copy").unwrap();
+    assert_ne!(fresh, original, "the copy is a new working copy");
+    assert_eq!(&fresh[..8], &original[..8], "on the same Mac");
+    assert_ne!(meta(&twin, "home"), meta(&study, "home"), "and knows the file it lives in now");
+    let mut counted = counted_for(&twin, &p.id);
+    counted.sort();
+    let mut both = vec![original.clone(), fresh.clone()];
+    both.sort();
+    assert_eq!(counted, both, "the change is counted under the fresh id alone");
+    assert_eq!(copies(&twin), both, "the copy knows both working copies");
+    let name: String =
+        raw(&twin).query_row("SELECT name FROM folder_copies WHERE id = ?1", [&fresh], |row| row.get(0)).unwrap();
+    assert_eq!(name, STUDY);
+
+    // The original is where it was, and keeps its id.
+    study.store.save_document(&p.id, &paragraph("Beans by the wall, and onions"), None).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+    assert_eq!(meta(&study, "copy").unwrap(), original);
+    assert_eq!(copies(&study), vec![original.clone()]);
+    assert_eq!(counted_for(&study, &p.id), vec![original]);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_database_that_stays_where_it_is_keeps_its_id() {
+    let study = mac(STUDY);
+    let p = page(&study.store, "Garden plan", "Beans by the wall");
+    study.store.folder_begin(study.device.clone()).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+    let id = meta(&study, "copy").unwrap();
+    let home = meta(&study, "home");
+    assert!(home.is_some(), "the working copy knows which file it lives in");
+
+    let Mac { dir, store, device } = study;
+    drop(store);
+    let store = Store::open(dir.path()).unwrap();
+    let study = Mac { dir, store, device };
+    study.store.save_document(&p.id, &paragraph("Beans by the wall, and peas"), None).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+
+    assert_eq!(meta(&study, "copy").unwrap(), id);
+    assert_eq!(meta(&study, "home"), home);
+    assert_eq!(copies(&study), vec![id.clone()]);
+    assert_eq!(counted_for(&study, &p.id), vec![id]);
+}
+
+#[test]
+#[cfg(unix)]
+fn the_disks_number_is_not_part_of_where_a_working_copy_lives() {
+    use std::os::unix::fs::MetadataExt;
+    let study = mac(STUDY);
+    study.store.folder_begin(study.device.clone()).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+
+    // A test cannot give the disk another number, so the form of what is
+    // recorded is what shows it: the file's number, and nothing more.
+    let file = std::fs::metadata(study.dir.path().join(DATABASE_FILE)).unwrap();
+    assert_eq!(meta(&study, "home"), Some(file.ino().to_string()));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_library_from_before_this_change_records_its_home_and_keeps_its_id() {
+    let study = mac(STUDY);
+    let p = page(&study.store, "Garden plan", "Beans by the wall");
+    study.store.folder_begin(study.device.clone()).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+    let id = meta(&study, "copy").unwrap();
+    raw(&study).execute("DELETE FROM folder_meta WHERE key = 'home'", []).unwrap();
+    assert_eq!(meta(&study, "home"), None);
+
+    study.store.save_document(&p.id, &paragraph("Beans by the wall, and peas"), None).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+
+    assert_eq!(meta(&study, "copy").unwrap(), id, "the same working copy");
+    assert!(meta(&study, "home").is_some(), "which now knows which file it lives in");
+    assert_eq!(copies(&study), vec![id.clone()]);
+    assert_eq!(counted_for(&study, &p.id), vec![id]);
+}
+
+#[test]
+#[cfg(unix)]
+fn taking_the_fresh_id_is_undone_with_the_write_it_was_in() {
+    let study = mac(STUDY);
+    let shed = study
+        .store
+        .create_note(NewNote { kind: Some(NoteKind::Section), title: Some("Shed".into()), ..NewNote::default() })
+        .unwrap();
+    let tools = study
+        .store
+        .create_note(NewNote {
+            title: Some("Tools".into()),
+            parent_id: Some(shed.id.clone()),
+            content: Some(paragraph("Twine and canes")),
+            ..NewNote::default()
+        })
+        .unwrap();
+    let made = file_of(&study);
+    let original = meta(&study, "copy").unwrap();
+    let home = meta(&study, "home");
+
+    let twin = copied_elsewhere(&study);
+    twin.store.checkpoint().unwrap();
+    let before = std::fs::read(twin.dir.path().join(DATABASE_FILE)).unwrap();
+    // Told to delete the section alone while a page is in it, the join is
+    // refused, and its write is undone: the fresh id it took first with it.
+    let copy = twin.dir.path().join("incoming.heracles");
+    std::fs::copy(&made, &copy).unwrap();
+    let refused =
+        twin.store.folder_join_deleting(copy.to_string_lossy().into_owned(), twin.device.clone(), vec![shed.id.clone()]);
+    assert!(matches!(refused, Err(CoreError::Join(_))), "{refused:?}");
+    assert_eq!(meta(&twin, "copy").unwrap(), original);
+    assert_eq!(meta(&twin, "home"), home);
+    assert_eq!(copies(&twin), vec![original.clone()]);
+    twin.store.checkpoint().unwrap();
+    assert_eq!(std::fs::read(twin.dir.path().join(DATABASE_FILE)).unwrap(), before, "byte for byte");
+    assert!(twin.store.get_note(&tools.id).unwrap().is_some());
+
+    // The next write that stamps takes it, and keeps it.
+    twin.store.folder_stamp(twin.device.clone()).unwrap();
+    let fresh = meta(&twin, "copy").unwrap();
+    assert_ne!(fresh, original);
+    assert_ne!(meta(&twin, "home"), home);
+    assert_eq!(twin.store.folder_copy_id(twin.device.clone()).unwrap(), fresh);
+}
+
+fn paragraph(text: &str) -> String {
+    serde_json::json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": text}]}
+    ]})
+    .to_string()
 }
 
 #[test]

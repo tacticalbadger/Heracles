@@ -10,7 +10,7 @@ use super::apply;
 use super::join::{self, File};
 use crate::error::{CoreError, Result};
 use crate::folder::{Device, JoinReport, UseReport};
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -180,10 +180,22 @@ pub(super) fn safety_copy(
         return Ok(());
     }
     let name = format!("before-folder-{today}.db");
+    let path = store.data_dir().join(BACKUPS).join(&name);
     // A copy made earlier today, by a library since put back, is the
-    // library before the first join of the day, and stays.
-    if !store.data_dir().join(BACKUPS).join(&name).exists() {
-        copy_whole(connection, store.data_dir(), &name)?;
+    // library before the first join of the day, and stays. It may have
+    // been cut short before its folder was whole, so what it names is kept
+    // beside it again: a file kept already is left as it is. A copy that is
+    // not a whole database is no copy, and is made again.
+    match path.exists().then(|| whole_database(&path)) {
+        Some(Some(copy)) => keep_files(&copy, store.data_dir(), &beside(&path))?,
+        Some(None) => {
+            std::fs::remove_file(&path)?;
+            let _ = std::fs::remove_dir_all(beside(&path));
+            copy_whole(connection, store.data_dir(), &name)?;
+        }
+        None => {
+            copy_whole(connection, store.data_dir(), &name)?;
+        }
     }
     set_meta(connection, "safety", today)?;
     prune(&store.data_dir().join(BACKUPS));
@@ -208,6 +220,13 @@ fn copy_whole(connection: &Connection, data_dir: &Path, name: &str) -> Result<Pa
         return Err(error);
     }
     Ok(path)
+}
+
+/// The copy of the database at `path`, opened to be read, if it is whole.
+fn whole_database(path: &Path) -> Option<Connection> {
+    let copy = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let checked: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0)).ok()?;
+    (checked == "ok").then_some(copy)
 }
 
 /// The folder kept beside a copy of the database: its name without `.db`.
@@ -251,24 +270,26 @@ fn keep_files(connection: &Connection, data_dir: &Path, beside: &Path) -> Result
 }
 
 /// Remove all but the newest five safety copies, by name, each with the
-/// folder kept beside it. Nothing else in the folder is touched. A copy
-/// that cannot be removed now is removed another day.
+/// folder kept beside it, and every such folder whose copy is gone. Nothing
+/// else in the folder is touched. A copy or folder that cannot be removed
+/// now is removed another day.
 fn prune(folder: &Path) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
-    let mut copies: Vec<PathBuf> = entries
+    let named: Vec<PathBuf> = entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("before-folder-") && name.ends_with(".db"))
-        })
+        .filter(|path| path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("before-folder-")))
         .collect();
+    let mut copies: Vec<&PathBuf> =
+        named.iter().filter(|path| path.extension().is_some_and(|extension| extension == "db")).collect();
     copies.sort();
     let surplus = copies.len().saturating_sub(SAFETY_COPIES);
     for old in &copies[..surplus] {
-        if std::fs::remove_file(old).is_ok() {
-            let _ = std::fs::remove_dir_all(beside(old));
+        let _ = std::fs::remove_file(old);
+    }
+    for kept in named.iter().filter(|path| path.is_dir()) {
+        if !kept.with_extension("db").exists() {
+            let _ = std::fs::remove_dir_all(kept);
         }
     }
 }

@@ -8,6 +8,9 @@ use super::stamp::stamp;
 use crate::error::{CoreError, Result};
 use crate::folder::{Device, LibraryFile, LibraryFileState};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 /// Make the library file at `path` and return its id.
 ///
@@ -48,18 +51,93 @@ pub(super) fn write(store: &Store, path: &str, device: &Device, now: &str) -> Re
 
 /// Look at the library file at `path`, a private copy that this may change.
 /// Whatever goes wrong, the file is `Unreadable`.
+///
+/// A copy found good is remembered, by its path and its mark, so that a
+/// join of it a moment later need not check it whole again.
 pub(crate) fn inspect(path: &str) -> LibraryFile {
+    let before = mark(path);
+    let file = described(look(path, true));
+    if file.state == LibraryFileState::Good
+        && let Some(before) = before
+        && mark(path) == Some(before)
+    {
+        // The bytes checked are the bytes still there: nothing wrote to the
+        // file while it was being checked.
+        lock(&CHECKED).insert(path.to_string(), before);
+    }
+    file
+}
+
+/// Look at the library file at `path` to join it. A copy this process
+/// found good with `inspect`, and that has not changed since, is not
+/// checked whole again; any other file is checked as `inspect` checks it.
+/// Either way the copy is forgotten.
+pub(super) fn inspect_to_join(path: &str) -> LibraryFile {
+    let remembered = lock(&CHECKED).remove(path);
+    let unchanged = remembered.is_some() && mark(path) == remembered;
+    described(look(path, !unchanged))
+}
+
+/// What a look found, said as the app is told it.
+fn described(found: Result<Option<LibraryFile>>) -> LibraryFile {
     let state = |state| LibraryFile { state, library_id: None, file_id: None, written_by: None, never_used: false };
-    match look(path) {
+    match found {
         Ok(Some(file)) => file,
         Ok(None) => state(LibraryFileState::Newer),
         Err(_) => state(LibraryFileState::Unreadable),
     }
 }
 
+/// The private copies this process has checked whole and found good, by
+/// path, each with its mark as it was checked. A copy is remembered only in
+/// this process, and is forgotten when it is joined.
+static CHECKED: LazyLock<Mutex<HashMap<String, Mark>>> = LazyLock::new(Mutex::default);
+
+/// What tells one state of a file from another without reading it: its
+/// size, when it was last written to the nanosecond, and its number and its
+/// disk's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Mark {
+    size: u64,
+    modified: (i64, i64),
+    number: (u64, u64),
+}
+
+/// The mark of the file at `path`, or `None` if there is none to be had.
+#[cfg(unix)]
+fn mark(path: &str) -> Option<Mark> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(Mark {
+        size: metadata.size(),
+        modified: (metadata.mtime(), metadata.mtime_nsec()),
+        number: (metadata.dev(), metadata.ino()),
+    })
+}
+
+/// Elsewhere a file has no mark, so no copy is remembered, and a join
+/// checks every file whole.
+#[cfg(not(unix))]
+fn mark(_: &str) -> Option<Mark> {
+    None
+}
+
+thread_local! {
+    /// How many times this thread has checked a library file whole.
+    static WHOLE_CHECKS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many times the calling thread has checked a library file whole, for
+/// the core's tests.
+#[doc(hidden)]
+pub fn whole_checks() -> u64 {
+    WHOLE_CHECKS.with(Cell::get)
+}
+
 /// The file as it was found, `None` if it is newer than this build, or an
-/// error for anything that makes it unreadable.
-fn look(path: &str) -> Result<Option<LibraryFile>> {
+/// error for anything that makes it unreadable. `whole` is false only for a
+/// copy found good a moment ago, whose whole-file checks are not run again.
+fn look(path: &str, whole: bool) -> Result<Option<LibraryFile>> {
     // Opened without being made: a file that is not there stays not there.
     let mut connection =
         Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
@@ -77,18 +155,23 @@ fn look(path: &str) -> Result<Option<LibraryFile>> {
         schema::prepare(&mut connection)?;
     }
 
-    let checked: String = connection.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-    if checked != "ok" {
-        return Err(CoreError::invalid("the library file is damaged"));
+    if whole {
+        WHOLE_CHECKS.with(|checks| checks.set(checks.get() + 1));
+        let checked: String = connection.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+        if checked != "ok" {
+            return Err(CoreError::invalid("the library file is damaged"));
+        }
     }
     // A file with no `folder_meta` at all, another program's or an older
     // Heracles database, errors here as well, and is unreadable the same.
     let Some(library) = library_id(&connection)? else {
         return Err(CoreError::invalid("the file is not a library file"));
     };
-    let broken = query_optional(&connection, "PRAGMA foreign_key_check", [], |_| Ok(()))?;
-    if broken.is_some() {
-        return Err(CoreError::invalid("the library file names what it does not hold"));
+    if whole {
+        let broken = query_optional(&connection, "PRAGMA foreign_key_check", [], |_| Ok(()))?;
+        if broken.is_some() {
+            return Err(CoreError::invalid("the library file names what it does not hold"));
+        }
     }
 
     let written_by = query_optional(

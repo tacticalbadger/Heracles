@@ -1233,6 +1233,68 @@ fn the_days_safety_copy_keeps_a_pdf_the_join_then_deletes() {
 }
 
 #[test]
+fn a_days_safety_copy_cut_short_is_made_whole_before_the_join() {
+    let (study, kitchen) = two_macs();
+    const TIMETABLE: &[u8] = b"%PDF-1.4\nwhat stands in for the bus timetable";
+    let (timetable, hash) = pdf(&study, TIMETABLE);
+    settle(&[&study, &kitchen]);
+    a_new_day(&study);
+    page(&kitchen.store, "Seed list", "Runner beans");
+    give(&kitchen, &study);
+    let copy = backups(&study).join(format!("before-folder-{}.db", day(0)));
+    assert!(kept_beside(&copy, "files", &hash).is_file());
+
+    // The copy's folder was cut short, and the day not recorded.
+    std::fs::remove_dir_all(copy.with_extension("")).unwrap();
+    raw(&study).execute("UPDATE folder_meta SET value = ?1 WHERE key = 'safety'", [day(1)]).unwrap();
+    kitchen.store.delete_note(&timetable.id).unwrap();
+    let report = give(&kitchen, &study);
+
+    assert_eq!(report.deleted, 1, "{report:?}");
+    assert!(!study.dir.path().join("files").join(&hash[..2]).join(&hash).exists(), "Study has let the file go");
+    assert_eq!(std::fs::read(kept_beside(&copy, "files", &hash)).unwrap(), TIMETABLE);
+    assert_eq!(safety_copies(&study), vec![format!("before-folder-{}.db", day(0))]);
+}
+
+#[test]
+fn a_days_safety_copy_that_is_not_a_whole_database_is_made_again() {
+    let (study, kitchen) = two_macs();
+    let seeds = page(&study.store, "Seed list", "Runner beans");
+    settle(&[&study, &kitchen]);
+    a_new_day(&kitchen);
+    std::fs::create_dir_all(backups(&kitchen)).unwrap();
+    let copy = backups(&kitchen).join(format!("before-folder-{}.db", day(0)));
+    std::fs::write(&copy, b"the first bytes of a copy cut short").unwrap();
+
+    page(&study.store, "Frost dates", "Mid May");
+    assert_eq!(give(&study, &kitchen).taken, 1);
+
+    let (_dir, kept) = opened(&copy);
+    assert_eq!(text_of(&kept, &seeds.id), "Runner beans", "the copy is the library before the join");
+    assert!(copy.with_extension("").join("files").is_dir());
+}
+
+#[test]
+fn pruning_removes_a_safety_copys_folder_left_behind_without_it() {
+    let (study, kitchen) = two_macs();
+    a_new_day(&kitchen);
+    let kept_file = |name: &str| backups(&kitchen).join(name).join("files").join("ab").join("abcdef");
+    let left = format!("before-folder-{}", day(9));
+    std::fs::create_dir_all(kept_file(&left).parent().unwrap()).unwrap();
+    std::fs::write(kept_file(&left), b"a PDF it kept").unwrap();
+    let set_aside = format!("set-aside-{}-120000", day(30));
+    std::fs::create_dir_all(kept_file(&set_aside).parent().unwrap()).unwrap();
+    std::fs::write(kept_file(&set_aside), b"a PDF it kept").unwrap();
+
+    page(&study.store, "Seed list", "Runner beans");
+    give(&study, &kitchen);
+
+    assert!(!backups(&kitchen).join(&left).exists(), "the folder of a copy that is gone is removed");
+    assert!(backups(&kitchen).join(format!("before-folder-{}", day(0))).is_dir(), "today's is kept");
+    assert_eq!(std::fs::read(kept_file(&set_aside)).unwrap(), b"a PDF it kept", "a set-aside folder is never removed");
+}
+
+#[test]
 fn pruning_the_safety_copies_removes_their_folders_and_leaves_a_set_aside_one() {
     let (study, kitchen) = two_macs();
     a_new_day(&kitchen);

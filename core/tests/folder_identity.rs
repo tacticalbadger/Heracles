@@ -189,6 +189,20 @@ fn a_database_that_stays_where_it_is_keeps_its_id() {
 
 #[test]
 #[cfg(unix)]
+fn the_disks_number_is_not_part_of_where_a_working_copy_lives() {
+    use std::os::unix::fs::MetadataExt;
+    let study = mac(STUDY);
+    study.store.folder_begin(study.device.clone()).unwrap();
+    assert!(study.store.folder_stamp(study.device.clone()).unwrap());
+
+    // A test cannot give the disk another number, so the form of what is
+    // recorded is what shows it: the file's number, and nothing more.
+    let file = std::fs::metadata(study.dir.path().join(DATABASE_FILE)).unwrap();
+    assert_eq!(meta(&study, "home"), Some(file.ino().to_string()));
+}
+
+#[test]
+#[cfg(unix)]
 fn a_library_from_before_this_change_records_its_home_and_keeps_its_id() {
     let study = mac(STUDY);
     let p = page(&study.store, "Garden plan", "Beans by the wall");

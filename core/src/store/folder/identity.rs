@@ -54,16 +54,19 @@ pub(super) fn copy_id(tx: &Connection, device: &Device) -> Result<String> {
     Ok(id)
 }
 
-/// Where the database file is: the number of the disk it is on and its
-/// file number on that disk, as `<disk>:<file>`. `None` for a database
-/// with no file, or one that cannot be looked at just now, and on systems
-/// that have no such numbers: nothing is then recorded or compared.
+/// Where the database file is: its file number on its disk, as text. The
+/// disk's own number is left out: a Mac gives it afresh at start-up, and it
+/// can differ from one boot to the next. A file's number is never given to
+/// another file on the Mac's own file system, so a database put back or
+/// copied is still another file. `None` for a database with no file, or
+/// one that cannot be looked at just now, and on systems that have no such
+/// numbers: nothing is then recorded or compared.
 #[cfg(unix)]
 fn home(connection: &Connection) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let path = connection.path().filter(|path| !path.is_empty())?;
     let metadata = std::fs::metadata(path).ok()?;
-    Some(format!("{}:{}", metadata.dev(), metadata.ino()))
+    Some(metadata.ino().to_string())
 }
 
 #[cfg(not(unix))]

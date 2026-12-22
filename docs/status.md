@@ -1355,9 +1355,10 @@ What was settled while it was built is at the end of the design, under
   Location…** opens the sheet, and the foot of the sidebar shows the
   state when something is wrong. A round that fails, or a choice or an
   answer that comes to nothing, leaves a line in the Mac's log, which
-  Console shows for the Heracles process; no note's title or text is
-  ever written there. The Mac's name and hardware are read only when a
-  folder is in use or being chosen.
+  Console shows for the Heracles process under the category
+  `library-folder`; no note's title or text is ever written there. The
+  Mac's name and hardware are read only when a folder is in use or
+  being chosen.
 - **The editors.** A save of a page, whiteboard or mind map names the
   revision it was made from, and the core keeps a version from the folder
   stored since as a copy beside the note before it saves. A note's title,
@@ -1382,8 +1383,8 @@ What was settled while it was built is at the end of the design, under
   own. A file put where none was expected never replaces one that came
   first, where the disk can make a link.
 
-Tests: the core has 915 tests in all (`cargo test`), the library
-folder's in `core/tests/folder_*.rs`. The app has 1,531 (`swift test`,
+Tests: the core has 926 tests in all (`cargo test`), the library
+folder's in `core/tests/folder_*.rs`. The app has 1,542 (`swift test`,
 with 9 more for the bindings), the library folder's in the
 `LibraryFolder…Tests` suites, `FolderCheckTests` and `FieldTextTests`.
 Two real copies of the app on one ordinary folder
@@ -1513,7 +1514,9 @@ found:
   - the timing tests' own checking slowed the whole suite.
 
 Each was fixed in a last round, and that round's fixes were then read
-again by one reviewer.
+again by one reviewer: read, with no scenarios run. The reviewers' own
+scenarios, the random histories among them, were run once more against
+the core's fixes before that, and all passed.
 
 **Measured** in a release build, on a library of 2,000 pages of about
 2 KB each in 20 sections, and 10 lists of 20 tasks, by

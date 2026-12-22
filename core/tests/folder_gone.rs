@@ -471,6 +471,39 @@ fn a_delete_seen_by_a_third_mac_stays_a_delete() {
 }
 
 #[test]
+fn a_thing_brought_back_does_not_make_this_mac_think_it_went_back() {
+    let (study, kitchen) = two_macs();
+    let loft = mac(LOFT);
+    adopt(&study, &loft);
+    settle(&[&study, &kitchen, &loft]);
+    let shed = note(&study.store, NoteKind::Section, "Shed", None);
+    let garden = page(&study.store, "Garden plan", "Beans by the wall");
+    settle(&[&study, &kitchen, &loft]);
+
+    // Study moves the page and Loft sees the move; then Study deletes it,
+    // while Kitchen, which never saw the move, changes it.
+    study.store.move_note(&garden.id, Some(&shed.id), None).unwrap();
+    give(&study, &loft);
+    study.store.delete_note(&garden.id).unwrap();
+    kitchen.store.save_document(&garden.id, &paragraph("Peas by the wall"), None).unwrap();
+    give(&kitchen, &study);
+    assert_eq!(text_of(&study.store, &garden.id), "Peas by the wall");
+
+    // Loft's file has Study's move: Study has not gone back for that.
+    let before = copy_id(&study);
+    give(&loft, &study);
+    assert_eq!(copy_id(&study), before, "no new working copy");
+
+    settle(&[&study, &kitchen, &loft]);
+    for mac in [&study, &kitchen, &loft] {
+        assert_eq!(text_of(&mac.store, &garden.id), "Peas by the wall", "{}", mac.device.name);
+    }
+    same(&study, &kitchen);
+    same(&study, &loft);
+    assert_eq!(copy_id(&study), before);
+}
+
+#[test]
 fn a_deleted_thing_is_not_brought_back_by_an_old_file() {
     let (study, kitchen) = two_macs();
     let garden = page(&study.store, "Garden plan", "Beans by the wall");

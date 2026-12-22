@@ -331,7 +331,14 @@ fn record(tx: &Connection, decision: &Decision, theirs: &Row, mine: Option<&Row>
     let (kind, id) = (decision.kind.as_str(), &decision.id);
     if !decision.here {
         // A thing brought back against this Mac's own mark replaces the
-        // mark, and all this Mac recorded with it.
+        // mark. Where it sits keeps the greater of the two counts: a move
+        // this Mac made before it deleted the thing stays counted, and a
+        // later file that has seen the move is not taken for one that has
+        // seen changes this Mac has lost.
+        let sits = match mine {
+            Some(mark) => mark.sits.counts.greater(&theirs.sits.counts).to_json(),
+            None => theirs.sits.written.clone(),
+        };
         tx.execute(
             "INSERT OR REPLACE INTO folder_things (kind, id, gone, says_counts, says_hash, says_at,
                                                    sits_counts, sits_hash, sits_at)
@@ -342,7 +349,7 @@ fn record(tx: &Connection, decision: &Decision, theirs: &Row, mine: Option<&Row>
                 theirs.says.written,
                 theirs.says.hash,
                 theirs.says.at,
-                theirs.sits.written,
+                sits,
                 theirs.sits.hash,
                 theirs.sits.at
             ],

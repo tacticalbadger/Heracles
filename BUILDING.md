@@ -128,7 +128,9 @@ third start, on the second's library with no folder, finds the page it
 made as it quit and checks that database too. It prints
 `FOLDER CHECK PASSED` and exits 0; on a failure it prints what each copy said and
 exits 1. The work folder is `build/folder-check/`, or one named as the
-argument, which must be inside `build/`. A run that passes removes it
+argument, which must be `build/folder-check` or a folder inside it. With
+`FOLDER_CHECK_JUDGE_ONLY=1` the script only says which work folder it
+would use, and starts nothing. A run that passes removes it
 (`KEEP=1` keeps it), one that fails keeps it for reading, and either way
 what the copy kept under its own identifier in `~/Library` is removed.
 Neither copy takes the keyboard, and the app refuses `--folder-check`
@@ -158,6 +160,9 @@ what the app does, run it built for release:
 swift test -c release -Xswiftc -enable-testing --package-path macos --filter EditorTableLimitTests
 ```
 
+The limit is `PAGE_CELLS` in `core/src/doc/table.rs`. The sentence a page
+shows when a sheet is cut is made from it.
+
 `WhiteboardLimitTests` does it for a whiteboard of 200 cards, 50 arrows
 and 500 strokes: how long it takes to open, to save, to follow a dragged
 card and to answer a key in a card.
@@ -177,8 +182,12 @@ library file, is `core/tests/folder_size.rs`, which is ignored by a plain
 cargo test --release --test folder_size -- --ignored --nocapture
 ```
 
-The limit is `PAGE_CELLS` in `core/src/doc/table.rs`. The sentence a page
-shows when a sheet is cut is made from it.
+The app's half runs only with `HERACLES_MEASURE=1`; in the ordinary suite
+it is skipped:
+
+```bash
+HERACLES_MEASURE=1 swift test -c release -Xswiftc -enable-testing --package-path macos --filter LibraryFolderLimitTests
+```
 
 Two more checks belong to releases and are described under
 [Releasing](#releasing): `macos/test-release-scripts.sh`

@@ -98,8 +98,8 @@ kept, and has **Choose Folder…**. With a folder chosen it also shows the
 state (below), **Show in Finder**, and **Stop Using This Folder**.
 
 What happens on choosing depends on what the folder holds. A library has
-**never been used** when it holds one notebook named "Notebook" and
-nothing else (the GitHub board aside).
+**never been used** when it holds one notebook named "Notebook", with
+nothing typed in it, and nothing else (the GitHub board aside).
 
 | The folder | What Heracles does |
 |---|---|
@@ -391,9 +391,10 @@ itself:
   first column.
 - Siblings left sharing a position are given positions of their own, for
   notes, columns and tasks, moving as few as it can: in order of
-  position, then title, then id, each takes the greater of its own
-  position and one more than the last given. Gaps stay, and only what
-  shares a place or is pushed by one moves.
+  position, then a kept-twice copy no working copy has moved last among
+  those at its position, then title, then id, each takes the greater of
+  its own position and one more than the last given. Gaps stay, and only
+  what shares a place or is pushed by one moves.
   A kept-twice copy that no working copy has moved is the one exception
   to "a change this Mac makes": it is recorded in its new place with its
   fixed counts, so a delete of it made elsewhere still holds.
@@ -462,7 +463,8 @@ library file with another id is never joined except as the table in
   libraries hold keeps its document's revisions going on from where they
   were here. This Mac's GitHub board is kept as it is, and put in the
   first notebook of the library that was taken, one not in the Trash
-  before one that is.
+  before one that is and one not archived before one that is, and after
+  the join moved to the first notebook the sidebar shows.
 - Either way the windows follow through the change feed. Nothing is
   restarted.
 - A stray library file in the folder that carries the id this Mac had
@@ -626,8 +628,9 @@ a new id and a new folder, so that the other Macs are asked, and answer
 ## The library's format
 
 A sixth schema. It adds tables and alters none: the counts, hashes, times
-and gone marks; the names of the working copies; and the library's and
-this working copy's ids, and the number of the file it lives in. It
+and gone marks; the names of the working copies; the library's and
+this working copy's ids, and the number of the file it lives in; and
+the PDFs this Mac has let go. It
 also adds one index, on a document's note and revision, so that a stamp
 reads revisions without reading documents. A
 library this version has opened is refused by 0.7.0 and everything
@@ -833,6 +836,8 @@ into line with them. The record of the build has the reason for each.
   from the library's id is itself to be deleted, it stays.
 - The GitHub board is never left in a notebook in the Trash: after a
   join, this Mac moves it to the first notebook the sidebar shows.
+  Wherever it is given a new home, a notebook not in the Trash comes
+  before one that is, and one not archived before one that is.
 - Renumbering moves as little as it can: gaps stay, and only what shares
   a place or is pushed by one moves. What it moves is still this Mac's
   change, so a place given here outranks a delete or a trashing made on
@@ -858,6 +863,13 @@ into line with them. The record of the build has the reason for each.
 - "Never used" is checked again at the last moment before **Use That
   Library** is carried out for a Mac that has never been used. If a note
   was made meanwhile, the question is asked instead.
+- "Never used" also means nothing was typed into the one notebook: it has
+  no stored document, not even an empty one. A notebook shows the page
+  editor, so a first note typed on a new Mac lives in that notebook's own
+  document, and choosing the shared folder must not replace it unasked.
+  An answer of **Add This Mac's Notes to It** is always carried out as
+  adding, even when the table, applied again, would now take the
+  folder's library.
 - **Stop Using This Folder** also stops a round that is under way: it
   joins, writes, carries and moves nothing more.
 - An answer that fails leaves the question waiting, and says so. With no
@@ -952,4 +964,5 @@ into line with them. The record of the build has the reason for each.
   just found good, by its size, time and file number. Every check of
   each thing in it still runs.
 - A round still stamps three times: once by itself, and twice in the
-  join, at its start and its end.
+  join, at its start and its end; and once more after a round that
+  joined, off the main thread.

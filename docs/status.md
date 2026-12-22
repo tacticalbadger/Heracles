@@ -1345,7 +1345,7 @@ What was settled while it was built is at the end of the design, under
   join leaves, keeps both versions of what was changed on both Macs,
   handles another library, makes the safety copies, and carries pictures
   and PDFs both ways. Nothing of the Mac is in it, and it was checked to
-  compile for Windows.
+  compile for Windows (the gnu target).
 - **The app** (`macos/Sources/HeraclesApp/LibraryFolder/`) keeps the
   choice as a bookmark with the path beside it, applies the choosing
   table, and runs rounds (look, take in, write, carry): 5 seconds after a
@@ -1353,7 +1353,11 @@ What was settled while it was built is at the end of the design, under
   Mac goes away or comes back, and once more on quitting, for 10 seconds
   at most. Only the join runs on the main thread. **File ▸ Library
   Location…** opens the sheet, and the foot of the sidebar shows the
-  state when something is wrong.
+  state when something is wrong. A round that fails, or a choice or an
+  answer that comes to nothing, leaves a line in the Mac's log, which
+  Console shows for the Heracles process; no note's title or text is
+  ever written there. The Mac's name and hardware are read only when a
+  folder is in use or being chosen.
 - **The editors.** A save of a page, whiteboard or mind map names the
   revision it was made from, and the core keeps a version from the folder
   stored since as a copy beside the note before it saves. A note's title,
@@ -1376,15 +1380,15 @@ What was settled while it was built is at the end of the design, under
   join ended still starts a round. Two copies writing the folder's file
   at the same moment no longer leave one taking the other's file for its
   own. A file put where none was expected never replaces one that came
-  first.
+  first, where the disk can make a link.
 
-Tests: the core has
-915 tests in all (`cargo test`), the library folder's in
-`core/tests/folder_*.rs`. The app has
-1,531 (`swift test`, with 9 more for the bindings), the library folder's in the `LibraryFolder…Tests` suites
-and `FieldTextTests`. Two real copies of the app on one ordinary folder
-(`macos/folder-check.sh`):
-it passed, each of its seven steps in under 8 seconds.
+Tests: the core has 915 tests in all (`cargo test`), the library
+folder's in `core/tests/folder_*.rs`. The app has 1,531 (`swift test`,
+with 9 more for the bindings), the library folder's in the
+`LibraryFolder…Tests` suites, `FolderCheckTests` and `FieldTextTests`.
+Two real copies of the app on one ordinary folder
+(`macos/folder-check.sh`): it passed, each of its seven steps in under 8
+seconds.
 
 **How the joining was checked.** A test that makes changes of every kind
 on three libraries and passes library files between them in random
@@ -1399,11 +1403,13 @@ tries the joining by hand. What stands in its place:
 - The joining (deletes, kept twice, adding to a library, Use That
   Library, the safety copy) was reviewed once as a whole, and its fixes
   checked again. "Putting things right" was reviewed, and its fixes
-  checked again twice. Each time the reviewer wrote and ran scenarios of
-  its own in a scratch copy. In the first review the ordinary delete,
+  checked again twice. Each time but the last the reviewer wrote and ran
+  scenarios of its own in a scratch copy; the last check of "putting
+  things right" was a reading. In the first review the ordinary delete,
   kept-twice and later-wins rules held in every one. What they found,
   each fixed with a test made from the scenario that showed it, and each
-  fix checked again:
+  fix checked again, except the same-day safety copy's (the last below),
+  which only the final review read:
   - A working copy put back from a backup that wrote its file before it
     next took one in lost what was typed after the restore, on every
     Mac. It is now kept.
@@ -1438,10 +1444,11 @@ tries the joining by hand. What stands in its place:
   stopped. A copy no one has moved now keeps its fixed counts in its new
   place, and the test that caught it passes unchanged.
 - One reviewer, of its own accord, wrote a rough random check of three
-  Macs that compares every table after they settle. By the last round
-  875 random histories had ended the same, with nothing hidden or lost.
-  That check was scratch, in a review folder, and is not in the
+  Macs that compares every table that travels after they settle. By the
+  last round 875 random histories had ended the same, with nothing
+  hidden. That check is scratch, in a review folder outside the
   repository: the owner dropped that test and tries the joining by hand.
+  It can be put in the repository if the owner wants it.
 - The app's side was reviewed the same way, and its fixes checked again:
   a folder that could not be looked at was still used; this Mac's notes
   could be replaced after a page was made during the choice; **Stop
@@ -1450,6 +1457,63 @@ tries the joining by hand. What stands in its place:
   question could trap the person; a late picture showed only in a page;
   a failed save could take a revision its editor never showed. Each is
   fixed (see the choices below).
+
+**The final review.** Three reviewers then read the whole branch: one
+the core, one the app and its scripts, one the documents. The core's
+reviewer ran again, in a scratch copy, the 875 random three-Mac
+histories from before, and 240 new ones that add restores from a
+backup, a data folder copied to make a second one, and a Mac that
+answers **Add This Mac's Notes to It** or **Use That Library**. In the
+new ones every text typed that nobody knowingly wrote over or deleted
+was still in a document at the end. All of them held. What the review
+found:
+
+- One serious fault. A first note typed into the starting notebook of a
+  new Mac was not counted as use, so choosing the shared folder could
+  replace it with the folder's library, unasked. It now counts (below).
+- Smaller ones, in the core:
+  - the GitHub board could be given a new home in an archived notebook;
+  - a thing that stayed against a delete took the time of the join, so
+    an older change to a small field could win over a newer one;
+  - sending files held the library while it removed files from the
+    folder;
+  - an empty same-day safety copy passed as whole, and a copy that
+    failed part-way left its file behind;
+  - another program's database was taken for a library from a newer
+    version;
+  - the name of a PDF's file, read from a library file, was not checked
+    as a picture's is;
+  - a library opened by an earlier build of this branch could lack the
+    sixth schema's index;
+  - some comments in the code were no longer true.
+- Smaller ones, in the app and its scripts:
+  - nothing was written to the log when a round failed;
+  - following the folder's bookmark could try to mount a disk or show a
+    system dialog;
+  - the iCloud hidden versions marked resolved were whatever was there
+    at that moment, not the ones joined;
+  - a change that does not travel, such as the GitHub board refreshing,
+    wrote and uploaded the library file again;
+  - the sheet said the library was kept on this Mac only while a chosen
+    folder was first looked at;
+  - a file found unreadable before sleep could be set aside at once
+    after waking;
+  - work already queued could go on after quitting gave up on the last
+    round;
+  - the Mac's name and hardware were read at every launch, on the main
+    thread, folder or not;
+  - `HERACLES_DEVICE` was honoured outside a trial;
+  - a second choice could start while one was running;
+  - writing this Mac's library over a never-used one could keep, as
+    seen, a mark of a file it had not put;
+  - the trial copies of `window-check.sh` and `update-rehearsal.sh`
+    could inherit a library folder;
+  - the line at the foot of the sidebar did not say what clicking it
+    does;
+  - the timing tests' own checking slowed the whole suite.
+
+Each was fixed in a last round, and that round's fixes were then read
+again by one reviewer.
 
 **Measured** in a release build, on a library of 2,000 pages of about
 2 KB each in 20 sections, and 10 lists of 20 tasks, by
@@ -1461,19 +1525,18 @@ are in `BUILDING.md`):
 | Take in a library file in which 20 of the 2,000 pages changed (stamp and join) | 42 to 43 ms in three runs on a busy machine; 39 ms on a quiet one | 50 ms |
 | Write the library file | 38 to 46 ms in three runs on a busy machine; 32 ms on a quiet one | 250 ms |
 | The main thread held by a round with nothing to do | under 2 ms (the timer that measures it cannot see below about 1 ms) | 20 ms |
-| The library file | 17.7 MB, of which the search index is about 7 MB | none |
+| The library file | about 17.8 MB, of which the search index is about 7 MB | none |
 
 The two core figures are the best of five in each of three runs, made
-while the machine was busy with other builds, so a quiet machine may do
-better; the margin under 50 ms is 7 to 8 ms. The first measurement of
+while the machine was busy with other builds; on a quiet machine it was
+39 ms. The margin under 50 ms is 7 to 11 ms. The first measurement of
 taking in 20 changed pages was about 91 ms, against 50. Most of it was
 three stamps, each reading every document's revision past its 2 KB of
 content, and the join checking whole a private copy the look had just
 checked. The sixth schema gained one index,
 `documents(note_id, revision)`, so that a stamp reads revisions alone,
-and the join no
-longer checks whole a private copy this process checked a moment ago.
-Every check of each thing in it still runs.
+and the join no longer checks whole a private copy this process checked
+a moment ago. Every check of each thing in it still runs.
 
 **The calls that are the owner's to overturn.** The design's list:
 
@@ -1482,6 +1545,7 @@ Every check of each thing in it still runs.
    change.
 2. A delete is undone by any change the deleting Mac had not seen, a move
    included, and by anything put or changed inside what was deleted.
+   Only what changed comes back, with what holds it.
 3. The GitHub board does not travel, and its last-seen issues are in the
    library file.
 4. Conflict copies the service makes are joined and moved to the Trash.
@@ -1498,13 +1562,15 @@ Every check of each thing in it still runs.
 
 And made while it was built:
 
-- Four sentences of the sheet that the design did not give: "That folder
+- Among the sentences the design did not give, four that say what went
+  wrong, or what is under way: "That folder
   can't be reached. Nothing was changed."; "That couldn't be done. The
   folder was left as it was."; "This is a trial run. It uses only the
   folder it was started with."; "Looking at the folder…".
 - With no folder, the sheet says "The library is kept on this Mac only."
-  For a folder that holds another library, the foot of the sidebar says
-  "This folder already holds a Heracles library."
+  With a folder chosen, it says "Looking at the folder…" until the first
+  round has spoken. For a folder that holds another library, the foot
+  of the sidebar says "This folder already holds a Heracles library."
 - A folder in the Trash is not followed: it is treated as a folder that
   cannot be reached.
 - A file Heracles set aside as unreadable is never read again.
@@ -1527,6 +1593,10 @@ And made while it was built:
 - A folder that cannot be looked at when it is chosen is not used, and
   the folder in use before carries on, owed this Mac's changes. So is
   every choice or answer that comes to nothing.
+- A library is never used only while its first notebook has nothing
+  typed in it: a first note typed there counts as use, so choosing the
+  shared folder asks instead of replacing it. An answer of **Add This
+  Mac's Notes to It** is always carried out as adding.
 - "Never used" is checked again at the last moment before this Mac's
   notes are replaced. **Stop Using This Folder** ends a round under way.
   A failed answer leaves the question waiting and says so.
@@ -1536,10 +1606,13 @@ And made while it was built:
 - A trial run uses only the folder `HERACLES_LIBRARY_FOLDER` names,
   applies the choosing table to it at launch, and can choose no other.
 - A change a service's conflict copy brought in makes this Mac write the
-  folder's file again. Stray files an answer joined go to the Trash only
-  once the folder's file holds them.
+  folder's file again. A change that does not travel, such as the GitHub
+  board refreshing, does not: the file is written only when the folder
+  is owed something or holds no file. Stray files an answer joined go
+  to the Trash only once the folder's file holds them.
 - iCloud's hidden versions are marked resolved only when every one of
-  them was joined. Otherwise none is.
+  them was joined. Otherwise none is. Only the versions joined are
+  marked: one delivered after the round looked waits for the next.
 - After a restore into the same file, which only the join notices, where
   a Mac cannot tell its own older text from a newer one, it keeps both.
 - The time a note was made becomes the earlier of the two Macs'.
@@ -1567,7 +1640,7 @@ And made while it was built:
   is placed by a link that refuses a file already there, and that
   refusal is tested, but not the race itself.
 - Random orders of exchange between three Macs, other than the
-  reviewer's scratch check (above).
+  reviewers' scratch checks (above).
 - The steps for going back to a safety copy by hand (below). They were
   written and not tried.
 - A hard link made in a real OneDrive or iCloud Drive folder, which is
@@ -1580,8 +1653,10 @@ And made while it was built:
   inside that archived notebook, and the sidebar does not show what an
   archived notebook holds until it is un-archived. Nothing empties an
   archive, so nothing is lost.
+- Outside a join, Empty Trash and a new note with no place chosen can
+  still use an archived notebook as their home.
 - The library file is written and uploaded whole after each pause in
-  typing. For 2,000 pages of about 2 KB it is about 17.7 MB, and the
+  typing. For 2,000 pages of about 2 KB it is about 17.8 MB, and the
   search index is about 7 MB of that. Leaving the index out of the file
   was not done.
 - A PDF can be lost if one Mac deletes its note for good in the minutes
@@ -1626,14 +1701,24 @@ And made while it was built:
   wait for the next minute's tick.
 - Each **Use That Library** that fails after its copy was made leaves a
   set-aside copy, which is never removed.
+- When a page, whiteboard or mind map is left, a save that fails at that
+  moment is dropped without a word. This is older than the library
+  folder.
+- If this Mac's own stored text of a page cannot be read, every join in
+  which that page was also changed on another Mac fails.
+- A kept-twice copy that putting things right moves out of the Trash, or
+  out of a loop of notes, counts as moved by this Mac, so a delete of it
+  made on another Mac may not hold.
 
 **Trying it by hand.** Start the second Mac's data empty, and point it at
 the folder: a library never used takes the folder's without a question.
-Never copy the data folder to make the second Mac (a copy now takes a
-fresh identity anyway, but there is no need). Try it first on throwaway
-notes, with a trial data folder and a trial library folder on each Mac
-(`HERACLES_DATA_DIR` and `HERACLES_LIBRARY_FOLDER`, as `BUILDING.md`
-shows), before the real library. Day to day nothing should show: the line at the foot of the
+Type nothing into it before it is pointed there: a first note typed in
+its notebook counts as use, and Heracles will ask. Never copy the data
+folder to make the second Mac (a copy now takes a fresh identity anyway,
+but there is no need). Try it first on throwaway notes, with a trial
+data folder and a trial library folder on each Mac (`HERACLES_DATA_DIR`
+and `HERACLES_LIBRARY_FOLDER`, as `BUILDING.md` shows), before the real
+library. Day to day nothing should show: the line at the foot of the
 sidebar appears only when something is wrong. A page changed on both
 Macs before either saw the other's change shows as two notes, one titled
 `… (from <Mac's name>)`. A page deleted on one Mac may come back, as

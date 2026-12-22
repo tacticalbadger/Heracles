@@ -35,10 +35,11 @@ second Mac.
   and a library that has never been used gives way without a question.
   Two libraries that both have notes make Heracles ask: **Add This Mac's
   Notes to It** (the default), **Use That Library** or **Cancel**.
-- **Nothing typed is lost.** A page, whiteboard or mind map, or a task's
-  title or notes, changed on both Macs is kept twice: the later version
-  in the note, the earlier beside it, titled with the Mac it came from.
-  Anything else changed on both goes to the later change. A delete
+- **Pages changed on both Macs are kept twice.** A page, whiteboard or
+  mind map, or a task's title or notes, changed on both Macs is kept
+  twice: the later version in the note, the earlier beside it, titled
+  with the Mac it came from. Anything else changed on both goes to the
+  later change. A delete
   reaches another Mac only if the Mac that deleted had seen everything
   done to that thing there. So a page deleted or put in the Trash on one
   Mac can come back if the other added or reordered pages in the same
@@ -47,15 +48,17 @@ second Mac.
   one,** notices that it is in another file and becomes a new working
   copy before it counts anything. What it then changes is kept beside
   what the other Macs hold, and what it did not change catches up.
-- **A page that arrives from another Mac is never hidden.** There is
-  always a notebook the sidebar shows to put it in, and the GitHub board
-  too: with every notebook in the Trash or archived, one titled
-  `Notebook` is made, or brought back out.
+- **A page that arrives from another Mac always has a place in the
+  sidebar.** With every notebook in the Trash or archived, one titled
+  `Notebook` is made, or brought back out, and the GitHub board goes
+  there too. A page added to a notebook the other Mac archived stays
+  inside it.
 - **A picture that arrives after its note** shows by itself, in a page,
   on a whiteboard and in a mind map.
 - **One line of state** in the sheet, and at the foot of the sidebar when
-  something is wrong: the folder cannot be reached, its library was
-  written by a newer version, cannot be read, or could not be taken in.
+  something is wrong: the folder cannot be reached, holds another
+  library, or its library was written by a newer version, cannot be
+  read, or could not be taken in.
 - **A copy kept for safety.** Before the first change taken in from the
   folder each day, the library is copied into `backups/`, with its
   pictures and PDFs beside it. The newest five are kept. A copy found
@@ -70,7 +73,7 @@ second Mac.
 
 ### Changed
 
-- **The library's format moves forward again**, to a sixth schema, which
+- **The library's format moves forward**, to a sixth schema, which
   adds four tables for the folder and one index, and alters nothing that
   was there. A library this version has opened is refused by 0.7.0 and
   every version before it, which say it was written by a newer version.

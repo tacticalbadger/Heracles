@@ -5,11 +5,15 @@ All notable changes to Heracles are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.8.0] - 2026-12-21
 
 A library folder: the library kept in a folder you choose, in OneDrive,
 in iCloud Drive or anywhere on the Mac, and shared by every Mac pointed
-at it.
+at it. Build 14.
+
+It arrives in the app: **Heracles ▸ Check for Updates…** in 0.4.0 and
+later finds it. To install it by hand, get `Heracles-0.8.0-mac.dmg` from
+the [release page](https://github.com/tacticalbadger/Heracles/releases/tag/v0.8.0).
 
 **The library's format moves forward.** The first time this version opens
 a library it adds what the folder needs. Nothing that was in it is
@@ -32,7 +36,8 @@ second Mac.
   waits on the folder, and goes on working when it cannot be reached.
 - **What is in the folder is chosen with care.** An empty folder gets the
   library, a folder of other things gets a `Heracles` folder inside it,
-  and a library that has never been used gives way without a question.
+  and a library that has never been used, with nothing typed in it,
+  gives way without a question.
   Two libraries that both have notes make Heracles ask: **Add This Mac's
   Notes to It** (the default), **Use That Library** or **Cancel**.
 - **Pages changed on both Macs are kept twice.** A page, whiteboard or
@@ -739,6 +744,8 @@ The original app, built on web technology: a local-first, hierarchical
 notebook with a block editor, split panes and kanban boards. It is no
 longer in this repository. The native app replaced it from 0.2.1 on.
 
+[0.8.0]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.8.0
+[0.7.0]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.7.0
 [0.6.0]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.6.0
 [0.5.4]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.4
 [0.5.3]: https://github.com/tacticalbadger/Heracles/releases/tag/v0.5.3

@@ -522,7 +522,9 @@ fn a_page_with_no_document_in_the_file_keeps_an_empty_one_here() {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .unwrap();
-    assert_eq!(kept, (Some(before + 1), Some(before + 1), Some(copy_id(&study))));
+    // The empty document is not one taken from the folder: what is recorded
+    // of the document last taken, Study's first, is left as it was.
+    assert_eq!(kept, (Some(before + 1), Some(before), Some(copy_id(&study))));
     // The empty document is a change of Kitchen's own, which the file lacks.
     assert!(report.ahead, "{report:?}");
 

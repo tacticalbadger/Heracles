@@ -1317,6 +1317,27 @@ fn a_days_safety_copy_that_is_not_a_database_at_all_is_set_aside_and_made_again(
 }
 
 #[test]
+fn a_days_safety_copy_that_is_an_empty_file_is_set_aside_and_made_again() {
+    let (study, kitchen) = two_macs();
+    let seeds = page(&study.store, "Seed list", "Runner beans");
+    settle(&[&study, &kitchen]);
+    a_new_day(&kitchen);
+    std::fs::create_dir_all(backups(&kitchen)).unwrap();
+    // A copy cut off before its first page reached the disk.
+    let copy = backups(&kitchen).join(format!("before-folder-{}.db", day(0)));
+    std::fs::write(&copy, b"").unwrap();
+
+    page(&study.store, "Frost dates", "Mid May");
+    assert_eq!(give(&study, &kitchen).taken, 1);
+
+    let (_dir, kept) = opened(&copy);
+    assert_eq!(text_of(&kept, &seeds.id), "Runner beans", "the copy is the library before the join");
+    assert!(copy.with_extension("").join("files").is_dir());
+    let aside = backups(&kitchen).join(format!("before-folder-{}.db.incomplete", day(0)));
+    assert_eq!(std::fs::read(aside).unwrap(), b"");
+}
+
+#[test]
 #[cfg(unix)]
 fn a_days_safety_copy_that_cannot_be_read_stops_the_join_and_stays() {
     use std::os::unix::fs::PermissionsExt;

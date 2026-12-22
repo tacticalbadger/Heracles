@@ -214,7 +214,15 @@ fn copy_whole(connection: &Connection, data_dir: &Path, name: &str) -> Result<Pa
     let folder = data_dir.join(BACKUPS);
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(name);
-    connection.execute("VACUUM INTO ?1", [path.to_string_lossy().into_owned()])?;
+    // A copy that fails part way, as on a full disk, leaves nothing of
+    // itself; a file that was there before is not its to remove.
+    let there_before = path.symlink_metadata().is_ok();
+    if let Err(error) = connection.execute("VACUUM INTO ?1", [path.to_string_lossy().into_owned()]) {
+        if !there_before {
+            let _ = std::fs::remove_file(&path);
+        }
+        return Err(error.into());
+    }
     let beside = beside(&path);
     if let Err(error) = keep_files(connection, data_dir, &beside) {
         let _ = std::fs::remove_file(&path);
@@ -226,16 +234,26 @@ fn copy_whole(connection: &Connection, data_dir: &Path, name: &str) -> Result<Pa
 
 /// The copy of the database at `path`, opened to be read, if it is whole;
 /// `None` if it is found for certain not to be: not a database, damaged,
-/// or failing its quick check. Any other failure is returned. It is opened
-/// as a file that cannot change, so that nothing is made beside it.
+/// failing its quick check, or without the tables a library has (an empty
+/// file passes the check, and holds none). Any other failure is returned.
+/// It is opened as a file that cannot change, so that nothing is made
+/// beside it.
 fn whole_database(path: &Path) -> Result<Option<Connection>> {
     let checked = Connection::open_with_flags(
         unchanging(path),
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .and_then(|copy| copy.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)).map(|answer| (copy, answer)));
+    .and_then(|copy| {
+        let answer = copy.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))?;
+        let tables: i64 = copy.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('notes', 'folder_meta')",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok((copy, answer == "ok" && tables == 2))
+    });
     match checked {
-        Ok((copy, answer)) => Ok((answer == "ok").then_some(copy)),
+        Ok((copy, whole)) => Ok(whole.then_some(copy)),
         Err(rusqlite::Error::SqliteFailure(failure, _))
             if matches!(failure.code, ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) =>
         {

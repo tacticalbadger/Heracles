@@ -196,7 +196,10 @@ launch() {
   local feed=()
   [[ -n "$2" ]] && feed=(--updater-feed "$BASE/$(basename "$2")/appcast.xml")
   : > "$3"
-  open -g -n "$1/Heracles.app" --stderr "$3" \
+  # A library folder or a device named in the caller's shell is not handed
+  # on: each copy keeps its library in its own data folder alone.
+  env -u HERACLES_LIBRARY_FOLDER -u HERACLES_DEVICE \
+    open -g -n "$1/Heracles.app" --stderr "$3" \
     --env HERACLES_DATA_DIR="$WORK/library" \
     --args ${feed[@]+"${feed[@]}"} --demo-update \
     -SUEnableAutomaticChecks YES -SUAutomaticallyUpdate YES

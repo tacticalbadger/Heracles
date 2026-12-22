@@ -13,6 +13,8 @@
 #                           not to be had
 #   folder-check.sh         takes no work folder but build/folder-check
 #                           or a folder below it
+#   window-check.sh and     start their copies with no library folder
+#   update-rehearsal.sh     or device from the caller's shell
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -171,6 +173,20 @@ rm -rf "$STANDIN"
 expect "a folder below build/folder-check is accepted" 0 env FOLDER_CHECK_JUDGE_ONLY=1 macos/folder-check.sh build/folder-check/again
 said "and it is that folder" "build/folder-check/again."
 expect "build/folder-check itself is accepted" 0 env FOLDER_CHECK_JUDGE_ONLY=1 macos/folder-check.sh build/folder-check
+
+echo "== window-check.sh and update-rehearsal.sh"
+# Since the library folder, a copy started with HERACLES_LIBRARY_FOLDER set
+# uses that folder at launch. The two other scripts that start copies clear
+# it, and HERACLES_DEVICE, as folder-check.sh does. Read from the scripts:
+# running them needs a built app.
+for SCRIPT in macos/window-check.sh macos/update-rehearsal.sh; do
+    if grep -q -F -- "env -u HERACLES_LIBRARY_FOLDER -u HERACLES_DEVICE" "$SCRIPT"; then
+        echo "PASS: $SCRIPT starts its copies with no library folder or device of the caller's"
+    else
+        echo "FAIL: $SCRIPT may hand its copies the caller's library folder"
+        FAILED=1
+    fi
+done
 
 echo
 if [ "$FAILED" = 0 ]; then

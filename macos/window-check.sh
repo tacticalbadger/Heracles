@@ -94,7 +94,10 @@ codesign --verify --deep --strict "$COPY" || fail "the copy does not verify afte
 step "The copy checks its menus and windows"
 STATUS=0
 # -ApplePersistenceIgnoreState: no windows from an earlier run are put back.
-HERACLES_DATA_DIR="$WORK/library" "$COPY/Contents/MacOS/Heracles" --window-check \
+# A library folder or a device named in the caller's shell is not handed on:
+# the copy keeps its library in its own data folder alone.
+env -u HERACLES_LIBRARY_FOLDER -u HERACLES_DEVICE \
+  HERACLES_DATA_DIR="$WORK/library" "$COPY/Contents/MacOS/Heracles" --window-check \
   -ApplePersistenceIgnoreState YES 2>"$WORK/stderr.log" | tee "$WORK/check.log" || STATUS=$?
 
 if [[ "$STATUS" -ne 0 ]] || ! grep -q '^WINDOW CHECK PASSED$' "$WORK/check.log"; then

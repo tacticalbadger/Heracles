@@ -98,6 +98,7 @@ extension LibraryFolderSync {
                     show(.takingIn)
                     await model.flushEditors()
                     try carryOn(turn)
+                    joinedThisRound = true
                     for copy in joining {
                         let report = try join(copy.path)
                         switch copy.origin {

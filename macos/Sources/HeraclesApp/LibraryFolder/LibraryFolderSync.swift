@@ -122,6 +122,8 @@ final class LibraryFolderSync {
     @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
     /// Those waiting for no round to be running.
     @ObservationIgnored private var idle: [CheckedContinuation<Void, Never>] = []
+    /// True once the round under way has begun to join.
+    @ObservationIgnored var joinedThisRound = false
 
     init(
         model: AppModel, device: Device, folder: URL?, setting: LibraryFolderSetting? = nil,
@@ -156,15 +158,13 @@ final class LibraryFolderSync {
             return
         }
         running = true
-        roundsRun += 1
-        await runOneRound()
+        await oneRound()
         while again {
             again = false
             // Those who asked during the last round are answered by this one.
             let answered = waiting
             waiting = []
-            roundsRun += 1
-            await runOneRound()
+            await oneRound()
             for continuation in answered { continuation.resume() }
         }
         running = false
@@ -177,6 +177,15 @@ final class LibraryFolderSync {
         // A folder that was gone and is back, or one that was chosen, is
         // watched afresh.
         if watching && watchesFolder { watcher.watch(folder) }
+    }
+
+    /// One round, and after one that joined, the check that nothing made
+    /// meanwhile was missed: see `checkAfterAJoin`.
+    private func oneRound() async {
+        roundsRun += 1
+        joinedThisRound = false
+        await runOneRound()
+        if joinedThisRound { await checkAfterAJoin() }
     }
 
     /// Returns once no round is running.

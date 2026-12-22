@@ -100,6 +100,23 @@ extension LibraryFolderSync {
         }
     }
 
+    /// After a round that joined: is anything of this Mac's own still
+    /// unstamped? A change made on another thread, as a PDF's import is,
+    /// just after a join's write can have its word arrive while the round
+    /// is not counting the join's changes, and then nothing would start a
+    /// round for it until the tick. The stamp is exact, and what the join
+    /// itself took in is already stamped, so a join alone finds nothing
+    /// here and starts no round.
+    func checkAfterAJoin() async {
+        let turn = turn.now
+        let store = model.store
+        let device = device
+        let stamped = (try? await queue.run { try store.folderStamp(device: device) }) ?? false
+        guard stamped, !givenUp, turn == self.turn.now else { return }
+        owesTheFolder = true
+        aChangeWasMade()
+    }
+
     /// The watcher saw the folder change. Unless it stands as this Mac's
     /// own last round left it, a round.
     func folderMayHaveChanged() async {

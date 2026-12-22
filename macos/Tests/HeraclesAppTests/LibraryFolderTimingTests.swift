@@ -52,6 +52,38 @@ struct LibraryFolderTimingTests {
         #expect(there)
     }
 
+    @Test func aChangeMadeOnAnotherThreadAsAJoinEndsStillStartsARound() async throws {
+        let (a0, b, folder) = try twoMacs()
+        // The folder holds a page of B's, which A's first round joins.
+        try b.page("Shopping list")
+        await b.sync.round()
+        // As a PDF is imported, off the main thread: a page made just after
+        // the join's own write, whose word arrives while the round is still
+        // not counting the join's changes.
+        let made = Box(false)
+        var core = FolderCore.real(a0.store)
+        let join = core.join
+        let store = a0.store
+        core.join = { path, device in
+            let report = try join(path, device)
+            if !made.value {
+                made.value = true
+                DispatchQueue.global().sync {
+                    _ = try? store.createNote(new: NewNote(kind: .page, title: "Garden plan"))
+                }
+            }
+            return report
+        }
+        // No tick: only the round that follows the change can write it.
+        let a = a0.timed(every: .seconds(3600), core: core)
+        a.sync.start()
+        defer { a.sync.stopWatching() }
+
+        let there = await wait { folderHolds("Garden plan", a, folder) }
+        #expect(made.value)
+        #expect(there)
+    }
+
     @Test func typingThatGoesOnIsSavedOnceAfterItStops() async throws {
         let (a0, _, folder) = try twoMacs()
         let page = try a0.page("Garden plan", "Beans")

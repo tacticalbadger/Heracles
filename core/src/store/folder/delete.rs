@@ -83,7 +83,8 @@ pub(super) fn record(tx: &Connection, key: &Key, mark: &Row) -> Result<()> {
 /// The GitHub board is never deleted by a join, and never keeps a notebook
 /// from being deleted. If it is in a notebook that is to be deleted, it is
 /// moved first to the end of the first notebook that stays: by position,
-/// then id, and one not in the trash before one that is.
+/// then id, and one not in the trash before one that is, and one not
+/// archived before one that is.
 fn rehouse_board(tx: &Connection, doomed: &BTreeSet<Key>, changes: &mut Changes) -> Result<()> {
     let Some(board) = board_id(tx)? else { return Ok(()) };
     let parent: Option<String> =
@@ -91,7 +92,7 @@ fn rehouse_board(tx: &Connection, doomed: &BTreeSet<Key>, changes: &mut Changes)
     if !parent.is_some_and(|parent| doomed.contains(&(Kind::Note, parent))) {
         return Ok(());
     }
-    let notebooks = query_ids(tx, "SELECT id FROM notes WHERE kind = 'notebook' ORDER BY trashed, position, id", [])?;
+    let notebooks = query_ids(tx, "SELECT id FROM notes WHERE kind = 'notebook' ORDER BY trashed, archived, position, id", [])?;
     let home = notebooks
         .into_iter()
         .find(|id| !doomed.contains(&(Kind::Note, id.clone())))

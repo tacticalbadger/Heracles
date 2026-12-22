@@ -1408,3 +1408,24 @@ fn only_the_newest_five_safety_copies_are_kept() {
     assert_eq!(safety_copies(&kitchen), kept);
     assert_eq!(std::fs::read(&set_aside).unwrap(), b"a library set aside");
 }
+
+#[test]
+fn using_that_library_never_puts_the_github_board_in_an_archived_notebook() {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    let mut notebooks: Vec<Note> =
+        study.store.list_notes().unwrap().into_iter().filter(|note| note.kind == NoteKind::Notebook).collect();
+    notebooks.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
+    let allotment = note(&study.store, NoteKind::Notebook, "Allotment");
+    // The first notebook by position is archived.
+    assert_ne!(notebooks[0].id, allotment.id);
+    study.store.set_note_archived(&notebooks[0].id, true).unwrap();
+    page(&study.store, "Garden plan", "Beans by the wall");
+    let board = board_with(&kitchen.store, &[ALMANAC]);
+    kitchen.store.folder_begin(kitchen.device.clone()).unwrap();
+
+    use_that(&kitchen, &file_of(&study)).unwrap();
+
+    let kept = kitchen.store.get_note(&board.id).unwrap().expect("the board is there");
+    assert_eq!(kept.parent_id.as_deref(), Some(allotment.id.as_str()), "in the first notebook that is shown");
+}

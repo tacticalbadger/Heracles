@@ -26,8 +26,12 @@ extension LibraryFolderSync {
             (workspace, NSWorkspace.willSleepNotification),
             (workspace, NSWorkspace.didWakeNotification),
         ] {
+            let wakes = name == NSWorkspace.didWakeNotification
             let observer = centre.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
-                Task { @MainActor in self?.ask() }
+                Task { @MainActor in
+                    if wakes { self?.woke() }
+                    self?.ask()
+                }
             }
             observers.append((centre, observer))
         }
@@ -68,8 +72,10 @@ extension LibraryFolderSync {
                 try? await Task.sleep(for: limit)
                 guard answer.continuation != nil else { return }
                 // The app goes on to quit. What is left of the round, still
-                // waiting on the folder, touches nothing more when it wakes.
+                // waiting on the folder, touches nothing more when it wakes,
+                // and what it left on the round's queue stops at its next check.
                 self?.givenUp = true
+                self?.turn.next()
                 answer.give(false)
             }
             Task {
@@ -78,6 +84,13 @@ extension LibraryFolderSync {
                 answer.give(true)
             }
         }
+    }
+
+    /// The Mac woke. A file found unreadable before it slept is given its
+    /// ten minutes again from the next look: the service has had no time
+    /// to finish bringing it down.
+    func woke() {
+        unreadableSince = nil
     }
 
     /// A round now, unless the watching has stopped by the time it would begin.
@@ -111,7 +124,7 @@ extension LibraryFolderSync {
     func checkAfterAJoin() async {
         let turn = turn.now
         let store = model.store
-        let device = device
+        let device = await thisMac()
         let stamped = (try? await queue.run { try store.folderStamp(device: device) }) ?? false
         guard stamped, !givenUp, turn == self.turn.now else { return }
         owesTheFolder = true

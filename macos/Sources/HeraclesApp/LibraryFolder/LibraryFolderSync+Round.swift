@@ -51,7 +51,8 @@ extension LibraryFolderSync {
         let turns = self.turn
         let before = state
         let store = model.store
-        let device = device
+        let device = await thisMac()
+        guard !givenUp, turn == self.turn.now else { return }
         // Stamped first, even when the folder cannot be reached, so that the
         // times of what changed here are right. What the stamp found
         // changed is owed to the folder, whatever the change feed said: the
@@ -113,7 +114,7 @@ extension LibraryFolderSync {
                     try carryOn(turn)
                     joinedThisRound = true
                     for copy in joining {
-                        let report = try join(copy.path)
+                        let report = try join(copy.path, device)
                         switch copy.origin {
                         case .main:
                             owesTheFolder = owesTheFolder || report.ahead
@@ -143,7 +144,8 @@ extension LibraryFolderSync {
                 try carryOn(turn)
                 step = "writing"
                 show(.saving)
-                let written = try await write(to: folder, privateFolder, copyID: copyID, expect: expect, turn: turn)
+                let written = try await write(
+                    to: folder, privateFolder, copyID: copyID, expect: expect, device: device, turn: turn)
                 arrived = arrived || written.arrived
                 if written.put { break }
                 // The folder's file changed under the write: back to look,
@@ -341,7 +343,7 @@ extension LibraryFolderSync {
 
     /// Join a private copy, on the main thread. What the join changes is
     /// not a change for the folder: it came from there.
-    private func join(_ path: String) throws -> JoinReport {
+    private func join(_ path: String, _ device: Device) throws -> JoinReport {
         try changes.ignoring { try core.join(path, device) }
     }
 
@@ -355,12 +357,11 @@ extension LibraryFolderSync {
     /// place if the folder's file is still `expect`. `put` is false if it
     /// was not.
     private func write(
-        to folder: URL, _ privateFolder: URL, copyID: String, expect: FileMark?, turn: Int
+        to folder: URL, _ privateFolder: URL, copyID: String, expect: FileMark?, device: Device, turn: Int
     ) async throws -> (put: Bool, arrived: Bool) {
         owesTheFolder = true
         let core = core
         let changes = changes
-        let device = device
         let turns = self.turn
         let outgoing = privateFolder.appendingPathComponent("outgoing.heracles").path
         let (mark, fileID, brought, number) = try await queue.run {

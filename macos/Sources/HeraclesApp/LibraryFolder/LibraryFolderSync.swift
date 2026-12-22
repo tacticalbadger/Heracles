@@ -56,7 +56,10 @@ final class LibraryFolderSync {
     }
 
     let model: AppModel
-    let device: Device
+    /// Makes this Mac's Device. Called once, when a folder is first used or chosen.
+    private let makeDevice: @Sendable () -> Device
+    /// This Mac's Device, once it has been made: see `thisMac()`.
+    @ObservationIgnored private var device: Device?
     let setting: LibraryFolderSetting?
     let outside: FolderOutside
     let core: FolderCore
@@ -131,14 +134,16 @@ final class LibraryFolderSync {
     /// True once the round under way has begun to join.
     @ObservationIgnored var joinedThisRound = false
 
+    /// `device` is made when it is first needed, on the round's queue, so
+    /// that a run with no folder never reads the Mac's name or hardware.
     init(
-        model: AppModel, device: Device, folder: URL?, setting: LibraryFolderSetting? = nil,
+        model: AppModel, device: @escaping @Sendable () -> Device, folder: URL?, setting: LibraryFolderSetting? = nil,
         outside: FolderOutside = .real, core: FolderCore? = nil,
         afterAChange: Duration = LibraryFolderSync.afterAChange, every: Duration = LibraryFolderSync.every,
         trial: Bool = false
     ) {
         self.model = model
-        self.device = device
+        makeDevice = device
         self.folder = folder
         self.setting = setting
         self.outside = outside
@@ -152,8 +157,30 @@ final class LibraryFolderSync {
         subscription = model.store.subscribe(observer: changes)
     }
 
+    /// With a Device already made, as a test gives it.
+    convenience init(
+        model: AppModel, device: Device, folder: URL?, setting: LibraryFolderSetting? = nil,
+        outside: FolderOutside = .real, core: FolderCore? = nil,
+        afterAChange: Duration = LibraryFolderSync.afterAChange, every: Duration = LibraryFolderSync.every,
+        trial: Bool = false
+    ) {
+        self.init(
+            model: model, device: { device }, folder: folder, setting: setting, outside: outside, core: core,
+            afterAChange: afterAChange, every: every, trial: trial)
+    }
+
     deinit {
         store.unsubscribe(subscription: subscription)
+    }
+
+    /// This Mac as the core is told it. Made the first time a folder is
+    /// used or chosen, off the main thread, and kept.
+    func thisMac() async -> Device {
+        if let device { return device }
+        let make = makeDevice
+        let made = await queue.run { make() }
+        if device == nil { device = made }
+        return device ?? made
     }
 
     /// One round: look, take in, write, carry. Returns when it is over. A round asked for while one runs is run once after it.
@@ -271,7 +298,8 @@ final class LibraryFolderSync {
         if pending != nil && !isBusy { return "This folder already holds a Heracles library." }
         return switch state {
         case .off:
-            "The library is kept on this Mac only."
+            // A folder in use, of which no round has spoken yet.
+            folder == nil ? "The library is kept on this Mac only." : LibraryLocationView.looking
         case .upToDate(let date):
             "Up to date. Last saved to the folder at \(date.formatted(date: .omitted, time: .shortened))."
         case .saving:

@@ -196,6 +196,26 @@ struct LibraryFolderRoundTests {
         #expect(a.model.library.note(page.id) != nil)
     }
 
+    @Test func anUnreadableFileFoundBeforeSleepGetsItsTenMinutesAfterWaking() async throws {
+        let (a, _, folder) = try twoMacs()
+        let file = libraryFile(in: folder)
+        let garbage = Data("what a service leaves while it is still bringing a file down".utf8)
+        try garbage.write(to: file)
+        await a.sync.round()
+
+        // The Mac slept for an hour, and woke.
+        a.clock.value = TestPlace.start.addingTimeInterval(60 * 60)
+        a.sync.woke()
+        await a.sync.round()
+
+        #expect(try Data(contentsOf: file) == garbage)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(!names.contains { $0.hasPrefix("library (unreadable") })
+        a.clock.value = TestPlace.start.addingTimeInterval(71 * 60)
+        await a.sync.round()
+        #expect(a.sync.state == .unreadable)
+    }
+
     @Test func anUnreadableFileIsSetAsideOnlyAfterTenMinutes() async throws {
         let (a, _, folder) = try twoMacs()
         let file = libraryFile(in: folder)

@@ -133,8 +133,10 @@ public struct HeraclesApp: App {
             // A trial run chooses only the folder it was given, and at
             // launch chooses it, so that the table is applied to it.
             let folder = LibraryFolderPolicy.folder(environment: environment, chosen: chosen)
+            // This Mac's name and hardware are read only once a folder is
+            // used or chosen, and never here on the main thread.
             let sync = LibraryFolderSync(
-                model: model, device: ThisMac.device(environment: environment), folder: folder, setting: setting,
+                model: model, device: { ThisMac.device(environment: environment) }, folder: folder, setting: setting,
                 trial: trial)
             model.libraryFolder = sync
             sync.launch()

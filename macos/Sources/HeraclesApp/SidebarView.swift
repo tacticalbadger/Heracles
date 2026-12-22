@@ -96,6 +96,9 @@ struct SidebarView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .accessibilityLabel(attention)
+                .accessibilityHint("Opens Library Location")
+                // The whole line, which two lines may cut short.
+                .help(attention)
             }
         }
         .alert("Rename", isPresented: isRenaming, presenting: renaming) { note in

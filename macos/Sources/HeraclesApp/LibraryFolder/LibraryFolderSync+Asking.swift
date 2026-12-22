@@ -25,7 +25,10 @@ extension LibraryFolderSync {
     }
 
     /// What choosing `folder` leads to. Carries out everything but `.ask`, `.needsAnEmptyFolder` and `.cannotBeReached`, which it returns for the sheet to show.
-    func choose(_ chosen: URL) async -> FolderChoice {
+    /// Nil, and nothing is started, while a choice or an answer is already being carried out.
+    func choose(_ chosen: URL) async -> FolderChoice? {
+        // A second open panel, or another window's sheet, waits its turn.
+        guard !isBusy else { return nil }
         // A trial run uses only the folder it was started with.
         guard !trial || chosen.standardizedFileURL.path == trialFolder?.standardizedFileURL.path else {
             return .cannotBeReached(chosen)
@@ -128,10 +131,10 @@ extension LibraryFolderSync {
             return failed("the folder's library file could not be copied out")
         }
 
+        let device = await thisMac()
         show(.takingIn)
         await model.flushEditors()
         let store = model.store
-        let device = device
         let core = core
         var strays: [URL] = []
         var setAside: URL?
@@ -250,6 +253,7 @@ extension LibraryFolderSync {
             return choice
         }
         let inside = { (used: URL) in used == chosen ? nil : used }
+        let device = await thisMac()
         var next = decided
         var refusals = 0
         while true {
@@ -273,7 +277,6 @@ extension LibraryFolderSync {
                 return nothingDone(decision.choice, "it holds other things, and so does the Heracles folder inside it")
             case .write(let folder):
                 let store = model.store
-                let device = device
                 do {
                     try await queue.run {
                         _ = try store.folderBegin(device: device)
@@ -295,7 +298,6 @@ extension LibraryFolderSync {
                 }
                 show(.takingIn)
                 await model.flushEditors()
-                let device = device
                 let used: UseReport
                 do {
                     // Read again now, with nothing awaited between this and
@@ -317,9 +319,9 @@ extension LibraryFolderSync {
                 return decision.choice
             case .writeOver(let folder):
                 show(.saving)
-                let written: (mark: FileMark, fileID: String)?
+                let written: (mark: FileMark, fileID: String, number: UInt64?)?
                 do {
-                    written = try await writeOver(folder, expecting: look.mark)
+                    written = try await writeOver(folder, expecting: look.mark, device: device)
                 } catch {
                     // An error is not a refusal: nothing is kept.
                     return nothingDone(.cannotBeReached(chosen), String(describing: error))
@@ -335,7 +337,9 @@ extension LibraryFolderSync {
                     continue
                 }
                 await carryOut(folder, madeInside: inside(folder)) {
-                    self.seen = written.mark
+                    // As the round's own write: the mark is this file's only
+                    // if it is the same file on the disk.
+                    self.seen = written.mark.number == written.number ? written.mark : nil
                     self.lastWritten = written.fileID
                 }
                 return decision.choice
@@ -396,22 +400,24 @@ extension LibraryFolderSync {
     /// file is still the one that was seen. Nil if it was not: the put was
     /// refused. Throws if the writing failed. This Mac's pictures and PDFs
     /// are carried by the round that follows a put, never before it.
-    private func writeOver(_ folder: URL, expecting mark: FileMark?) async throws -> (mark: FileMark, fileID: String)? {
+    private func writeOver(
+        _ folder: URL, expecting mark: FileMark?, device: Device
+    ) async throws -> (mark: FileMark, fileID: String, number: UInt64?)? {
         guard let privateFolder = model.privateFolder else {
             throw CoreError.Io(message: "The library's private folder could not be made.")
         }
         let store = model.store
-        let device = device
         let core = core
         let changes = changes
         let outgoing = privateFolder.appendingPathComponent("outgoing.heracles").path
-        return try await queue.run { () -> (mark: FileMark, fileID: String)? in
+        return try await queue.run { () -> (mark: FileMark, fileID: String, number: UInt64?)? in
             _ = try store.folderBegin(device: device)
             let copyID = try store.folderCopyId(device: device)
             changes.forget()
             let fileID = try core.writeFile(outgoing, device)
+            let number = Self.fileNumber(outgoing)
             guard let put = try core.put(outgoing, folder.path, copyID, mark) else { return nil }
-            return (put, fileID)
+            return (put, fileID, number)
         }
     }
 

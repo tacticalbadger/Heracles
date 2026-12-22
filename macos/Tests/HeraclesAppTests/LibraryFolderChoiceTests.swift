@@ -143,8 +143,40 @@ struct LibraryFolderChoiceTests {
     // MARK: The Device of this Mac
 
     @Test func theDeviceComesFromTheEnvironmentInATrial() {
-        let device = ThisMac.device(environment: ["HERACLES_DEVICE": "mac-a|Study MacBook"])
+        let device = ThisMac.device(
+            environment: ["HERACLES_DATA_DIR": "/tmp/heracles-trial", "HERACLES_DEVICE": "mac-a|Study MacBook"])
         #expect(device == Device(hardware: "mac-a", name: "Study MacBook"))
+    }
+
+    @Test func anOrdinaryRunIsAlwaysThisMacWhateverTheEnvironmentNames() {
+        let device = ThisMac.device(environment: ["HERACLES_DEVICE": "mac-a|Study MacBook"])
+        #expect(device != Device(hardware: "mac-a", name: "Study MacBook"))
+        let hasHardware = !device.hardware.isEmpty
+        #expect(hasHardware)
+    }
+
+    @Test func withNoFolderTheMacIsNeverReadAndWithOneItIsReadOffTheMainThread() async throws {
+        let place = TestPlace()
+        let mac = try place.mac(Device(hardware: "mac-a", name: "Study MacBook"), folder: nil)
+        // Whether each making of the Device was on the main thread.
+        let made = Box<[Bool]>([])
+        let sync = LibraryFolderSync(
+            model: mac.model,
+            device: {
+                made.change { $0.append(Thread.isMainThread) }
+                return Device(hardware: "mac-a", name: "Study MacBook")
+            }, folder: nil, outside: mac.sync.outside)
+
+        // Launch, and the round quitting runs, with no folder.
+        let launched = sync.launch()
+        #expect(launched == nil)
+        await sync.round()
+        #expect(made.value.isEmpty)
+
+        sync.use(try place.folder("Shared"))
+        await sync.round()
+        await sync.round()
+        #expect(made.value == [false])
     }
 
     @Test func withoutOneItHasAHardwareIdAndAName() {

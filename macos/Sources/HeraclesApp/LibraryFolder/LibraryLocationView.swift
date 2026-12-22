@@ -161,7 +161,8 @@ struct LibraryLocationView: View {
             guard response == .OK, let folder = panel.url else { return }
             Task { @MainActor in
                 notice = nil
-                let choice = await sync.choose(folder)
+                // Nil when another choice or answer was already running: it says what came of it.
+                guard let choice = await sync.choose(folder) else { return }
                 notice = Self.notice(for: choice)
             }
         }

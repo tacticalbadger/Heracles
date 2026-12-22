@@ -841,6 +841,33 @@ struct LibraryFolderAskingTests {
         #expect(try Data(contentsOf: libraryFile(in: folder)) == bytes)
     }
 
+    @Test func aSecondChoiceWhileOneRunsStartsNothing() async throws {
+        let place = TestPlace()
+        let preferences = try OwnPreferences()
+        let a0 = try place.mac(Device(hardware: "mac-a", name: "Study MacBook"), folder: nil)
+        let entered = Box(false)
+        let letGo = Box(false)
+        let a = a0.choosing(preferences, core: slowLook(a0.store, entered: entered, letGo: letGo))
+        defer { a.sync.stopWatching() }
+        try a.page("Garden plan")
+        let folder = try place.folder("Shared")
+        let other = try place.folder("Elsewhere")
+
+        let first = Task { await a.sync.choose(folder) }
+        let looking = await wait { entered.value }
+        #expect(looking)
+        // A second open panel's choice, made while the first is carried out.
+        let second = await a.sync.choose(other)
+
+        #expect(second == nil)
+        letGo.value = true
+        let choice = await first.value
+        #expect(choice == .write(folder))
+        #expect(samePlace(preferences.chosenPath, folder))
+        let inOther = try FileManager.default.contentsOfDirectory(atPath: other.path)
+        #expect(inOther.isEmpty)
+    }
+
     @Test func aTrialRunChoosesNoOtherFolderAndDoesNotStop() async throws {
         let place = TestPlace()
         let given = try place.folder("Given")
@@ -1184,6 +1211,18 @@ struct LibraryFolderAskingTests {
         #expect(
             LibraryLocationView.needsAnEmptyFolder
                 == "That folder holds other things, and so does the Heracles folder inside it. Choose an empty folder.")
+    }
+
+    @Test func withAFolderChosenAndNothingShownYetTheSheetSaysItIsLooking() throws {
+        let place = TestPlace()
+        let folder = try place.folder("Shared")
+        let a = try place.mac(Device(hardware: "mac-a", name: "Study MacBook"), folder: folder)
+        let b = try place.mac(Device(hardware: "mac-b", name: "Kitchen MacBook"), folder: nil)
+
+        #expect(a.sync.state == .off)
+        #expect(a.sync.line == "Looking at the folder…")
+        #expect(a.sync.attention == nil)
+        #expect(b.sync.line == "The library is kept on this Mac only.")
     }
 
     @Test func theFootOfTheSidebarSpeaksOnlyWhenSomethingIsWrong() throws {

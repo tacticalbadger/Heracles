@@ -30,12 +30,12 @@ extension LibraryFolderSync {
         var origin: Origin
     }
 
-    /// Thrown when quitting has given up on the round: nothing more of it is done.
-    private struct GivenUp: Error {}
-
-    /// Go on only if quitting has not given up on the round.
-    private func carryOn() throws {
-        if givenUp { throw GivenUp() }
+    /// Go on only if quitting has not given up on the round, and the
+    /// folder is still the one the round began with: a stop, a choice or an
+    /// answer made meanwhile ends it.
+    private func carryOn(_ turn: Int) throws {
+        if givenUp { throw FolderTurn.MovedOn() }
+        try self.turn.check(turn)
     }
 
     func runOneRound() async {
@@ -45,6 +45,10 @@ extension LibraryFolderSync {
             show(.off)
             return
         }
+        // The round belongs to this folder. What is left of it once the
+        // folder has changed touches nothing more.
+        let turn = turn.now
+        let turns = self.turn
         let before = state
         let store = model.store
         let device = device
@@ -54,6 +58,7 @@ extension LibraryFolderSync {
         // stamp is exact, and the feed's word of a write made elsewhere can
         // come while the join's own changes are being ignored.
         let stamped = (try? await queue.run { try store.folderStamp(device: device) }) ?? false
+        guard !givenUp, turn == self.turn.now else { return }
         if stamped { owesTheFolder = true }
 
         var arrived = false
@@ -69,16 +74,19 @@ extension LibraryFolderSync {
             let (libraryID, formerIDs, copyID) = try await queue.run {
                 (try store.folderBegin(device: device), try store.folderFormerIds(), try store.folderCopyId(device: device))
             }
+            try carryOn(turn)
             let mine: (String?) -> Bool = { id in id.map { $0 == libraryID || formerIDs.contains($0) } ?? false }
 
-            var turns = 0
+            var turnsBack = 0
             while true {
                 let look = try await lookAtTheFolder(folder, privateFolder)
-                try carryOn()
-                let found = try await judge(look, folder, privateFolder, before: before, mine: mine)
+                try carryOn(turn)
+                let found = try await judge(look, folder, privateFolder, before: before, mine: mine, turn: turn)
+                try carryOn(turn)
                 guard case .goOn(let joining, let mainFileID, let setAsideNow, let everyVersionJoined) = found else {
                     unreachableSince = nil
-                    await recordStanding(of: folder)
+                    await recordStanding(of: folder, turn: turn)
+                    try carryOn(turn)
                     if case .stop(let stopped) = found { show(stopped) }
                     return
                 }
@@ -86,10 +94,10 @@ extension LibraryFolderSync {
 
                 // Take in.
                 if !joining.isEmpty {
-                    try carryOn()
+                    try carryOn(turn)
                     show(.takingIn)
                     await model.flushEditors()
-                    try carryOn()
+                    try carryOn(turn)
                     for copy in joining {
                         let report = try join(copy.path)
                         switch copy.origin {
@@ -115,65 +123,79 @@ extension LibraryFolderSync {
                 // has no file.
                 let expect = setAsideNow ? nil : look.mark
                 guard owesTheFolder || changes.any || expect == nil else { break }
-                try carryOn()
+                try carryOn(turn)
                 show(.saving)
-                let written = try await write(to: folder, privateFolder, copyID: copyID, expect: expect)
+                let written = try await write(to: folder, privateFolder, copyID: copyID, expect: expect, turn: turn)
                 arrived = arrived || written.arrived
                 if written.put { break }
                 // The folder's file changed under the write: back to look,
                 // and take it in.
-                turns += 1
-                if turns > Self.turnsBack {
+                turnsBack += 1
+                if turnsBack > Self.turnsBack {
                     gaveUp = true
                     break
                 }
             }
 
             // Carry, both ways.
-            try carryOn()
+            try carryOn(turn)
             let core = core
-            let carried = try await queue.run { try core.carry(folder.path) }
+            let carried = try await queue.run {
+                try turns.check(turn)
+                return try core.carry(folder.path)
+            }
             arrived = arrived || !carried.brought.isEmpty
 
             // What was taken in from the service's copies is let go of.
-            try carryOn()
+            try carryOn(turn)
             let outside = outside
             let joinedStrays = strays
             let library = folder.appendingPathComponent("library.heracles")
             let resolve = resolveHidden
-            standing = try await queue.run {
-                for stray in joinedStrays { try? outside.trash(stray) }
+            let now = try await queue.run {
+                for stray in joinedStrays {
+                    try turns.check(turn)
+                    try? outside.trash(stray)
+                }
+                try turns.check(turn)
                 if resolve { try? outside.resolveHiddenVersions(library) }
+                try turns.check(turn)
                 _ = try folderSweep(folder: folder.path, copyId: copyID)
                 // How the folder stands with all of this round's own changes
                 // in it, so that the watcher's word of them starts no round.
                 return FolderStanding(folder)
             }
+            try carryOn(turn)
+            standing = now
             unreachableSince = nil
             // Up to date only when the folder's file holds what this Mac
             // has: after a write left to the next round, the state stays.
             show(setAside ? .unreadable : gaveUp ? before : .upToDate(outside.now()))
-        } catch is GivenUp {
+        } catch is FolderTurn.MovedOn {
             return
         } catch CoreError.Join(let message) {
+            guard !givenUp, turn == self.turn.now else { return }
             // Read again next round, and nothing is written while it lasts.
             unreachableSince = nil
             seen = nil
-            await recordStanding(of: folder)
+            await recordStanding(of: folder, turn: turn)
+            guard turn == self.turn.now else { return }
             show(.notJoined(message))
         } catch {
+            guard !givenUp, turn == self.turn.now else { return }
             let since = unreachableSince ?? outside.now()
             unreachableSince = since
-            await recordStanding(of: folder)
+            await recordStanding(of: folder, turn: turn)
+            guard turn == self.turn.now else { return }
             show(.unreachable(since: since))
         }
     }
 
     /// How the folder stands as a round leaves it, failed or not, so that
     /// what the round itself did there starts no other round.
-    private func recordStanding(of folder: URL) async {
+    private func recordStanding(of folder: URL, turn: Int) async {
         let now = await queue.run { FolderStanding(folder) }
-        guard !givenUp else { return }
+        guard !givenUp, turn == self.turn.now else { return }
         standing = now
     }
 
@@ -191,7 +213,7 @@ extension LibraryFolderSync {
 
     /// What to take in from a look, or why nothing is.
     private func judge(
-        _ look: Look, _ folder: URL, _ privateFolder: URL, before: State, mine: (String?) -> Bool
+        _ look: Look, _ folder: URL, _ privateFolder: URL, before: State, mine: (String?) -> Bool, turn: Int
     ) async throws -> Found {
         var joining: [Copy] = []
         var mainFileID: String?
@@ -213,7 +235,12 @@ extension LibraryFolderSync {
                     return .stop(before)
                 }
                 let date = Self.dayFormat.string(from: now)
-                _ = try await queue.run { try folderSetAside(folder: folder.path, date: date) }
+                let turns = self.turn
+                _ = try await queue.run {
+                    try turns.check(turn)
+                    return try folderSetAside(folder: folder.path, date: date)
+                }
+                try carryOn(turn)
                 unreadableSince = nil
                 setAside = true
             case .good:
@@ -285,21 +312,25 @@ extension LibraryFolderSync {
     /// place if the folder's file is still `expect`. `put` is false if it
     /// was not.
     private func write(
-        to folder: URL, _ privateFolder: URL, copyID: String, expect: FileMark?
+        to folder: URL, _ privateFolder: URL, copyID: String, expect: FileMark?, turn: Int
     ) async throws -> (put: Bool, arrived: Bool) {
         owesTheFolder = true
         let core = core
         let changes = changes
         let device = device
+        let turns = self.turn
         let outgoing = privateFolder.appendingPathComponent("outgoing.heracles").path
         let (mark, fileID, brought) = try await queue.run {
+            try turns.check(turn)
             let carried = try core.carry(folder.path)
             // A change made from here on is not in the file, and is written next time.
             changes.forget()
             let fileID = try core.writeFile(outgoing, device)
+            try turns.check(turn)
             let mark = try core.put(outgoing, folder.path, copyID, expect)
             return (mark, fileID, carried.brought)
         }
+        try carryOn(turn)
         guard let mark else { return (false, !brought.isEmpty) }
         seen = mark
         lastWritten = fileID

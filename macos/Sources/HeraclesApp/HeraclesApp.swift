@@ -125,11 +125,14 @@ public struct HeraclesApp: App {
             let chosen = setting?.savedPath
             // The sync is there whether or not a folder is used, for File ▸
             // Library Location… to choose one. Its rounds start only with a folder.
+            // A trial run chooses only the folder it was given, and at
+            // launch chooses it, so that the table is applied to it.
             let folder = LibraryFolderPolicy.folder(environment: environment, chosen: chosen)
             let sync = LibraryFolderSync(
-                model: model, device: ThisMac.device(environment: environment), folder: folder, setting: setting)
+                model: model, device: ThisMac.device(environment: environment), folder: folder, setting: setting,
+                trial: trial)
             model.libraryFolder = sync
-            if folder != nil { sync.start() }
+            sync.launch()
             _model = State(initialValue: model)
             _importReport = State(initialValue: report)
         } catch {

@@ -12,86 +12,52 @@ import HeraclesCore
 extension LibraryFolderSync {
     enum Answer { case addMine, useThat, cancel }
 
-    /// What choosing `folder` leads to. Carries out everything but `.ask` and `.needsAnEmptyFolder`, which it returns for the sheet to show.
+    /// What came of an answer, for the sheet to say.
+    enum Answered: Equatable {
+        /// Carried out, or cancelled.
+        case done
+        /// It could not be done. The question still waits, and the folder
+        /// was left as it was.
+        case failed
+        /// The folder no longer held another library with notes: what the
+        /// table said of it was done instead.
+        case chose(FolderChoice)
+    }
+
+    /// What choosing `folder` leads to. Carries out everything but `.ask`, `.needsAnEmptyFolder` and `.cannotBeReached`, which it returns for the sheet to show.
     func choose(_ chosen: URL) async -> FolderChoice {
+        // A trial run uses only the folder it was started with.
+        guard !trial || chosen.standardizedFileURL.path == trialFolder?.standardizedFileURL.path else {
+            return .cannotBeReached(chosen)
+        }
         isBusy = true
+        sheetClosedWhileBusy = false
         defer { isBusy = false }
         let wasWatching = watching
         stopWatching()
         await untilNoRoundRuns()
-        let before = state
-
-        var turns = 0
-        while true {
-            guard case let (choice, look)? = await decide(chosen) else {
-                // The folder could not be looked at. It is used all the
-                // same: the round says it cannot be reached, and judges
-                // what it holds once it can.
-                await carryOut(chosen, madeInside: nil)
-                return .join(chosen)
-            }
-            let inside = { (used: URL) in used == chosen ? nil : used }
-            switch choice {
-            case .ask(let folder):
-                pending = Pending(folder: folder, madeInside: inside(folder))
-                if wasWatching { start() }
-                return choice
-            case .needsAnEmptyFolder:
-                if wasWatching { start() }
-                return choice
-            case .write(let folder):
-                let store = model.store
-                let device = device
-                await queue.run {
-                    _ = try? store.folderBegin(device: device)
-                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                }
-                await carryOut(folder, madeInside: inside(folder))
-                return choice
-            case .join(let folder):
-                await carryOut(folder, madeInside: inside(folder))
-                return choice
-            case .takeTheirs(let folder):
-                // This Mac's library was never used: what `folderUse` sets
-                // aside holds nothing of the person's, and is not shown.
-                var ahead = false
-                if let copy = look.copy {
-                    show(.takingIn)
-                    await model.flushEditors()
-                    let device = device
-                    let used = try? changes.ignoring { try model.store.folderUse(path: copy, device: device) }
-                    ahead = used?.join.ahead ?? false
-                }
-                await carryOut(folder, madeInside: inside(folder)) {
-                    self.lastJoined = look.file?.fileId
-                    self.owesTheFolder = ahead
-                }
-                return choice
-            case .writeOver(let folder):
-                show(.saving)
-                if let written = await writeOver(folder, expecting: look.mark) {
-                    await carryOut(folder, madeInside: inside(folder)) {
-                        self.seen = written.mark
-                        self.lastWritten = written.fileID
-                    }
-                    return choice
-                }
-                // The folder's file changed since it was looked at: the
-                // choice is made again from a fresh look, not forced.
-                show(before)
-                turns += 1
-                if turns > Self.turnsBack {
-                    // Used, and left to the round, which writes over
-                    // nothing that is another library's.
-                    await carryOut(folder, madeInside: inside(folder))
-                    return .join(folder)
-                }
-            }
-        }
+        let choice = await choosing(chosen, decided: nil, wasWatching: wasWatching, before: state)
+        forgetIfNobodyIsAsked(choice)
+        return choice
     }
 
-    /// The answer to `.ask`, or to the state `.different`.
-    func answer(_ answer: Answer) async {
+    /// Begin, at launch. An ordinary run starts the rounds on the folder it
+    /// was given. A trial run chooses its one folder, so that the design's
+    /// table is applied to it: it is not waited for, and a question that
+    /// comes of it is left waiting. The task is returned for a test to await.
+    @discardableResult
+    func launch() -> Task<Void, Never>? {
+        guard let folder else { return nil }
+        guard trial else {
+            start()
+            return nil
+        }
+        return Task { _ = await self.choose(folder) }
+    }
+
+    /// The answer to `.ask`, or to the state `.different`. A trial run's answers are for its one folder, the only one it can have chosen.
+    @discardableResult
+    func answer(_ answer: Answer) async -> Answered {
         let target: URL
         let madeInside: URL?
         let wasPending = pending != nil
@@ -102,52 +68,56 @@ extension LibraryFolderSync {
             target = folder
             madeInside = self.madeInside
         } else {
-            return
+            return .done
         }
         guard answer != .cancel else {
             if wasPending { pending = nil } else { stop() }
-            return
+            return .done
         }
 
         isBusy = true
+        sheetClosedWhileBusy = false
         defer { isBusy = false }
         let wasWatching = watching
         stopWatching()
         await untilNoRoundRuns()
-        pending = nil
+        let before = state
+        /// Nothing was done. The question still waits; a folder in use goes
+        /// on as it was, and with none the state is off.
+        func failed() -> Answered {
+            show(folder == nil ? .off : before)
+            if wasWatching { start() }
+            return .failed
+        }
 
+        // The folder is looked at again, and the table applied again to
+        // what it holds now: the folder that was chosen is the one the
+        // library was to be made inside, if it was.
+        let chosen = madeInside.map { $0.deletingLastPathComponent() } ?? target
+        guard let decision = await decide(chosen) else { return failed() }
+        guard case .ask(let folder) = decision.choice else {
+            pending = nil
+            let choice = await choosing(chosen, decided: decision, wasWatching: wasWatching, before: before)
+            forgetIfNobodyIsAsked(choice)
+            return .chose(choice)
+        }
+        guard let file = decision.look.file, let copy = decision.look.copy else { return failed() }
+
+        show(.takingIn)
+        await model.flushEditors()
         let store = model.store
         let device = device
         let core = core
+        var strays: [URL] = []
+        var setAside: URL?
+        let joined: JoinReport
         do {
-            guard let privateFolder = model.privateFolder else {
-                throw CoreError.Io(message: "The library's private folder could not be made.")
-            }
-            let (look, libraryID, formerIDs) = try await queue.run {
-                (
-                    try core.look(target.path, privateFolder.path, nil, true), try store.folderLibraryId(),
-                    try store.folderFormerIds()
-                )
-            }
-            let mine: (String?) -> Bool = { id in id.map { $0 == libraryID || formerIDs.contains($0) } ?? false }
-            guard let file = look.file, file.state == .good, !mine(file.libraryId), let copy = look.copy else {
-                // The folder no longer holds another library: it is used,
-                // and the round judges what it holds.
-                await carryOut(target, madeInside: madeInside)
-                return
-            }
-
-            show(.takingIn)
-            await model.flushEditors()
             // Strays of this library, or of one it was before, are joined
             // first, so that the answer covers them too.
-            var strays: [URL] = []
-            for stray in look.strays where stray.file.state == .good && mine(stray.file.libraryId) {
+            for stray in decision.look.strays where stray.file.state == .good && decision.isMine(stray.file.libraryId) {
                 _ = try changes.ignoring { try core.join(stray.copy, device) }
-                strays.append(target.appendingPathComponent(stray.name))
+                strays.append(folder.appendingPathComponent(stray.name))
             }
-            var setAside: URL?
-            let joined: JoinReport
             switch answer {
             case .addMine:
                 joined = try changes.ignoring { try store.folderAddTo(path: copy, device: device) }
@@ -156,36 +126,32 @@ extension LibraryFolderSync {
                 setAside = URL(fileURLWithPath: report.setAside)
                 joined = report.join
             case .cancel:
-                return
-            }
-            // What this Mac holds that the folder's file lacks is written by the round.
-            let ahead = joined.ahead || !strays.isEmpty
-            await carryOut(target, madeInside: madeInside, setAside: setAside) {
-                self.lastJoined = file.fileId
-                self.owesTheFolder = ahead
-            }
-
-            let outside = outside
-            let trashing = strays
-            await queue.run {
-                for stray in trashing where FileManager.default.fileExists(atPath: stray.path) {
-                    try? outside.trash(stray)
-                }
+                return .done
             }
         } catch {
-            // Nothing was changed on this Mac. A folder already in use
-            // carries on as it was; a pending one is let go.
-            if wasWatching || !wasPending { start() }
-            if case CoreError.Join(let message) = error {
-                show(.notJoined(message))
-            } else {
-                show(.unreachable(since: outside.now()))
+            return failed()
+        }
+        // What this Mac holds that the folder's file lacks is written by the round.
+        let ahead = joined.ahead || !strays.isEmpty
+        await carryOut(folder, madeInside: folder == chosen ? nil : folder, setAside: setAside) {
+            self.lastJoined = file.fileId
+            self.owesTheFolder = ahead
+        }
+
+        let outside = outside
+        let trashing = strays
+        await queue.run {
+            for stray in trashing where FileManager.default.fileExists(atPath: stray.path) {
+                try? outside.trash(stray)
             }
         }
+        return .done
     }
 
-    /// Stop using the folder. Nothing in it is touched.
+    /// Stop using the folder. Nothing in it is touched, and a round under
+    /// way touches nothing more.
     func stop() {
+        guard !trial else { return }
         stopWatching()
         pending = nil
         use(nil)
@@ -202,11 +168,148 @@ extension LibraryFolderSync {
         return false
     }
 
+    /// The sheet was shown.
+    func sheetOpened() {
+        sheetClosedWhileBusy = false
+    }
+
+    /// The sheet was put away. A question that comes of a choice still
+    /// being made is not left waiting where no one sees it.
+    func sheetClosed() {
+        if isBusy { sheetClosedWhileBusy = true }
+    }
+
     // MARK: Carrying out
 
+    /// What the table said of a folder, the look at the folder it names,
+    /// and what this Mac's library is.
+    private struct Decision {
+        var choice: FolderChoice
+        var look: Look
+        var libraryID: String?
+        var formerIDs: [String]
+
+        /// True if a library of that id is this one, now or before.
+        func isMine(_ id: String?) -> Bool {
+            id.map { $0 == libraryID || formerIDs.contains($0) } ?? false
+        }
+    }
+
+    /// Apply the table to `chosen`, or take what `decided` says of it, and
+    /// carry that out. A refused write over a library never used is decided
+    /// again from a fresh look. Whenever a step fails nothing is kept, and a
+    /// folder in use goes on as before.
+    private func choosing(
+        _ chosen: URL, decided: Decision?, wasWatching: Bool, before: State
+    ) async -> FolderChoice {
+        /// Nothing was kept or written.
+        func nothingDone(_ choice: FolderChoice) -> FolderChoice {
+            show(before)
+            if wasWatching { start() }
+            return choice
+        }
+        let inside = { (used: URL) in used == chosen ? nil : used }
+        var next = decided
+        var refusals = 0
+        while true {
+            let decision: Decision
+            if let decided = next {
+                decision = decided
+                next = nil
+            } else {
+                guard let fresh = await decide(chosen) else { return nothingDone(.cannotBeReached(chosen)) }
+                decision = fresh
+            }
+            let look = decision.look
+            switch decision.choice {
+            case .ask(let folder):
+                pending = Pending(folder: folder, madeInside: inside(folder))
+                return nothingDone(decision.choice)
+            case .needsAnEmptyFolder, .cannotBeReached:
+                return nothingDone(decision.choice)
+            case .write(let folder):
+                let store = model.store
+                let device = device
+                do {
+                    try await queue.run {
+                        _ = try store.folderBegin(device: device)
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    }
+                } catch {
+                    return nothingDone(.cannotBeReached(chosen))
+                }
+                await carryOut(folder, madeInside: inside(folder))
+                return decision.choice
+            case .join(let folder):
+                await carryOut(folder, madeInside: inside(folder))
+                return decision.choice
+            case .takeTheirs(let folder):
+                // This Mac's library was never used: what `folderUse` sets
+                // aside holds nothing of the person's, and is not shown.
+                guard let copy = look.copy else { return nothingDone(.cannotBeReached(chosen)) }
+                show(.takingIn)
+                await model.flushEditors()
+                let device = device
+                let used: UseReport
+                do {
+                    // Read again now, with nothing awaited between this and
+                    // the replacing: something saved since the look makes
+                    // the library used, and then the person is asked.
+                    guard try model.store.folderNeverUsed() else {
+                        pending = Pending(folder: folder, madeInside: inside(folder))
+                        return nothingDone(.ask(folder))
+                    }
+                    used = try changes.ignoring { try model.store.folderUse(path: copy, device: device) }
+                } catch {
+                    return nothingDone(.cannotBeReached(chosen))
+                }
+                await carryOut(folder, madeInside: inside(folder)) {
+                    self.lastJoined = look.file?.fileId
+                    self.owesTheFolder = used.join.ahead
+                }
+                return decision.choice
+            case .writeOver(let folder):
+                show(.saving)
+                let written: (mark: FileMark, fileID: String)?
+                do {
+                    written = try await writeOver(folder, expecting: look.mark)
+                } catch {
+                    // An error is not a refusal: nothing is kept.
+                    return nothingDone(.cannotBeReached(chosen))
+                }
+                guard let written else {
+                    // The folder's file changed since it was looked at: the
+                    // choice is made again from a fresh look, not forced.
+                    refusals += 1
+                    if refusals > Self.turnsBack { return nothingDone(.cannotBeReached(chosen)) }
+                    show(before)
+                    continue
+                }
+                await carryOut(folder, madeInside: inside(folder)) {
+                    self.seen = written.mark
+                    self.lastWritten = written.fileID
+                }
+                return decision.choice
+            }
+        }
+    }
+
+    /// A question, or a word about the folder, that comes of a choice made
+    /// while the sheet was put away is forgotten, as Cancel forgets it.
+    private func forgetIfNobodyIsAsked(_ choice: FolderChoice) {
+        guard sheetClosedWhileBusy else { return }
+        switch choice {
+        case .ask, .needsAnEmptyFolder, .cannotBeReached: pending = nil
+        case .write, .join, .takeTheirs, .writeOver: break
+        }
+    }
+
     /// The table's answer for a chosen folder, and the look at the folder it
-    /// names. Nil if the folder could not be looked at.
-    private func decide(_ chosen: URL) async -> (FolderChoice, Look)? {
+    /// names. Nil if the folder could not be looked at, or if what the
+    /// table needs of this Mac's library could not be read.
+    private func decide(_ chosen: URL) async -> Decision? {
+        isLooking = true
+        defer { isLooking = false }
         guard let privateFolder = model.privateFolder else { return nil }
         let store = model.store
         let core = core
@@ -228,23 +331,25 @@ extension LibraryFolderSync {
         guard case let (look, inner, libraryID, formerIDs, neverUsed)? = found else { return nil }
         let choice = FolderChoice.decide(
             folder: chosen, look: look, inner: inner, libraryID: libraryID, formerIDs: formerIDs, neverUsed: neverUsed)
-        return (choice, inner ?? look)
+        return Decision(choice: choice, look: inner ?? look, libraryID: libraryID, formerIDs: formerIDs)
     }
 
     /// Write this Mac's library over a library never used, if the folder's
-    /// file is still the one that was seen. Nil if it was not, or if the
-    /// write failed.
-    private func writeOver(_ folder: URL, expecting mark: FileMark?) async -> (mark: FileMark, fileID: String)? {
-        guard let privateFolder = model.privateFolder else { return nil }
+    /// file is still the one that was seen. Nil if it was not: the put was
+    /// refused. Throws if the writing failed. This Mac's pictures and PDFs
+    /// are carried by the round that follows a put, never before it.
+    private func writeOver(_ folder: URL, expecting mark: FileMark?) async throws -> (mark: FileMark, fileID: String)? {
+        guard let privateFolder = model.privateFolder else {
+            throw CoreError.Io(message: "The library's private folder could not be made.")
+        }
         let store = model.store
         let device = device
         let core = core
         let changes = changes
         let outgoing = privateFolder.appendingPathComponent("outgoing.heracles").path
-        return try? await queue.run { () -> (mark: FileMark, fileID: String)? in
+        return try await queue.run { () -> (mark: FileMark, fileID: String)? in
             _ = try store.folderBegin(device: device)
             let copyID = try store.folderCopyId(device: device)
-            _ = try core.carry(folder.path)
             changes.forget()
             let fileID = try core.writeFile(outgoing, device)
             guard let put = try core.put(outgoing, folder.path, copyID, mark) else { return nil }

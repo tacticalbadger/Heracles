@@ -11,6 +11,9 @@ enum FolderChoice: Equatable {
     case writeOver(URL)        // holds another that was never used, and this Mac has notes
     case ask(URL)              // holds another, and both have notes
     case needsAnEmptyFolder
+    /// The folder could not be looked at, or a step before using it failed.
+    /// Nothing was kept or written. `decide` never gives it: only choosing does.
+    case cannotBeReached(URL)
 
     /// The folder made inside one that holds other things.
     static let innerName = "Heracles"

@@ -6,9 +6,10 @@
 
 mod support;
 
-use heracles_core::{NewNote, NewTask, Note, NoteKind, Store, Task};
+use heracles_core::{Change, ChangeObserver, NewNote, NewTask, Note, NoteKind, Store, Task};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::sync::{Arc, Mutex};
 use support::folder::{KITCHEN, Mac, STUDY, adopt, give, mac, page, raw, same, settle, stamp_at, text_of};
 use support::{ALMANAC, Issue, board_with, first_look};
 
@@ -175,35 +176,192 @@ fn places(mac: &Mac, parent: &str) -> Vec<(i64, String)> {
 
 #[test]
 fn a_page_added_to_a_section_trashed_elsewhere_moves_up_out_of_the_trash() {
+    // The trash emptied on the Mac that added the page, and then on the
+    // Mac that trashed the section.
+    for emptied_on_kitchen in [true, false] {
+        let (study, kitchen) = two_macs();
+        let shed = note(&study.store, NoteKind::Section, "Shed", None);
+        let tools = page_in(&study.store, &shed, "Tools", "Twine and canes");
+        let notebook = shed.parent_id.clone().expect("the section is in a notebook");
+        settle(&[&study, &kitchen]);
+
+        study.store.trash_note(&shed.id).unwrap();
+        let seeds = page_in(&kitchen.store, &shed, "Seed list", "Runner beans");
+        settle(&[&study, &kitchen]);
+
+        for mac in [&study, &kitchen] {
+            let name = &mac.device.name;
+            assert!(get(mac, &shed.id).trashed, "the section stays in the trash on {name}");
+            assert!(get(mac, &tools.id).trashed, "{name}");
+            let moved = get(mac, &seeds.id);
+            assert!(!moved.trashed, "{name}");
+            assert_eq!(moved.parent_id.as_deref(), Some(notebook.as_str()), "{name}");
+        }
+        same(&study, &kitchen);
+        quiet(&study, &kitchen);
+
+        let emptier = if emptied_on_kitchen { &kitchen } else { &study };
+        emptier.store.empty_trash().unwrap();
+        settle(&[&study, &kitchen]);
+        for mac in [&study, &kitchen] {
+            let name = &mac.device.name;
+            assert_eq!(mac.store.get_note(&shed.id).unwrap(), None, "{name}");
+            assert_eq!(text_of(&mac.store, &seeds.id), "Runner beans", "the page is not emptied with the trash on {name}");
+        }
+        same(&study, &kitchen);
+        quiet(&study, &kitchen);
+    }
+}
+
+#[test]
+fn the_trash_emptied_before_the_page_added_elsewhere_is_seen_leaves_the_page() {
     let (study, kitchen) = two_macs();
     let shed = note(&study.store, NoteKind::Section, "Shed", None);
     let tools = page_in(&study.store, &shed, "Tools", "Twine and canes");
-    let notebook = shed.parent_id.clone().expect("the section is in a notebook");
     settle(&[&study, &kitchen]);
 
     study.store.trash_note(&shed.id).unwrap();
     let seeds = page_in(&kitchen.store, &shed, "Seed list", "Runner beans");
+    // Kitchen sees the trashing and moves its page up; Study empties the
+    // trash having seen nothing of the page.
+    give(&study, &kitchen);
+    study.store.empty_trash().unwrap();
     settle(&[&study, &kitchen]);
 
     for mac in [&study, &kitchen] {
         let name = &mac.device.name;
-        assert!(get(mac, &shed.id).trashed, "the section stays in the trash on {name}");
-        assert!(get(mac, &tools.id).trashed, "{name}");
-        let moved = get(mac, &seeds.id);
-        assert!(!moved.trashed, "{name}");
-        assert_eq!(moved.parent_id.as_deref(), Some(notebook.as_str()), "{name}");
+        assert_eq!(text_of(&mac.store, &seeds.id), "Runner beans", "{name}");
+        assert!(!get(mac, &seeds.id).trashed, "{name}");
+        assert!(visible(mac, &seeds.id), "{name}");
+        assert_eq!(mac.store.get_note(&tools.id).unwrap(), None, "{name}");
     }
+    same(&study, &kitchen);
+    quiet(&study, &kitchen);
+}
+
+/// True if a note is shown in the tree: neither it nor anything above it is
+/// in the trash, and the chain above it ends in a notebook.
+fn visible(mac: &Mac, id: &str) -> bool {
+    let notes = mac.store.list_notes().unwrap();
+    let mut at = notes.iter().find(|note| note.id == id).expect("the note is listed").clone();
+    for _ in 0..=notes.len() {
+        if at.trashed {
+            return false;
+        }
+        let Some(parent) = &at.parent_id else { return at.kind == NoteKind::Notebook };
+        at = notes.iter().find(|other| &other.id == parent).expect("a parent is there").clone();
+    }
+    false
+}
+
+/// Two Macs whose library has one notebook and no others, `N1`.
+fn one_notebook() -> (Mac, Mac, Note) {
+    let (study, kitchen, first, second) = two_notebooks();
+    study.store.delete_note(&second.id).unwrap();
+    settle(&[&study, &kitchen]);
+    (study, kitchen, first)
+}
+
+#[test]
+fn with_every_notebook_in_the_trash_a_page_added_elsewhere_gets_a_notebook() {
+    for (notebooks_at_first, emptied_on_study) in [(2, true), (2, false), (1, true), (1, false)] {
+        let (study, kitchen, first) = if notebooks_at_first == 2 {
+            // Each Mac trashes one of the two notebooks.
+            let (study, kitchen, first, second) = two_notebooks();
+            study.store.trash_note(&first.id).unwrap();
+            kitchen.store.trash_note(&second.id).unwrap();
+            (study, kitchen, first)
+        } else {
+            let (study, kitchen, first) = one_notebook();
+            study.store.trash_note(&first.id).unwrap();
+            (study, kitchen, first)
+        };
+        let library = study.store.folder_library_id().unwrap().expect("the library has an id");
+        let seeds = page_in(&kitchen.store, &first, "Seed list", "Runner beans");
+        settle(&[&study, &kitchen]);
+        same(&study, &kitchen);
+        quiet(&study, &kitchen);
+
+        let case = format!("{notebooks_at_first} notebooks, emptied on Study: {emptied_on_study}");
+        for mac in [&study, &kitchen] {
+            let name = &mac.device.name;
+            let listed = mac.store.list_notes().unwrap();
+            assert!(listed.iter().any(|note| note.id == seeds.id), "{case}: the page is listed on {name}");
+            assert!(visible(mac, &seeds.id), "{case}: the page is shown on {name}");
+            assert_eq!(parent_of(mac, &seeds.id), Some(notebook_id(&library)), "{case}: {name}");
+            let made = get(mac, &notebook_id(&library));
+            assert_eq!((made.title.as_str(), made.position, made.trashed), ("Notebook", 0, false), "{case}: {name}");
+            assert!(get(mac, &first.id).trashed, "{case}: N1 stays in the trash on {name}");
+        }
+
+        let emptier = if emptied_on_study { &study } else { &kitchen };
+        emptier.store.empty_trash().unwrap();
+        settle(&[&study, &kitchen]);
+        for mac in [&study, &kitchen] {
+            let name = &mac.device.name;
+            assert_eq!(text_of(&mac.store, &seeds.id), "Runner beans", "{case}: the page is left on {name}");
+            assert!(visible(mac, &seeds.id), "{case}: {name}");
+            assert_eq!(mac.store.get_note(&first.id).unwrap(), None, "{case}: {name}");
+        }
+        same(&study, &kitchen);
+        quiet(&study, &kitchen);
+    }
+}
+
+#[test]
+fn the_notebook_that_would_be_made_comes_out_of_the_trash_when_every_notebook_is_in_it() {
+    let (study, kitchen, first, second) = two_notebooks();
+    let library = study.store.folder_library_id().unwrap().expect("the library has an id");
+    study.store.delete_note(&first.id).unwrap();
+    kitchen.store.delete_note(&second.id).unwrap();
+    settle(&[&study, &kitchen]);
+    let made = notebook_id(&library);
+    let other = note(&study.store, NoteKind::Notebook, "N3", None);
+    settle(&[&study, &kitchen]);
+
+    study.store.trash_note(&made).unwrap();
+    kitchen.store.trash_note(&other.id).unwrap();
+    settle(&[&study, &kitchen]);
+
+    for mac in [&study, &kitchen] {
+        let name = &mac.device.name;
+        assert!(!get(mac, &made).trashed, "{name}");
+        assert!(get(mac, &other.id).trashed, "{name}");
+        let notebooks: Vec<String> = notebooks(mac).into_iter().map(|notebook| notebook.id).collect();
+        assert_eq!(notebooks.len(), 2, "no other notebook is made on {name}");
+    }
+    same(&study, &kitchen);
+    quiet(&study, &kitchen);
+}
+
+#[test]
+fn the_github_board_comes_out_of_a_notebook_trashed_elsewhere() {
+    let (study, kitchen, first, second) = two_notebooks();
+    let board = board_with(&kitchen.store, &[ALMANAC]);
+    first_look(&kitchen.store, &ALMANAC, &[Issue::open(1).titled("Beans need staking")], &[]);
+    assert_eq!(parent_of(&kitchen, &board.id).as_deref(), Some(first.id.as_str()));
+    page_in(&study.store, &second, "Tools", "Twine and canes");
+    settle(&[&study, &kitchen]);
+
+    study.store.trash_note(&first.id).unwrap();
+    settle(&[&study, &kitchen]);
+
+    let there = get(&kitchen, &board.id);
+    assert!(!there.trashed);
+    assert_eq!(there.parent_id.as_deref(), Some(second.id.as_str()), "the board is in the first notebook not trashed");
+    assert!(visible(&kitchen, &board.id));
+    let tools = inside(&kitchen, &second.id).into_iter().find(|note| note.title == "Tools").unwrap();
+    assert!(there.position > tools.position, "the board is at the end of the notebook");
     same(&study, &kitchen);
     quiet(&study, &kitchen);
 
     kitchen.store.empty_trash().unwrap();
     settle(&[&study, &kitchen]);
-    for mac in [&study, &kitchen] {
-        let name = &mac.device.name;
-        assert_eq!(mac.store.get_note(&shed.id).unwrap(), None, "{name}");
-        assert_eq!(text_of(&mac.store, &seeds.id), "Runner beans", "the page is not emptied with the trash on {name}");
-    }
+    assert!(kitchen.store.get_note(&board.id).unwrap().is_some(), "the board is not emptied with the trash");
+    assert!(support::card(&kitchen.store, &ALMANAC, 1).is_some(), "its card is still on it");
+    assert_eq!(study.store.get_note(&first.id).unwrap(), None);
     same(&study, &kitchen);
+    quiet(&study, &kitchen);
 }
 
 #[test]
@@ -539,6 +697,67 @@ fn two_macs_that_each_make_the_copy_end_with_one_place_for_it() {
         let positions: Vec<i64> = inside(mac, &notebook).into_iter().map(|note| note.position).collect();
         assert_eq!(positions, (0..positions.len() as i64).collect::<Vec<_>>(), "{}", mac.device.name);
     }
+    same(&study, &kitchen);
+    quiet(&study, &kitchen);
+}
+
+/// A window that listens to the change feed.
+#[derive(Default)]
+struct Window {
+    batches: Mutex<Vec<Vec<Change>>>,
+}
+
+impl ChangeObserver for Window {
+    fn on_changes(&self, changes: Vec<Change>) {
+        self.batches.lock().unwrap().push(changes);
+    }
+}
+
+#[test]
+fn what_a_join_puts_right_is_announced() {
+    let (study, kitchen) = two_macs();
+    let shed = note(&study.store, NoteKind::Section, "Shed", None);
+    let trip = note(&study.store, NoteKind::TodoList, "Trip", None);
+    let column = study.store.list_columns(&trip.id).unwrap().remove(0).id;
+    card(&study.store, &trip, &column, "Pack the stove");
+    settle(&[&study, &kitchen]);
+
+    study.store.trash_note(&shed.id).unwrap();
+    card(&study.store, &trip, &column, "Book the ferry");
+    let seeds = page_in(&kitchen.store, &shed, "Seed list", "Runner beans");
+    let tent = card(&kitchen.store, &trip, &column, "Air the tent");
+    let from_study = support::folder::file_of(&study);
+    let window = Arc::new(Window::default());
+    kitchen.store.subscribe(window.clone());
+    let report = support::folder::join(&kitchen, &from_study).unwrap();
+    assert!(report.ahead, "{report:?}");
+
+    // The page came out of the trash and the two cards were given places
+    // of their own, the kitchen's moved.
+    assert!(visible(&kitchen, &seeds.id));
+    let mut positions: Vec<i64> = kitchen.store.list_tasks(&trip.id).unwrap().iter().map(|task| task.position).collect();
+    positions.sort();
+    assert_eq!(positions, [0, 1, 2]);
+    assert!(sits_counts(&kitchen, "task", &tent.id).contains(&copy_id(&kitchen)), "the kitchen's card was moved");
+
+    let batches = window.batches.lock().unwrap().clone();
+    assert_eq!(batches.len(), 1, "{batches:?}");
+    let mut notes: Vec<String> = Vec::new();
+    let mut lists: Vec<String> = Vec::new();
+    for change in &batches[0] {
+        match change {
+            Change::NotesChanged { ids } => notes.extend(ids.iter().cloned()),
+            Change::BoardChanged { todo_list_id } => lists.push(todo_list_id.clone()),
+            other => panic!("nothing else was changed: {other:?}"),
+        }
+    }
+    notes.sort();
+    let mut expected = vec![shed.id.clone(), seeds.id.clone()];
+    expected.sort();
+    assert_eq!(notes, expected, "the section taken and the page moved");
+    assert_eq!(lists, [trip.id.clone()]);
+
+    settle(&[&study, &kitchen]);
     same(&study, &kitchen);
     quiet(&study, &kitchen);
 }

@@ -142,6 +142,55 @@ struct LibraryFolderTimingTests {
         #expect(arrived)
     }
 
+    @Test func aFilePutThereJustAfterThisMacsOwnIsTakenIn() async throws {
+        let (a, page) = try await writingAtOnce(saying: { mine, _ in mine })
+        defer { a.sync.stopWatching() }
+
+        let arrived = await wait { a.model.library.note(page.id) != nil }
+        #expect(arrived)
+    }
+
+    @Test func aFilePutThereJustAfterThisMacsOwnIsTakenInWhenThePutGaveItsMark() async throws {
+        // The put read the mark of what was there after the other Mac's
+        // file had taken the place of this one's.
+        let (a, page) = try await writingAtOnce(saying: { _, theirs in theirs })
+        defer { a.sync.stopWatching() }
+
+        let arrived = await wait { a.model.library.note(page.id) != nil }
+        #expect(arrived)
+    }
+
+    /// A writes a page of its own, and B's library file, holding a page A
+    /// lacks, takes the place of A's the moment A's is put, within the
+    /// round. `saying` picks the mark A's put returns: of A's file, or of
+    /// B's. A watches the folder, with no tick. Returns A, started, and B's
+    /// page.
+    private func writingAtOnce(
+        saying: @escaping @Sendable (_ mine: FileMark?, _ theirs: FileMark?) -> FileMark?
+    ) async throws -> (TestMac, Note) {
+        let (a0, b, _) = try twoMacs()
+        let theirs = try b.page("Shopping list")
+        let kitchen = b.place.file("kitchen")
+        _ = try b.store.folderWriteFile(path: kitchen.path, device: b.device)
+        let copyB = try b.store.folderCopyId(device: b.device)
+        let done = Box(false)
+        var core = FolderCore.real(a0.store)
+        let put = core.put
+        core.put = { file, into, copyID, expect in
+            let mine = try put(file, into, copyID, expect)
+            guard !done.value else { return mine }
+            done.value = true
+            let replaced = try folderPut(file: kitchen.path, folder: into, copyId: copyB, expect: mine)
+            return saying(mine, replaced)
+        }
+        let a = a0.timed(every: .seconds(3600), core: core)
+        try a.page("Garden plan")
+        a.sync.start()
+        let replaced = await wait { done.value }
+        #expect(replaced)
+        return (a, theirs)
+    }
+
     @Test func theTickCatchesWhatTheWatcherMissed() async throws {
         let (a, b0, _) = try twoMacs()
         let b = b0.timed()

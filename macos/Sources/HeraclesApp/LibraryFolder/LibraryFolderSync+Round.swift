@@ -153,7 +153,7 @@ extension LibraryFolderSync {
             let joinedStrays = strays
             let library = folder.appendingPathComponent("library.heracles")
             let resolve = resolveHidden
-            let now = try await queue.run {
+            let (now, there) = try await queue.run {
                 for stray in joinedStrays {
                     try turns.check(turn)
                     try? outside.trash(stray)
@@ -164,10 +164,19 @@ extension LibraryFolderSync {
                 _ = try folderSweep(folder: folder.path, copyId: copyID)
                 // How the folder stands with all of this round's own changes
                 // in it, so that the watcher's word of them starts no round.
-                return FolderStanding(folder)
+                return (FolderStanding(folder), Self.fileNumber(library))
             }
             try carryOn(turn)
-            standing = now
+            if there == seen?.number || gaveUp {
+                standing = now
+            } else {
+                // The folder's file is not the one this round last wrote or
+                // read: another Mac put its own there meanwhile, perhaps the
+                // moment after this one's. The watcher's word of it is not
+                // let go, and another round takes it in.
+                standing = nil
+                if watching { Task { await self.round() } }
+            }
             unreachableSince = nil
             // Up to date only when the folder's file holds what this Mac
             // has: after a write left to the next round, the state stays.
@@ -321,22 +330,38 @@ extension LibraryFolderSync {
         let device = device
         let turns = self.turn
         let outgoing = privateFolder.appendingPathComponent("outgoing.heracles").path
-        let (mark, fileID, brought) = try await queue.run {
+        let (mark, fileID, brought, number) = try await queue.run {
             try turns.check(turn)
             let carried = try core.carry(folder.path)
             // A change made from here on is not in the file, and is written next time.
             changes.forget()
             let fileID = try core.writeFile(outgoing, device)
             try turns.check(turn)
+            let number = Self.fileNumber(outgoing)
             let mark = try core.put(outgoing, folder.path, copyID, expect)
-            return (mark, fileID, carried.brought)
+            return (mark, fileID, carried.brought, number)
         }
         try carryOn(turn)
         guard let mark else { return (false, !brought.isEmpty) }
-        seen = mark
+        // The mark is of what is there once the file was moved in. It is
+        // this file's only if it is the same file on the disk: one another
+        // Mac put there the moment after is read at the next look. A file
+        // copied in from another disk is read once more too, and is then
+        // found to be this Mac's own.
+        seen = mark.number == number ? mark : nil
         lastWritten = fileID
         owesTheFolder = false
         return (true, !brought.isEmpty)
+    }
+
+    /// The file's number on its disk, or nil if there is nothing there.
+    nonisolated static func fileNumber(_ url: URL) -> UInt64? {
+        fileNumber(url.path)
+    }
+
+    nonisolated static func fileNumber(_ path: String) -> UInt64? {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        return (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value
     }
 
     /// The date in a set-aside file's name.

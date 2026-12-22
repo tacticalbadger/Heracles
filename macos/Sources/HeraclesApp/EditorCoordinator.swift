@@ -41,6 +41,14 @@ final class EditorCoordinator: NSObject, BlockEditorHost, Flushable {
         super.init()
         editor.host = self
         model.register(self)
+        // A picture whose file had not come from the library folder yet is
+        // asked for again when one comes, without the note being loaded
+        // again: the caret and the steps to undo stay as they are.
+        model.whenFilesArrive { [weak self] in
+            guard let self else { return false }
+            editor.lookAgainForMissingPictures()
+            return true
+        }
     }
 
     /// Show a note, or catch up with a save someone else made to the one
@@ -103,7 +111,7 @@ final class EditorCoordinator: NSObject, BlockEditorHost, Flushable {
         pendingSave = nil
         guard isDirty, let shown else { return }
         isDirty = false
-        model.saveDocument(shown.noteID, content: editor.json, origin: editorID)
+        model.saveDocument(shown.noteID, content: editor.json, origin: editorID, basedOn: shown.revision)
         if let revision = model.documentChange(for: shown.noteID)?.revision {
             self.shown?.revision = revision
         }
@@ -118,7 +126,7 @@ final class EditorCoordinator: NSObject, BlockEditorHost, Flushable {
         isDirty = false
         let content = editor.json
         lastWrite = Task { [model, editorID] in
-            model.saveDocument(shown.noteID, content: content, origin: editorID)
+            model.saveDocument(shown.noteID, content: content, origin: editorID, basedOn: shown.revision)
         }
     }
 

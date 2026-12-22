@@ -52,6 +52,9 @@ final class PDFPaneController: NSObject {
     private(set) var isLocked = false
     /// There is no file to show, or it is not one PDFKit can open.
     private(set) var isMissing = false
+    /// The note's file has not come from the library folder yet. It is
+    /// shown when a round brings it.
+    private(set) var isAwaited = false
     /// The word last looked for is nowhere in the PDF.
     private(set) var notFound = false
     /// A word is being looked for.
@@ -85,6 +88,16 @@ final class PDFPaneController: NSObject {
     @ObservationIgnored var onPlace: (PDFPlace) -> Void = { _ in }
     /// A click landed in the PDF or its thumbnails.
     @ObservationIgnored var onClick: () -> Void = {}
+    /// The note whose PDF is shown, and the library it is read from.
+    @ObservationIgnored private var shownNote: String?
+    @ObservationIgnored private weak var model: AppModel?
+    @ObservationIgnored private var listening = false
+
+    static let missingLine = "This PDF's file is missing from the library."
+    static let notArrivedLine = "This PDF hasn't arrived from the folder yet."
+
+    /// What the pane says in place of the pages when there are none to show.
+    var missingLine: String { isAwaited ? Self.notArrivedLine : Self.missingLine }
 
     override init() {
         super.init()
@@ -113,12 +126,38 @@ final class PDFPaneController: NSObject {
 
     // MARK: Showing a file
 
+    /// Show the PDF of a note. With a library folder in use, a file that is
+    /// not here yet is waited for, and shown when a round brings it.
+    func show(noteOf noteID: String, in model: AppModel) {
+        self.model = model
+        shownNote = noteID
+        let path = ((try? model.store.noteFile(noteId: noteID)) ?? nil)?.path
+        show(path.map { URL(fileURLWithPath: $0) })
+        isAwaited = path == nil && model.libraryFolder?.folder != nil
+        guard isAwaited, !listening else { return }
+        listening = true
+        model.whenFilesArrive { [weak self] in
+            guard let self else { return false }
+            filesArrived()
+            return true
+        }
+    }
+
+    /// Files came from the library folder: the one waited for may be among them.
+    private func filesArrived() {
+        guard isAwaited, let shownNote, let model,
+            let path = ((try? model.store.noteFile(noteId: shownNote)) ?? nil)?.path
+        else { return }
+        show(URL(fileURLWithPath: path))
+    }
+
     /// Show the PDF in `file`, from its first page and fitted to the width.
     func show(_ file: URL?) {
         forgetSearch()
         let document = file.flatMap { PDFDocument(url: $0) }
         pdfView.document = document
         isMissing = document == nil
+        isAwaited = false
         notFound = false
         fitsWidth = true
         // For a pinch, which the view answers by itself. It goes back to

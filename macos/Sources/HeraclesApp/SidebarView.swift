@@ -40,7 +40,8 @@ struct SidebarView: View {
     @Binding var selection: String?
     @Binding var searchText: String
     @State private var renaming: Note?
-    @State private var newTitle = ""
+    /// The title in the Rename alert, and the one it opened with.
+    @State private var newTitle = FieldText("")
     /// Import files let go on the sidebar, where they were let go.
     var importFiles: @MainActor (_ files: [URL], _ parentID: String?, _ beforeID: String?) -> Void = { _, _, _ in }
     /// Open the sheet of File ▸ Library Location… in this window.
@@ -98,8 +99,10 @@ struct SidebarView: View {
             }
         }
         .alert("Rename", isPresented: isRenaming, presenting: renaming) { note in
-            TextField("Title", text: $newTitle)
-            Button("Rename") { model.rename(note.id, to: newTitle) }
+            TextField("Title", text: Binding(get: { newTitle.shown }, set: { newTitle.type($0) }))
+            // With the title as the alert opened with it, nothing is
+            // written: the note may have been renamed elsewhere meanwhile.
+            Button("Rename") { if let title = newTitle.blur() { model.rename(note.id, to: title) } }
             Button("Cancel", role: .cancel) {}
         }
     }
@@ -130,7 +133,8 @@ struct SidebarView: View {
     }
 
     private func startRenaming(_ note: Note) {
-        newTitle = note.title
+        newTitle = FieldText(note.title)
+        newTitle.focus()
         renaming = note
     }
 

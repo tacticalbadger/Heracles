@@ -9,7 +9,8 @@ struct NoteDetailView: View {
     let note: Note
     let workspace: Workspace
     let leafID: String
-    @State private var title = ""
+    /// The title being shown, and what it showed when the caret came.
+    @State private var title = FieldText("")
     /// Goes up each time the title is left for the note's text.
     @State private var intoTheNote = 0
     @FocusState private var titleFocused: Bool
@@ -37,18 +38,18 @@ struct NoteDetailView: View {
                     }
                     .frame(width: EmojiPickerController.size.width, height: EmojiPickerController.size.height)
                 }
-                TextField("Untitled", text: $title)
+                TextField("Untitled", text: Binding(get: { title.shown }, set: { title.type($0) }))
                     .textFieldStyle(.plain)
                     .font(.largeTitle.bold())
                     .focused($titleFocused)
                     .disabled(note.trashed)
                     // From the title, on into the note.
                     .onSubmit {
-                        commitTitle()
+                        write(title.write())
                         intoTheNote += 1
                     }
                     .onKeyPress(.downArrow) {
-                        commitTitle()
+                        write(title.write())
                         intoTheNote += 1
                         return .handled
                     }
@@ -87,18 +88,22 @@ struct NoteDetailView: View {
                     })
             }
         }
-        .onAppear { title = note.title }
+        .onAppear { title = FieldText(note.title) }
         .onChange(of: note.id) {
-            title = note.title
+            title = FieldText(note.title)
+            if titleFocused { title.focus() }
             // The panel was for the note this pane showed before.
             if workspace.iconPanel?.leafID == leafID { workspace.iconPanel = nil }
         }
-        .onChange(of: note.title) { if !titleFocused { title = note.title } }
+        // Renamed elsewhere: an untouched title follows, even with the
+        // caret in it. What is being typed is not replaced.
+        .onChange(of: note.title) { title.stored(note.title) }
         .onChange(of: titleFocused) {
             if titleFocused {
+                title.focus()
                 workspace.tree.focus(leafID)
             } else {
-                commitTitle()
+                write(title.blur())
             }
         }
     }
@@ -114,10 +119,9 @@ struct NoteDetailView: View {
             })
     }
 
-    private func commitTitle() {
-        if title != note.title {
-            model.rename(note.id, to: title)
-        }
+    /// Rename the note, when the person changed its title.
+    private func write(_ typed: String?) {
+        if let typed { model.rename(note.id, to: typed) }
     }
 
     /// A board is as wide as its pane, and so are a PDF, a whiteboard and a

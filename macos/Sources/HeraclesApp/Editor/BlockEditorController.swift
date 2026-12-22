@@ -1557,6 +1557,12 @@ public final class BlockEditorController: NSObject, NSTextViewDelegate {
         textView.insertText(text, replacementRange: NSRange(location: range.lowerBound, length: range.count))
     }
 
+    /// Ask again for each picture the note shows as missing, as when files
+    /// have come from the library folder. Nothing else is touched.
+    func lookAgainForMissingPictures() {
+        page.lookAgainForMissingPictures()
+    }
+
     public func scrollToTop() {
         page.scroll(.zero)
     }

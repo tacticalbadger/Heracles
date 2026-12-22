@@ -21,7 +21,7 @@ struct PDFNoteView: View {
             bar
             Divider()
             if controller.isMissing {
-                ContentUnavailableView("This PDF's file is missing from the library.", systemImage: "doc.questionmark")
+                ContentUnavailableView(controller.missingLine, systemImage: "doc.questionmark")
             } else {
                 PDFPaneHolder(view: controller.view)
             }
@@ -40,13 +40,12 @@ struct PDFNoteView: View {
     }
 
     private func show() {
-        let file = try? model.store.noteFile(noteId: note.id)
         let noteID = note.id
         // Nobody is told the place while the PDF is put up: it would be
         // the first page, written over the place that was kept.
         controller.onPlace = { _ in }
         controller.onClick = { [workspace, leafID] in workspace.tree.focus(leafID) }
-        controller.show(file?.path.map { URL(fileURLWithPath: $0) })
+        controller.show(noteOf: noteID, in: model)
         if let place = workspace.pdfPlaces[noteID] { controller.restore(place) }
         controller.onPlace = { [workspace] place in workspace.pdfPlaces[noteID] = place }
         canMakePage = workspace.canMakePage(of: note)

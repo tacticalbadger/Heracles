@@ -77,7 +77,8 @@ private struct BoardColumnView: View {
     /// False for a list in the trash, which is shown and cannot be changed.
     let canChange: Bool
     let open: (String) -> Void
-    @State private var name = ""
+    /// The column's name, and what it showed when the caret came.
+    @State private var name = FieldText("")
     @State private var newCard = ""
     @State private var isTargeted = false
     @FocusState private var nameFocused: Bool
@@ -86,11 +87,11 @@ private struct BoardColumnView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
                 // A column is renamed where its name is.
-                TextField("Column name", text: $name)
+                TextField("Column name", text: Binding(get: { name.shown }, set: { name.type($0) }))
                     .textFieldStyle(.plain)
                     .font(.headline)
                     .focused($nameFocused)
-                    .onSubmit(commitName)
+                    .onSubmit { commitName(name.write()) }
                     .accessibilityLabel("Column name")
                 Text("\(cards.count)").foregroundStyle(.secondary)
                 Menu {
@@ -135,11 +136,18 @@ private struct BoardColumnView: View {
         } isTargeted: {
             isTargeted = $0
         }
-        .onAppear { name = column.name }
-        // Renamed in another window, or by the core: what is being typed is
-        // not replaced by what is stored.
-        .onChange(of: column.name) { if !nameFocused { name = column.name } }
-        .onChange(of: nameFocused) { if !nameFocused { commitName() } }
+        .onAppear { name = FieldText(column.name) }
+        // Renamed in another window, on another Mac, or by the core: an
+        // untouched name follows, even with the caret in it. What is being
+        // typed is not replaced by what is stored.
+        .onChange(of: column.name) { name.stored(column.name) }
+        .onChange(of: nameFocused) {
+            if nameFocused {
+                name.focus()
+            } else {
+                commitName(name.blur())
+            }
+        }
     }
 
     /// What can be done with the column: from its button, and from a
@@ -155,14 +163,15 @@ private struct BoardColumnView: View {
         }
     }
 
-    private func commitName() {
+    /// Rename the column, when the person changed its name.
+    private func commitName(_ typed: String?) {
         guard canChange else { return }
-        if let renamed = BoardRules.columnName(typed: name, stored: column.name) {
+        if let typed, let renamed = BoardRules.columnName(typed: typed, stored: column.name) {
             model.renameColumn(column.id, to: renamed)
-            name = renamed
+            name.stored(renamed)
         } else {
             // Nothing was left of it, or it is as it was: the stored name shows.
-            name = column.name
+            name.stored(column.name)
         }
     }
 }

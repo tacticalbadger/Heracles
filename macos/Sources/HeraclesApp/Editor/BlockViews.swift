@@ -411,20 +411,29 @@ final class ImageBlockView: BlockView {
         if source != block.imageSource {
             source = block.imageSource
             image = nil
-            if let source {
-                editor?.image(for: source) { [weak self] loaded in
-                    guard let self, self.source == source else { return }
-                    self.image = loaded
-                    self.needsDisplay = true
-                    self.editor?.blockHeightChanged()
-                }
-            }
+            if let source { load(source) }
         }
         let alt = block.attrs["alt"]?.stringValue
         toolTip = block.attrs["title"]?.stringValue ?? alt
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel(alt ?? "Image")
+    }
+
+    /// Ask again for a picture that was not found, as when its file has
+    /// since come from the library folder.
+    func lookAgainIfMissing() {
+        guard image == nil, let source else { return }
+        load(source)
+    }
+
+    private func load(_ source: String) {
+        editor?.image(for: source) { [weak self] loaded in
+            guard let self, self.source == source else { return }
+            self.image = loaded
+            self.needsDisplay = true
+            self.editor?.blockHeightChanged()
+        }
     }
 
     /// The size the picture is drawn at: its own size, or as wide as there

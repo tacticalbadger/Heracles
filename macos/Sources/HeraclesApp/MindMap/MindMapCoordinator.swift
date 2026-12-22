@@ -156,7 +156,7 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
         pendingSave = nil
         guard isDirty, let shown else { return }
         isDirty = false
-        model.saveDocument(shown.noteID, content: map.jsonToSave, origin: coordinatorID)
+        model.saveDocument(shown.noteID, content: map.jsonToSave, origin: coordinatorID, basedOn: shown.revision)
         if let revision = model.documentChange(for: shown.noteID)?.revision {
             self.shown?.revision = revision
         }
@@ -171,7 +171,7 @@ final class MindMapCoordinator: NSObject, MindMapHost, Flushable {
         isDirty = false
         let content = map.jsonToSave
         lastWrite = Task { [model, coordinatorID] in
-            model.saveDocument(shown.noteID, content: content, origin: coordinatorID)
+            model.saveDocument(shown.noteID, content: content, origin: coordinatorID, basedOn: shown.revision)
         }
     }
 

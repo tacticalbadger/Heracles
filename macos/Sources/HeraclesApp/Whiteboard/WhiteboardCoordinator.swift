@@ -151,7 +151,7 @@ final class WhiteboardCoordinator: NSObject, WhiteboardHost, Flushable {
         pendingSave = nil
         guard isDirty, let shown else { return }
         isDirty = false
-        model.saveDocument(shown.noteID, content: board.json, origin: coordinatorID)
+        model.saveDocument(shown.noteID, content: board.json, origin: coordinatorID, basedOn: shown.revision)
         if let revision = model.documentChange(for: shown.noteID)?.revision {
             self.shown?.revision = revision
         }
@@ -166,7 +166,7 @@ final class WhiteboardCoordinator: NSObject, WhiteboardHost, Flushable {
         isDirty = false
         let content = board.json
         lastWrite = Task { [model, coordinatorID] in
-            model.saveDocument(shown.noteID, content: content, origin: coordinatorID)
+            model.saveDocument(shown.noteID, content: content, origin: coordinatorID, basedOn: shown.revision)
         }
     }
 

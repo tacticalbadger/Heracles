@@ -106,6 +106,11 @@ final class BlockEditorView: NSView {
 
     func blockView(for id: String) -> BlockView? { views[id] }
 
+    /// Ask again for each picture shown as missing.
+    func lookAgainForMissingPictures() {
+        for case let view as ImageBlockView in views.values { view.lookAgainIfMissing() }
+    }
+
     /// The text view of a block's own text. For a cell of a table, the
     /// table's one text view, which this puts over the cell.
     func textView(for id: String) -> BlockTextView? {

@@ -194,6 +194,33 @@ public final class AppModel {
         attempt { try store.saveDocument(noteId: noteID, content: content, origin: origin) }
     }
 
+    /// Save a note's content from an editor, naming the revision the
+    /// editor's content was made from: the one it last loaded, or the one
+    /// its own last save became. If a version from the library folder was
+    /// stored since, the core keeps that version as a copy beside the note
+    /// before this save writes over it. Otherwise, and always with no
+    /// folder, this is `saveDocument(_:content:origin:)`.
+    public func saveDocument(_ noteID: String, content: String, origin: String?, basedOn revision: Int64) {
+        attempt { try store.saveDocumentFrom(noteId: noteID, content: content, origin: origin, basedOn: revision) }
+    }
+
+    /// Call `heard` after each round that brings pictures or PDFs here, for
+    /// as long as it returns true: what shows a picture or a PDF that had
+    /// not arrived asks for it again. With no library folder, never.
+    func whenFilesArrive(_ heard: @escaping @MainActor @Sendable () -> Bool) {
+        guard let sync = libraryFolder else { return }
+        withObservationTracking {
+            _ = sync.arrivals
+        } onChange: { [weak self] in
+            // Told before the number changes: what arrived is looked for
+            // once it has.
+            Task { @MainActor in
+                guard heard() else { return }
+                self?.whenFilesArrive(heard)
+            }
+        }
+    }
+
     public func search(_ query: String) -> [SearchHit] {
         (try? store.searchNotes(query: query, limit: 50)) ?? []
     }

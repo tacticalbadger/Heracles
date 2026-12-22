@@ -160,9 +160,10 @@ private struct TaskFields: View {
     let onGitHubBoard: Bool
     let openSubtask: (String) -> Void
 
-    @State private var title = ""
-    @State private var notes = ""
-    @State private var location = ""
+    /// The task's text, and what each field showed when the caret came.
+    @State private var title = FieldText("")
+    @State private var notes = FieldText("")
+    @State private var location = FieldText("")
     @State private var newLabel = ""
     @State private var newSubtask = ""
     @State private var newComment = ""
@@ -183,18 +184,18 @@ private struct TaskFields: View {
                     .toggleStyle(.checkbox)
                     .labelsHidden()
                     .disabled(card?.gone == true)
-                TextField("Task", text: $title, axis: .vertical)
+                TextField("Task", text: Binding(get: { title.shown }, set: { title.type($0) }), axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.title2.bold())
                     .focused($focus, equals: .title)
-                    .onSubmit { save(title: title) }
+                    .onSubmit { save(title: title.write()) }
                     .disabled(card?.gone == true)
             }
             if let card {
                 GitHubPublicFields(task: task, card: card, columns: columns, comments: issueComments)
             }
             section("Notes") {
-                TextEditor(text: $notes)
+                TextEditor(text: Binding(get: { notes.shown }, set: { notes.type($0) }))
                     .font(.body)
                     .frame(minHeight: 70)
                     .focused($focus, equals: .notes)
@@ -220,10 +221,10 @@ private struct TaskFields: View {
                 }
                 GridRow {
                     Text("Location").foregroundStyle(.secondary)
-                    TextField("None", text: $location)
+                    TextField("None", text: Binding(get: { location.shown }, set: { location.type($0) }))
                         .textFieldStyle(.roundedBorder)
                         .focused($focus, equals: .location)
-                        .onSubmit(saveLocation)
+                        .onSubmit { saveLocation(location.write()) }
                 }
                 if task.parentTaskId != nil, !columns.isEmpty, !onGitHubBoard {
                     GridRow {
@@ -328,31 +329,38 @@ private struct TaskFields: View {
             }
         }
         .onAppear {
-            title = task.title
-            notes = task.description
-            location = task.location ?? ""
+            title = FieldText(task.title)
+            notes = FieldText(task.description)
+            location = FieldText(task.location ?? "")
         }
         // Text is saved when the keyboard leaves it, when the window moves
-        // on to another task, and when it closes.
+        // on to another task, and when it closes. Only what the person
+        // changed is written.
         .onDisappear {
-            save(title: title)
+            save(title: title.blur())
             saveNotes()
-            saveLocation()
+            saveLocation(location.blur())
         }
-        .onChange(of: focus) { left, _ in
+        .onChange(of: focus) { left, arrived in
             switch left {
-            case .title: save(title: title)
+            case .title: save(title: title.blur())
             case .notes: saveNotes()
-            case .location: saveLocation()
+            case .location: saveLocation(location.blur())
+            case nil: break
+            }
+            switch arrived {
+            case .title: title.focus()
+            case .notes: notes.focus()
+            case .location: location.focus()
             case nil: break
             }
         }
-        .onChange(of: notes) { saveNotesSoon() }
-        // Changed from elsewhere: what is stored is shown, unless the
-        // field is being typed in.
-        .onChange(of: task.title) { if focus != .title { title = task.title } }
-        .onChange(of: task.description) { if focus != .notes { notes = task.description } }
-        .onChange(of: task.location) { if focus != .location { location = task.location ?? "" } }
+        .onChange(of: notes.shown) { saveNotesSoon() }
+        // Changed from elsewhere: an untouched field follows what is
+        // stored, even with the caret in it. What is being typed is kept.
+        .onChange(of: task.title) { title.stored(task.title) }
+        .onChange(of: task.description) { notes.stored(task.description) }
+        .onChange(of: task.location) { location.stored(task.location ?? "") }
         .alert("Edit comment", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), presenting: editing) { comment in
             TextField("Comment", text: $editedBody)
             Button("Save") { model.updateComment(comment.id, editedBody) }
@@ -362,8 +370,8 @@ private struct TaskFields: View {
 
     @State private var notesSave: Task<Void, Never>?
 
-    private func save(title: String) {
-        guard title != task.title else { return }
+    private func save(title: String?) {
+        guard let title, title != task.title else { return }
         guard card != nil else {
             model.renameTask(task.id, to: title)
             return
@@ -371,7 +379,7 @@ private struct TaskFields: View {
         // An issue's title is GitHub's to change. Refused, the field goes
         // back to what GitHub has.
         Task {
-            if !(await model.github.setTitle(task.id, title)) { self.title = task.title }
+            if !(await model.github.setTitle(task.id, title)) { self.title.stored(task.title) }
         }
     }
 
@@ -385,9 +393,10 @@ private struct TaskFields: View {
         Task { await model.github.move(task.id, to: completed ? .done : .backlog) }
     }
 
+    /// The keyboard left the notes, or the window is moving on.
     private func saveNotes() {
         notesSave?.cancel()
-        if notes != task.description { model.updateTask(task.id, TaskPatch(description: notes)) }
+        writeNotes(notes.blur())
     }
 
     /// Notes are saved once typing pauses, not on every key.
@@ -395,12 +404,17 @@ private struct TaskFields: View {
         notesSave?.cancel()
         notesSave = Task {
             try? await Task.sleep(for: .milliseconds(600))
-            if !Task.isCancelled { saveNotes() }
+            if !Task.isCancelled { writeNotes(notes.write()) }
         }
     }
 
-    private func saveLocation() {
-        let trimmed = location.trimmingCharacters(in: .whitespaces)
+    private func writeNotes(_ typed: String?) {
+        if let typed, typed != task.description { model.updateTask(task.id, TaskPatch(description: typed)) }
+    }
+
+    private func saveLocation(_ typed: String?) {
+        guard let typed else { return }
+        let trimmed = typed.trimmingCharacters(in: .whitespaces)
         if trimmed != (task.location ?? "") {
             model.updateTask(task.id, TaskPatch(location: .some(trimmed.isEmpty ? nil : trimmed)))
         }

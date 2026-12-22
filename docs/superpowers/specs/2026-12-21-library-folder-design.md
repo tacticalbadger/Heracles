@@ -120,7 +120,8 @@ is. This Mac carries on with its working copy alone.
 
 The choice belongs to the Mac, not to the library: it is kept in the
 app's preferences, as a bookmark that follows the folder if it is renamed
-or moved, with the path beside it.
+or moved, with the path beside it. A bookmark that leads into the Trash is
+not followed.
 
 ### Day to day
 
@@ -326,8 +327,9 @@ index.
 A gone mark deletes the thing on the other side only when both of these
 hold:
 
-1. the mark's counts are ahead of, or the same as, the other side's **on
-   both parts**: the Mac that deleted had seen every change, to what the
+1. the mark's counts are ahead of the other side's on what the thing
+   says, and ahead of or the same as them on where it sits (**both
+   parts**): the Mac that deleted had seen every change, to what the
    thing says and to where it sits; and
 2. **nothing that will be inside it after this join is staying.** A
    thing inside it with no mark against it stays: one that both sides
@@ -337,9 +339,11 @@ hold:
 
 Otherwise the thing stays, or is brought back from the folder's library,
 and its "what it says" count for this working copy goes up by one, so
-that its staying outranks the mark on every Mac. A library file is a
-whole database, so anything in it that is there has everything it is
-inside there too: what has to be brought back can always be.
+that its staying outranks the mark on every Mac. A thing whose counts
+already outrank the mark is not counted again, so joining the same file
+twice counts nothing twice. A library file is a whole database, so
+anything in it that is there has everything it is inside there too:
+what has to be brought back can always be.
 
 A join deletes exactly the things it has decided to delete, lowest first,
 and names them. If the database's own cascade would take anything else,
@@ -359,8 +363,9 @@ The version that loses becomes a new thing:
   id, if several). A working copy's name is the Mac's name when its id
   was made, recorded once and never changed, so both Macs write the same
   title.
-- It sits beside the original: same parent or column, same position, not
-  a favourite. Its times are the losing version's.
+- It sits beside the original: same parent or column, not a favourite,
+  made at the same position and then given the place just after it.
+  Its times are the losing version's.
 - A copy of a note has no notes inside it. A copy of a task has no
   subtasks and no comments. Those stay with the original.
 
@@ -382,9 +387,12 @@ itself:
   library's id, so two Macs make the same one.
 - Siblings left sharing a position are given positions of their own, in
   order of position, then title, then id, for notes, columns and tasks.
+  A kept-twice copy that no working copy has moved is the one exception
+  to "a change this Mac makes": it is recorded in its new place with its
+  fixed counts, so a delete of it made elsewhere still holds.
 
-"First" here is by position and then by id, never by anything only one
-Mac has.
+"First" here is by position and then by id, with a notebook not in the
+Trash before one that is, never by anything only one Mac has.
 
 ### What does not travel
 
@@ -409,10 +417,12 @@ part made with the library. Two things are guarded against:
   fresh random part and is a new working copy from then on.
 - **A working copy put back from an old backup,** or one that lost its
   last moments to a power cut. Its counts are lower than ones it has
-  already sent. Before stamping, if the folder's library has a higher
+  already sent. When a join finds that the folder's library has a higher
   count for this very id than this copy holds, the copy takes a fresh
   random part. What it then stamps is apart from the folder's version,
-  not behind it, so nothing it holds is overruled.
+  not behind it, so nothing it holds is overruled. A part it had already
+  stamped under the old id before that join is set apart in the same way,
+  unless this Mac's own clock shows it is simply older.
 
 The id of the working copy that wrote a library file is in the file. A
 reader uses it only to say who wrote the file.
@@ -425,11 +435,16 @@ library file with another id is never joined except as the table in
 
 - **Add This Mac's Notes to It** takes the folder's id and joins.
 - **Use That Library** sets this Mac's database aside whole, as
-  `backups/set-aside-<date and time>.db`, which is never removed by
+  `backups/set-aside-<date and time>.db`, with its pictures and PDFs in a
+  folder of the same name beside it, which is never removed by
   Heracles and whose place the sheet then shows. It clears this Mac's
-  library without marking anything gone, takes the folder's id, and
-  takes everything in. This Mac's GitHub board is kept as it is, and put
-  in the first notebook of the library that was taken.
+  library without marking anything gone, takes the folder's id, forgets
+  every id this library had before (so no late file of the library set
+  aside is ever joined in), and takes everything in. A note both
+  libraries hold keeps its document's revisions going on from where they
+  were here. This Mac's GitHub board is kept as it is, and put in the
+  first notebook of the library that was taken, one not in the Trash
+  before one that is.
 - Either way the windows follow through the change feed. Nothing is
   restarted.
 - A stray library file in the folder that carries the id this Mac had
@@ -543,8 +558,9 @@ never runs again loses nothing either:
 
 - Any other `*.heracles` file in the folder that is a library with this
   library's id is joined like the main file, and then moved to the Trash.
-- iCloud's unresolved versions of the library file are each joined and
-  then marked resolved.
+- iCloud's unresolved versions of the library file are each joined, and
+  marked resolved only when every one of them was this library's and was
+  joined. Otherwise none is resolved.
 - A file that is not a library, or has an id this Mac has never had, is
   left alone.
 
@@ -561,8 +577,10 @@ never runs again loses nothing either:
 ## Pictures and PDFs
 
 - A note can arrive before its picture. The note shows the picture's
-  empty place, as a missing picture shows today, and the picture appears
-  by itself once a round has carried it, without the note being reopened.
+  empty place, as a missing picture shows today. In a page the picture
+  appears by itself once a round has carried it, without the note being
+  reopened. On a whiteboard's card or a mind map's topic it shows when
+  the note is opened again.
 - A PDF whose file has not arrived says so in its pane, and shows itself
   when the file has.
 - A PDF leaves the folder when the last note showing it is deleted for
@@ -577,7 +595,10 @@ never runs again loses nothing either:
 A mistake in the joining would be carried to every Mac. So, once on each
 day that anything is taken in, and before the first of it, this Mac's
 database is copied whole into its `backups/` folder as
-`before-folder-<date>.db`. The newest five are kept.
+`before-folder-<date>.db`, with a folder of the same name beside it that
+holds its pictures and PDFs (links to the same bytes where the disk
+allows, copies where it does not). The newest five are kept, each with
+its folder.
 
 Going back to one is done by hand and is not a feature here. How is
 written in `docs/status.md` with the rest: the library put back is given
@@ -588,8 +609,10 @@ a new id and a new folder, so that the other Macs are asked, and answer
 
 A sixth schema. It adds tables and alters none: the counts, hashes, times
 and gone marks; the names of the working copies; and the library's and
-this working copy's ids. A library this version has opened is refused by
-0.7.0 and everything before it, as each earlier step was. Nothing that
+this working copy's ids. It also adds one index, on a document's note and
+revision, so that a stamp reads revisions without reading documents. A
+library this version has opened is refused by 0.7.0 and everything
+before it, as each earlier step was. Nothing that
 was in the library is altered, which is tested against a library made by
 each earlier schema, as before.
 
@@ -707,3 +730,159 @@ above. They are kept here because each must have a test.
 - The functions the core offers the app, and how the app's part is
   divided among its files.
 - The exact words of anything not quoted here.
+
+## Settled while it was built
+
+Each of these was decided while the design was being built, where the
+text above was silent, loose or wrong. The text above has been brought
+into line with them. The record of the build has the reason for each.
+
+### The folder
+
+- A file Heracles set aside itself, `library (unreadable <date>).heracles`,
+  is not a stray. It is never copied, read or joined again.
+- A stray that goes between the listing of the folder and its copy (a
+  service removing its own conflict copy) is skipped.
+- The private file is put on the disk before it is renamed into the
+  folder.
+- A folder that went away in the middle of a round is never made again.
+  Only the folder the person chose is ever made, once, when it is chosen.
+- A file put where none was expected is placed only if none is there, in
+  one step: a link to the final name, which refuses one that is there.
+  Where no link can be made at all, it is a check and then a rename.
+- A good library file of this library that carries no file id is joined,
+  not skipped.
+- A bookmark that leads into the Trash is not followed. The saved path is
+  used instead, so the folder is treated as one that cannot be reached.
+- A folder of other things that also holds a `library.heracles` that is
+  newer or cannot be read is used itself, and the round judges that file.
+- A bookmark that still leads somewhere but is out of date is followed,
+  and saved afresh.
+
+### The joining
+
+- This Mac is **ahead** of the file when it holds something the file
+  lacks: the file has no row for a thing, or this Mac's counts for a part
+  are ahead of or apart from the file's, or the counts are the same while
+  a hash or the gone mark differs. A part the file is ahead on that could
+  not be taken does not make this Mac ahead, so two Macs never write back
+  and forth over a thing neither can take.
+- A join never deletes a document row. Where the file's note has no
+  document and this Mac's has one, an empty document is stored at the
+  next revision, and it counts as this Mac's own change.
+- A join that would plan for ever is stopped and fails in its own words.
+- A file that contradicts itself (a row not gone with no thing behind it,
+  or a gone mark against a thing the same file holds) counts as not
+  having that thing. A row whose counts cannot be read is left like any
+  other thing the file does not account for, and the rest is joined.
+- The time a thing was made becomes the earlier of the two, so two Macs
+  that make the same thing end with the same time.
+- A join takes the names of working copies the file has and this library
+  lacks.
+- On what a thing says, a gone mark must be strictly ahead: the same
+  counts with one side gone are apart, as "Counts" says. On where it
+  sits, ahead or the same is enough.
+- A thing that stays against a mark is counted again only if its counts
+  do not already outrank the mark. A thing brought back keeps the greater
+  of the mark's and the file's counts for where it sits.
+- A working copy that went back and had already stamped under its old id
+  keeps what it typed: each part the file holds a greater old-id count for
+  is left to catch up only if the two differ in that count alone and this
+  Mac's own time for it is the earlier. Otherwise it is set apart, and
+  both versions are settled by the ordinary rules. Where the Mac cannot
+  tell, both are kept.
+- A kept-twice copy that no working copy has moved keeps its fixed counts
+  when putting things right gives it the place after its original, so
+  that a delete of it made elsewhere still holds. Everything else putting
+  things right moves is this Mac's change.
+- If a delete would leave no notebook and the notebook worked out from
+  the library's id is itself to be deleted, it stays.
+- The GitHub board is never put in a notebook in the Trash while one is
+  out of it: the first notebook is one not in the Trash, then by
+  position, then by id.
+- A save makes a copy of the stored version only while the stored
+  revision is the one a join took from the folder, so this Mac's own later
+  save is never copied. A page left empty by this Mac's own join is not
+  recorded as taken from the folder.
+- A task's copy takes its list from the losing version and its column
+  from its original's place.
+
+### Choosing and the sheet
+
+- A folder that could not be looked at when it was chosen is not used:
+  nothing is kept or written, and the folder in use before, if any, goes
+  on as it was.
+- "Never used" is checked again at the last moment before **Use That
+  Library** is carried out for a Mac that has never been used. If a note
+  was made meanwhile, the question is asked instead.
+- **Stop Using This Folder** also stops a round that is under way: it
+  joins, writes, carries and moves nothing more.
+- An answer that fails leaves the question waiting, and says so. With no
+  folder in use the state goes back to none.
+- Before an answer is carried out the folder is looked at again, and the
+  table applied to what is there now.
+- While a choice is looked into, the sheet says so and its buttons wait.
+  **Done** stays, and closing the sheet then forgets a question nobody is
+  there to answer, as **Cancel** does.
+- Writing this Mac's library over a never-used one carries pictures and
+  PDFs into the folder only after the library file is in place.
+- Sentences the design did not give: "That folder can't be reached.
+  Nothing was changed."; "That couldn't be done. The folder was left as
+  it was."; "This is a trial run. It uses only the folder it was started
+  with."; "Looking at the folder…"; with no folder, "The library is kept
+  on this Mac only."; and for a folder holding another library, at the
+  foot of the sidebar, "This folder already holds a Heracles library."
+- A trial run (`HERACLES_DATA_DIR` set) applies the table to the one
+  folder `HERACLES_LIBRARY_FOLDER` names, at launch, and can choose no
+  other.
+
+### The round
+
+- iCloud's hidden versions are resolved only when every one was this
+  library's and was joined. One that cannot be copied is skipped.
+- The state says "Up to date" only when the folder's file holds what this
+  Mac has: not while an unreadable file waits, and not after the write
+  step has turned back three times.
+- What the round's own stamp found counts as a change still owed to the
+  folder.
+- A change that a service's conflict copy brought makes the round write
+  the folder's file.
+- A round that stops (a newer file, another library, a join that failed,
+  an unreadable file waiting) carries and sweeps nothing.
+- Every round records how the folder stood when it ended, and a change
+  the watcher reports that is only that is not a reason for another
+  round. While the folder cannot be reached the watcher starts no round:
+  the minute's tick, and the app or the Mac coming back, do.
+- Each error other than a join that failed is shown as a folder that
+  cannot be reached.
+- Launch starts a round at once, and does not wait for it.
+- Only a page's editor shows a picture that arrives late without the
+  note being opened again. A PDF that arrives late opens at its first
+  page.
+- A field remembers what it showed when the caret arrived, writes only
+  what differs from that (on leaving, and on Return, the down arrow and a
+  task's notes' own pause), and follows the store while it is unchanged.
+
+### Safety copies
+
+- Both the daily safety copy and the copy set aside by **Use That
+  Library** have beside them a folder of the same name holding their
+  pictures and PDFs, laid out as in the data folder: links to the same
+  bytes where the disk allows, copies where it does not. A picture that
+  has not arrived yet is left out. A daily copy that is pruned takes its
+  folder with it. If that folder cannot be made whole, the copy has
+  failed and the join or the answer does not go ahead.
+- **Use That Library** forgets every library id this library had, so a
+  late file of the library set aside is refused for good.
+- A note both libraries hold keeps its document's revisions going on
+  from where they were, so an open editor sees the taken version as newer.
+
+### Speed
+
+- The sixth schema gains one index, on a document's note and revision,
+  so that a stamp reads revisions without reading each document.
+- A join does not check a whole private copy again that this run has
+  just found good, by its size, time and file number. Every check of
+  each thing in it still runs.
+- A round still stamps three times: once by itself, and twice in the
+  join, at its start and its end.

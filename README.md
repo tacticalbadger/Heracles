@@ -37,6 +37,7 @@ What is built, what is missing and what has not been checked is recorded in [`do
 - **Quick Open** (⌘K) to jump to a note by name.
 - **Import and export.** Import Markdown, HTML, Word (`.docx`), Excel (`.xlsx`) and CSV files as pages, and PDFs as themselves, from **File ▸ Import…** or by dropping them on the sidebar. A sheet comes in as a table showing what Excel showed, and a Word file with its headings, lists, tables and pictures. Nothing is saved back as Word or Excel. Export a note as Markdown with its pictures beside it. See [Importing files](#importing-files).
 - **Links between notes.** `heracles://` links open a note, or scroll to one block of it.
+- **A library folder.** Keep the library in a folder you choose, in OneDrive, in iCloud Drive or anywhere on the Mac, and a second Mac pointed at the same folder shows the same notes. There is no sign-in: the service's own app carries the folder. **File ▸ Library Location…** See [A library folder](#a-library-folder).
 
 ## GitHub
 
@@ -237,11 +238,12 @@ The app keeps everything in `~/Library/Application Support/Heracles/`:
 | `heracles.db` | Notes, documents, boards, GitHub issues as last seen, and the search index, in SQLite |
 | `images/` | Pictures, one file each, named by their content |
 | `files/` | PDFs, kept whole, one file each, named by their content |
-| `backups/` | The copy made of the original app's library before it was imported |
+| `backups/` | The copy made of the original app's library before it was imported. With a library folder, also a copy of the library made before the first change taken in from the folder each day (`before-folder-<date>.db`, the newest five kept), and the library set aside by **Use That Library** (`set-aside-<date and time>.db`, never removed). Each has a folder of the same name beside it holding its pictures and PDFs |
+| `folder/` | With a library folder, private copies of the folder's library file, made to read it and to write it. Heracles never opens a database inside the folder itself |
 
 Two more files sit beside `heracles.db`: `heracles.db-wal`, the log SQLite writes each change to first, and `heracles.db-shm`. They are part of the database. To copy a library or back it up, quit the app and copy the whole folder. Through 0.6.0 the log is folded into `heracles.db` only once it has grown to about 4 MB, so a small library can sit in the log for weeks, and a copy of `heracles.db` alone would be empty. From 0.7.0 on, the app folds the log in and empties it when it quits and when it opens a library.
 
-A version of Heracles with PDFs and whiteboards brings the library's format forward the first time it opens it. Nothing in it is altered, and a version from before will no longer open it: it says the library was written by a newer version. Version 0.7.0, which has mind maps, moves the format forward once more, in the same way: a library it has opened is refused by 0.6.0 and every version before.
+A version of Heracles with PDFs and whiteboards brings the library's format forward the first time it opens it. Nothing in it is altered, and a version from before will no longer open it: it says the library was written by a newer version. Version 0.7.0, which has mind maps, moves the format forward once more, in the same way: a library it has opened is refused by 0.6.0 and every version before. The version with the library folder moves it forward again, to a sixth schema: a library it has opened is refused by 0.7.0 and every version before.
 
 The original Heracles app (version 0.1) kept its library in the same folder, in `heracles.sqlite`. The first time the app starts and finds that file, it backs it up, reads the backup, and copies the library into `heracles.db`. The old file is never changed.
 
@@ -250,6 +252,34 @@ To try the app on a different folder, start it with `HERACLES_DATA_DIR` set:
 ```bash
 HERACLES_DATA_DIR=~/heracles-trial build/Heracles.app/Contents/MacOS/Heracles
 ```
+
+Such a run uses no library folder, whatever was chosen, unless `HERACLES_LIBRARY_FOLDER` names one for it.
+
+## A library folder
+
+**File ▸ Library Location…** chooses a folder, in OneDrive, in iCloud Drive or anywhere else on the Mac, and Heracles keeps the library there. A second Mac pointed at the same folder shows the same notes. There is no sign-in to any service and nothing to export: the service's own app carries the folder, as it carries everything else in it.
+
+- **Choosing.** An empty folder gets the library. A folder that holds this same library is used, and what it has is taken in. A folder of other things gets a folder named `Heracles` made inside it, and the sheet says so. A library that has never been used (one notebook named "Notebook" and nothing else) gives way without a question, on either side. If the folder holds another library and both have notes, Heracles asks: **Add This Mac's Notes to It** (the default: both sets of notes in one library, nothing lost), **Use That Library** (this Mac's notes are set aside in a file that is kept, and the folder's take their place) or **Cancel**. Until it is answered, nothing is written to the folder.
+- **Day to day, nothing.** What is typed is in the folder a few seconds after the typing stops, and appears on the other Mac once the service has delivered it, in whatever is open there. The sheet shows one line of state. The foot of the sidebar shows it too, but only when something is wrong. Nothing about the folder ever appears as an alert.
+- **A working copy stays on each Mac.** The library in `~/Library/Application Support/Heracles/` is still the one every window reads and writes, with its pictures and PDFs. The app opens, types and quits as fast as before, and goes on working when the folder cannot be reached: the sheet says so, and it catches up by itself when the folder is back.
+- **Changed on both Macs.** If one page, whiteboard or mind map, or one task's title or notes, was changed on both Macs before either saw the other's change, both versions are kept. The note keeps the later one, and the earlier becomes a note beside it, titled with the Mac it came from: "Garden plan (from Study MacBook)". Anything else changed on both, a title, an icon, a place, a task ticked on one and dated on the other, goes to the later change. A title typed on both Macs within the same half minute goes to the later typing, with no copy.
+- **Deleted on one Mac.** A delete reaches the other Mac only if the Mac that deleted had seen everything done to that thing there. Otherwise the thing stays, and a section deleted on one Mac comes back holding a page that was edited in it on the other.
+- **What does not travel:** the GitHub board (each Mac's is its own, filled by its own sign-in), window layouts and the app's preferences. The choice of folder belongs to the Mac.
+- **Stop Using This Folder** leaves the folder and everything in it as it is. The Mac carries on with its working copy alone.
+- **A copy kept for safety.** Before the first change taken in from the folder each day, the library is copied whole into `backups/`, with its pictures and PDFs beside it. The newest five are kept. Going back to one is done by hand, as [`docs/status.md`](./docs/status.md#a-library-folder) says.
+
+The folder holds:
+
+```
+library.heracles      the whole library in one file, only ever replaced whole
+images/ab/abcdef…     pictures, one file each, named by their content
+files/ab/abcdef…      PDFs, one file each, named by their content
+```
+
+Heracles never opens a database inside the folder. A file is written somewhere private, or in the folder under a hidden name, and then moved into place whole in one step, so whoever reads it reads a whole file.
+
+- **The size is the limit.** The library file is written and uploaded whole after each pause in typing, so the cost of a save grows with the library. A library of 2,000 pages of about 2 KB each makes a file of about 17.7 MB.
+- **Not tried:** a real OneDrive or iCloud Drive folder, and a second Mac. The tests run two and three libraries, and two copies of the app's model, on ordinary folders of one Mac. See [`docs/status.md`](./docs/status.md#a-library-folder).
 
 ## Documentation
 

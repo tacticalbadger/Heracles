@@ -52,6 +52,7 @@ cargo test                           # the core: storage, documents, search, imp
 swift test --package-path macos      # the bindings, the app's model, the editor
 build/Heracles.app/Contents/MacOS/Heracles --self-test
 macos/window-check.sh                # the running app's menus and windows
+macos/folder-check.sh                # two copies of the app on one library folder
 ```
 
 The editor's tests drive the real text views in a window that is never
@@ -109,6 +110,26 @@ that follows the front window is greyed in it. The copy's windows show on
 the screen for a few seconds. It does not take the keyboard, and the app refuses
 `--window-check` anywhere but in such a copy.
 
+`macos/folder-check.sh` is two Macs on one machine. It starts two copies
+of `build/Heracles.app`, each with a library of its own and both pointed
+at one library folder, all under `build/folder-check/`, and named as two
+Macs with `HERACLES_DEVICE`. The copies take turns through files in that
+folder: a page made on one reaches the other, then an edit made on the
+other comes back; a page changed on both at once is kept twice; two tasks
+of one list ticked one on each; a section deleted on one while a page in
+it is edited on the other comes back holding it; a picture travels; and a
+page made just before one copy quits reaches the other. Each copy then
+checks its own database is whole. It prints `FOLDER CHECK PASSED` and
+exits 0, or says what failed. Neither copy is brought to the front, and
+the app refuses `--folder-check` without `HERACLES_DATA_DIR`. It uses no
+folder outside `build/folder-check/`, and no service: an ordinary folder
+is what it tries.
+
+The core's tests of the library folder are `core/tests/folder_*.rs`, and
+the app's are the `LibraryFolder…Tests` suites. Each works in throwaway
+folders, with invented Macs, a stand-in Trash, a stand-in clock and a
+stand-in for iCloud's hidden versions.
+
 The readers of Word, Excel and CSV files are tested against files the tests
 make themselves (`core/tests/support/office.rs` writes a zip, and the
 smallest workbook and document that are still one). No file from Word or
@@ -134,6 +155,16 @@ card and to answer a key in a card.
 make, 200 of its pages and 1 MB as stored, in seven shapes of text from a
 book's long lines to an index's short ones, and is run the same way with its
 name in place of the other.
+
+`LibraryFolderLimitTests` does it for a round of the library folder with
+nothing to do, on a library of 2,000 pages: how long the main thread is
+held. The core's half of that measure, the stamp, the join and the
+library file, is `core/tests/folder_size.rs`, which is ignored by a plain
+`cargo test`:
+
+```bash
+cargo test --release --test folder_size -- --ignored --nocapture
+```
 
 The limit is `PAGE_CELLS` in `core/src/doc/table.rs`. The sentence a page
 shows when a sheet is cut is made from it.
@@ -462,6 +493,19 @@ backed up and never modified. To use a different folder:
 
 ```bash
 HERACLES_DATA_DIR=/tmp/heracles-trial build/Heracles.app/Contents/MacOS/Heracles
+```
+
+Such a run uses no library folder, whatever the preferences say. Two more
+settings make it use one, and let one machine stand for two Macs:
+
+| Setting | What it does |
+|---|---|
+| `HERACLES_LIBRARY_FOLDER` | The library folder this run uses, and the only one it can use. At launch the run applies the choosing table to it, as **File ▸ Library Location…** would. Without `HERACLES_DATA_DIR` it is ignored |
+| `HERACLES_DEVICE` | Which Mac this run says it is, as a hardware id and a name with a bar between them, for example `trial-a` and `Study MacBook` (see below). The name is what a copy kept twice is titled with. Without it a run is this Mac, by its own hardware id and name |
+
+```bash
+HERACLES_DATA_DIR=/tmp/trial-a HERACLES_LIBRARY_FOLDER=/tmp/trial-folder HERACLES_DEVICE='trial-a|Study MacBook' build/Heracles.app/Contents/MacOS/Heracles
+HERACLES_DATA_DIR=/tmp/trial-b HERACLES_LIBRARY_FOLDER=/tmp/trial-folder HERACLES_DEVICE='trial-b|Kitchen MacBook' build/Heracles.app/Contents/MacOS/Heracles
 ```
 
 ## If `xcodebuild` or `swift test` cannot find Xcode

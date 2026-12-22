@@ -5,6 +5,73 @@ All notable changes to Heracles are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+A library folder: the library kept in a folder you choose, in OneDrive,
+in iCloud Drive or anywhere on the Mac, and shared by every Mac pointed
+at it.
+
+**The library's format moves forward.** The first time this version opens
+a library it adds what the folder needs. Nothing that was in it is
+changed, and a version before this one will no longer open it.
+
+The library folder has passed its tests and has not had a day's use. It
+has not been tried with a real OneDrive or iCloud Drive folder, or on a
+second Mac.
+
+### Added
+
+- **A library folder.** **File ▸ Library Location…** chooses a folder,
+  and Heracles keeps the library there: one file, `library.heracles`,
+  only ever replaced whole, and a file for each picture and PDF. A
+  second Mac pointed at the same folder shows the same notes, and a
+  change made on one appears on the other while it is running. There is
+  no sign-in: the service's own app carries the folder.
+- **A working copy on each Mac.** Every window still reads and writes the
+  library in `~/Library/Application Support/Heracles/`, so the app never
+  waits on the folder, and goes on working when it cannot be reached.
+- **What is in the folder is chosen with care.** An empty folder gets the
+  library, a folder of other things gets a `Heracles` folder inside it,
+  and a library that has never been used gives way without a question.
+  Two libraries that both have notes make Heracles ask: **Add This Mac's
+  Notes to It** (the default), **Use That Library** or **Cancel**.
+- **Nothing typed is lost.** A page, whiteboard or mind map, or a task's
+  title or notes, changed on both Macs is kept twice: the later version
+  in the note, the earlier beside it, titled with the Mac it came from.
+  Anything else changed on both goes to the later change. A delete
+  reaches another Mac only if the Mac that deleted had seen everything
+  done to that thing there.
+- **One line of state** in the sheet, and at the foot of the sidebar when
+  something is wrong: the folder cannot be reached, its library was
+  written by a newer version, cannot be read, or could not be taken in.
+- **A copy kept for safety.** Before the first change taken in from the
+  folder each day, the library is copied into `backups/`, with its
+  pictures and PDFs beside it. The newest five are kept. The library set
+  aside by **Use That Library** is kept the same way, and never removed.
+- **Conflict copies a service makes** of the library file are taken in
+  and moved to the Trash. iCloud's hidden versions of it are taken in,
+  and marked resolved once every one of them has been. A file that is
+  another library's is left alone.
+- `macos/folder-check.sh` runs two copies of the app on one folder and
+  checks that they end the same.
+
+### Changed
+
+- **The library's format moves forward again**, to a sixth schema, which
+  adds four tables for the folder and one index, and alters nothing that
+  was there. A library this version has opened is refused by 0.7.0 and
+  every version before it, which say it was written by a newer version.
+  The Windows app cannot open such a library either until it takes this
+  core.
+- **A field writes only what was typed in it.** A note's title, a task's
+  title, notes and location, a column's name, and Rename in the sidebar
+  remember what they showed when the caret arrived, write only when the
+  text differs from that, and follow a change made elsewhere until then.
+  Before, a field left with the caret resting in it wrote its old text
+  back over a change made in another window.
+- **A save of a page, whiteboard or mind map names the revision it was
+  made from.** With no folder chosen, a save does exactly what it did.
+
 ## [0.7.0] - 2026-12-21
 
 Mind maps, and XMind, FreeMind and OPML files brought in as mind maps.

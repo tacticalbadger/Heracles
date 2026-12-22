@@ -14,7 +14,7 @@
 
 - Work is committed on the branch `library-folder`. A commit ends with the `Co-Authored-By` line its writer's own instructions give. Nothing is pushed.
 - With no folder chosen the app behaves exactly as before: every existing test passes unchanged, except where a task says a signature is added to.
-- `V1` to `V5` in `core/src/store/schema.rs` are not edited. `V6` adds exactly these tables and alters nothing:
+- `V1` to `V5` in `core/src/store/schema.rs` are not edited. `V6` adds exactly these tables and alters nothing, and one index, `documents(note_id, revision)`, so that a stamp reads revisions without reading documents:
 
 ```sql
 CREATE TABLE folder_things (

@@ -11,9 +11,9 @@
 mod support;
 
 use heracles_core::store::DATABASE_FILE;
-use heracles_core::{Device, NewNote, NewTask, NoteKind, Store, folder_inspect};
+use heracles_core::{Device, NewNote, NewTask, NoteKind, Store, folder_look};
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 use support::folder::{KITCHEN, Mac, STUDY, adopt, mac, raw, settle};
 use tempfile::TempDir;
@@ -126,20 +126,11 @@ fn path(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// A private copy of the library file at `file` for `to` to join.
-fn private_copy(to: &Mac, file: &Path) -> PathBuf {
-    let copy = to.dir.path().join(format!("incoming-{}.heracles", uuid::Uuid::new_v4()));
-    std::fs::copy(file, &copy).unwrap();
-    copy
-}
-
 /// The times of one round of taking in a file.
 struct Round {
-    /// The look's inspection of the private copy it has just made.
+    /// The look: the folder's file copied to a private place, and the copy
+    /// checked whole. It is not part of the design's limit.
     look: Duration,
-    /// The same inspection once more, as the join makes it before it reads
-    /// the file. It is timed apart, so that the join's share is known.
-    inspect_again: Duration,
     stamp: Duration,
     join: Duration,
     /// How many things the join took.
@@ -153,37 +144,34 @@ impl Round {
     }
 }
 
-/// One round of `to` taking in `file` as the app runs it: the look copies
-/// the file to a private place and inspects the copy, then the store is
-/// stamped and the copy joined.
-fn round(to: &Mac, file: &Path) -> Round {
-    let copy = private_copy(to, file);
+/// One round of `to` taking in the library file in `folder` as the app runs
+/// it: the look copies the file to a private place and checks the copy,
+/// then the store is stamped and the copy joined.
+fn round(to: &Mac, folder: &Path) -> Round {
+    let private = to.dir.path().join("folder");
+    let mut looked = None;
     let look = timed(|| {
-        folder_inspect(path(&copy));
+        looked = Some(folder_look(path(folder), path(&private), None, true).unwrap());
     });
-    let inspect_again = timed(|| {
-        folder_inspect(path(&copy));
-    });
+    let copy = looked.and_then(|looked| looked.copy).expect("the look made a private copy");
     let stamp = timed(|| {
         to.store.folder_stamp(to.device.clone()).unwrap();
     });
     let mut taken = 0;
     let join = timed(|| {
-        taken = to.store.folder_join(path(&copy), to.device.clone()).unwrap().taken;
+        taken = to.store.folder_join(copy.clone(), to.device.clone()).unwrap().taken;
     });
-    std::fs::remove_file(&copy).unwrap();
-    Round { look, inspect_again, stamp, join, taken }
+    Round { look, stamp, join, taken }
 }
 
 /// The best of each time of `rounds`, said in a line.
 fn said(rounds: &[Round]) -> String {
     let best_of = |time: fn(&Round) -> Duration| ms(best(&rounds.iter().map(time).collect::<Vec<_>>()));
     format!(
-        "{} (the stamp {}, the join {}, of which inspecting the file again about {}; before them, the look's inspection {})",
+        "{} (the stamp {}, the join {}; before them, the look {})",
         best_of(Round::stamp_and_join),
         best_of(|round| round.stamp),
         best_of(|round| round.join),
-        best_of(|round| round.inspect_again),
         best_of(|round| round.look),
     )
 }
@@ -261,14 +249,15 @@ fn a_library_of_two_thousand_pages_is_stamped_written_and_joined_within_the_limi
     // takes it in on a day that already has its safety copy.
     let mut kitchen_stamps = Vec::new();
     let mut changed = Vec::new();
-    let from_kitchen = kitchen.dir.path().join("outgoing.heracles");
+    let folder = tempfile::tempdir().unwrap();
+    let from_kitchen = folder.path().join("library.heracles");
     for run in 0..RUNS {
         change_pages(&kitchen, &pages, run + 1);
         kitchen_stamps.push(timed(|| {
             assert!(kitchen.store.folder_stamp(kitchen.device.clone()).unwrap());
         }));
         kitchen.store.folder_write_file(path(&from_kitchen), kitchen.device.clone()).unwrap();
-        let round = round(&study, &from_kitchen);
+        let round = round(&study, folder.path());
         assert_eq!(round.taken, CHANGED as u32, "the join did not take the pages that changed");
         changed.push(round);
     }
@@ -278,7 +267,7 @@ fn a_library_of_two_thousand_pages_is_stamped_written_and_joined_within_the_limi
     // The same file again: there is nothing in it to take.
     let idle: Vec<Round> = (0..RUNS)
         .map(|_| {
-            let round = round(&study, &from_kitchen);
+            let round = round(&study, folder.path());
             assert_eq!(round.taken, 0, "a file taken in already had something to take");
             round
         })
@@ -292,7 +281,7 @@ fn a_library_of_two_thousand_pages_is_stamped_written_and_joined_within_the_limi
         change_pages(&kitchen, &pages, RUNS + run + 1);
         kitchen.store.folder_write_file(path(&from_kitchen), kitchen.device.clone()).unwrap();
         forget_the_safety_copy(&study);
-        firsts_of_day.push(round(&study, &from_kitchen));
+        firsts_of_day.push(round(&study, folder.path()));
         assert!(study.dir.path().join("backups").exists(), "the first join of the day made no safety copy");
     }
     println!(

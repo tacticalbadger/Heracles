@@ -200,11 +200,14 @@ const REMEMBERED: &str = "CREATE TEMP TABLE IF NOT EXISTS folder_said (
     says     TEXT NOT NULL
 ) WITHOUT ROWID";
 
-fn own_notes(tx: &Connection, board: Option<&str>) -> Result<Vec<(Thing, Option<i64>)>> {
-    tx.execute(REMEMBERED, [])?;
+/// What `own_notes` reads: each note, and the revision, memory and recorded
+/// hash it is checked by. The revision is read from the sixth schema's index
+/// on `documents` alone: in the table it comes after the content, and
+/// reaching it there means walking each long document's overflow pages.
+fn own_notes_sql() -> String {
     // What was remembered counts only while the row still records the hash
     // it was remembered with, taken at the revision the document is at now.
-    let sql = format!(
+    format!(
         "SELECT notes.id, notes.title, notes.icon, {NOTE_KIND}, note_files.hash, note_files.copyable,
                 notes.parent_id, notes.position, notes.favorited, notes.archived, notes.trashed,
                 documents.revision,
@@ -215,12 +218,17 @@ fn own_notes(tx: &Connection, board: Option<&str>) -> Result<Vec<(Thing, Option<
                 folder_said.says
          FROM notes
          LEFT JOIN note_files ON note_files.note_id = notes.id
-         LEFT JOIN documents ON documents.note_id = notes.id
+         LEFT JOIN documents INDEXED BY documents_by_revision ON documents.note_id = notes.id
          LEFT JOIN folder_things ON folder_things.kind = 'note' AND folder_things.id = notes.id
          LEFT JOIN temp.folder_said ON folder_said.id = notes.id
          WHERE notes.id IS NOT ?1
          ORDER BY notes.id"
-    );
+    )
+}
+
+fn own_notes(tx: &Connection, board: Option<&str>) -> Result<Vec<(Thing, Option<i64>)>> {
+    tx.execute(REMEMBERED, [])?;
+    let sql = own_notes_sql();
     let mut statement = tx.prepare(&sql)?;
     let rows = statement
         .query_map([board], |row| {
@@ -408,5 +416,30 @@ fn field(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<String>> {
             row.as_ref().column_name(index)?.to_string(),
             other.data_type(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::super::schema;
+
+    #[test]
+    fn a_stamp_reads_the_revisions_from_the_index_alone() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        schema::prepare(&mut connection).unwrap();
+        connection.execute(REMEMBERED, []).unwrap();
+        let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {}", own_notes_sql())).unwrap();
+        let plan: Vec<String> = statement
+            .query_map([None::<String>], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let documents: Vec<&String> = plan.iter().filter(|step| step.contains("documents")).collect();
+        assert_eq!(
+            documents,
+            [&"SEARCH documents USING COVERING INDEX documents_by_revision (note_id=?) LEFT-JOIN".to_string()],
+            "{plan:#?}"
+        );
     }
 }

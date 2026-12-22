@@ -20,6 +20,7 @@ mod carry;
 #[doc(hidden)]
 pub mod internals {
     pub use super::counts::{Counts, Order};
+    pub use super::file::whole_checks;
     pub use super::parts::{Kind, Thing, hash, things};
 }
 
@@ -78,7 +79,9 @@ impl Store {
 
     /// Take in the library file at `path`, a private copy of the folder's
     /// file that `folder_inspect` calls good and that is this library's.
-    /// Anything else is refused, and nothing is changed.
+    /// Anything else is refused, and nothing is changed. A copy that
+    /// `folder_inspect` or `folder_look` found good in this process, and
+    /// that has not changed since, is not checked whole a second time.
     ///
     /// What the file holds and this library lacks is stored, thing by
     /// thing, in one write: all of it or none, and the windows hear of it

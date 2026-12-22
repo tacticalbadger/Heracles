@@ -8,7 +8,7 @@
 
 use super::super::{Changes, Store, lock};
 use super::counts::{Counts, Order};
-use super::file::inspect;
+use super::file::inspect_to_join;
 use super::parts::{Kind, Times};
 use super::read::{Plan, copies, insides, plan, rows, times};
 use super::stamp::stamp;
@@ -344,7 +344,7 @@ pub(super) struct File {
 /// Open the library file at `path` to be read, if it is a library file this
 /// build can take in. Anything else is refused.
 pub(super) fn open(path: &str) -> Result<File> {
-    let looked = inspect(path);
+    let looked = inspect_to_join(path);
     if looked.state != LibraryFileState::Good {
         return Err(CoreError::invalid("the file is not a library file this version of Heracles can take in"));
     }

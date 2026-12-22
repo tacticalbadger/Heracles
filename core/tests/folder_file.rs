@@ -2,15 +2,15 @@
 
 mod support;
 
-use heracles_core::store::folder_internals::things;
-use heracles_core::{CoreError, LibraryFileState, NewNote, NewTask, NoteKind, Store, folder_inspect};
+use heracles_core::store::folder_internals::{things, whole_checks};
+use heracles_core::{CoreError, LibraryFileState, NewNote, NewTask, NoteKind, Store, folder_inspect, folder_look};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use support::folder::{STUDY, file_of, mac, page};
+use support::folder::{KITCHEN, Mac, STUDY, adopt, file_of, mac, page, text_of};
 
 fn inspect(path: &Path) -> heracles_core::LibraryFile {
     folder_inspect(path.to_string_lossy().into_owned())
@@ -286,4 +286,100 @@ fn making_the_file_holds_the_store() {
         the_stamp_matches_what_is_held(file);
         assert_eq!(state(file), LibraryFileState::Good, "{}", file.display());
     }
+}
+
+// A join does not check whole a copy this process has just checked.
+
+fn text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// Study and Kitchen of one library, and a library file of Study's in which
+/// a page Kitchen has never seen says `words`. Returns the page's id.
+fn a_file_with_news(words: &str) -> (Mac, Mac, PathBuf, String) {
+    let study = mac(STUDY);
+    let kitchen = mac(KITCHEN);
+    adopt(&study, &kitchen);
+    let news = page(&study.store, "Seed order", words);
+    let made = file_of(&study);
+    (study, kitchen, made, news.id)
+}
+
+/// A private copy of `file` in `to`'s folder, not yet looked at.
+fn private_copy(to: &Mac, file: &Path) -> PathBuf {
+    let copy = to.dir.path().join(format!("incoming-{}.heracles", uuid::Uuid::new_v4()));
+    std::fs::copy(file, &copy).unwrap();
+    copy
+}
+
+#[test]
+fn a_copy_the_look_found_good_is_joined_without_being_checked_whole_again() {
+    let (_study, kitchen, made, news) = a_file_with_news("Beans, peas and chard");
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::copy(&made, folder.path().join("library.heracles")).unwrap();
+    let private = kitchen.dir.path().join("folder");
+
+    let checks = whole_checks();
+    let looked = folder_look(text(folder.path()), text(&private), None, true).unwrap();
+    assert_eq!(looked.file.unwrap().state, LibraryFileState::Good);
+    assert_eq!(whole_checks(), checks + 1, "the look checks the copy whole");
+
+    let copy = looked.copy.unwrap();
+    kitchen.store.folder_join(copy.clone(), kitchen.device.clone()).unwrap();
+    assert_eq!(whole_checks(), checks + 1, "the join checked whole a copy the look had just checked");
+    assert_eq!(text_of(&kitchen.store, &news), "Beans, peas and chard");
+
+    // Joined, the copy is forgotten: joined again, it is checked whole.
+    kitchen.store.folder_join(copy, kitchen.device.clone()).unwrap();
+    assert_eq!(whole_checks(), checks + 2);
+}
+
+#[test]
+fn a_copy_changed_after_it_was_looked_at_is_checked_whole_again() {
+    let (_study, kitchen, made, news) = a_file_with_news("Beans, peas and chard");
+
+    // Another file put in its place, one in which a page sits in a note it
+    // does not hold: only a whole check finds that.
+    let copy = private_copy(&kitchen, &made);
+    assert_eq!(state(&copy), LibraryFileState::Good);
+    let broken = private_copy(&kitchen, &made);
+    {
+        let connection = Connection::open(&broken).unwrap();
+        connection.pragma_update(None, "foreign_keys", false).unwrap();
+        let changed = connection
+            .execute(
+                "UPDATE notes SET parent_id = '00000000-0000-4000-8000-000000000000' WHERE id = ?1",
+                [&news],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+    std::fs::rename(&broken, &copy).unwrap();
+    let checks = whole_checks();
+    let refused = kitchen.store.folder_join(text(&copy), kitchen.device.clone());
+    assert!(matches!(refused, Err(CoreError::Invalid(_))), "{refused:?}");
+    assert_eq!(whole_checks(), checks + 1);
+    assert!(kitchen.store.get_note(&news).unwrap().is_none(), "a file that is not what it says was joined");
+
+    // Bytes added at the end of a good copy.
+    let copy = private_copy(&kitchen, &made);
+    assert_eq!(state(&copy), LibraryFileState::Good);
+    let checks = whole_checks();
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new().append(true).open(&copy).unwrap();
+        file.write_all(&[0; 4096]).unwrap();
+    }
+    let _ = kitchen.store.folder_join(text(&copy), kitchen.device.clone());
+    assert_eq!(whole_checks(), checks + 1, "a copy grown since its look was not checked whole");
+}
+
+#[test]
+fn a_file_never_looked_at_is_checked_whole_by_the_join() {
+    let (_study, kitchen, made, news) = a_file_with_news("Beans, peas and chard");
+    let copy = private_copy(&kitchen, &made);
+    let checks = whole_checks();
+    kitchen.store.folder_join(text(&copy), kitchen.device.clone()).unwrap();
+    assert_eq!(whole_checks(), checks + 1);
+    assert_eq!(text_of(&kitchen.store, &news), "Beans, peas and chard");
 }

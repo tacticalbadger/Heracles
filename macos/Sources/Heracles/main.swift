@@ -29,6 +29,15 @@ if CommandLine.arguments.contains("--self-test") {
     // starts, so nothing of the user's is opened. See WindowCheck.swift.
     FileHandle.standardError.write(Data("\(refusal)\n".utf8))
     exit(2)
+} else if CommandLine.arguments.contains(FolderCheck.argument),
+    let refusal = FolderCheck.refusal(
+        arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment,
+        bundleIdentifier: Bundle.main.bundleIdentifier)
+{
+    // Two copies of the app on one library folder. Refused before the app
+    // starts, so nothing of the user's is opened. See FolderCheck.swift.
+    FileHandle.standardError.write(Data("\(refusal)\n".utf8))
+    exit(2)
 } else {
     HeraclesApp.main()
 }

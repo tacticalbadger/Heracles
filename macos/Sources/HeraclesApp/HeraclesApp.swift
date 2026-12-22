@@ -30,7 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The window check (macos/window-check.sh) is a copy too. main.swift
         // has already refused it anywhere else.
         let windowCheck = CommandLine.arguments.contains(WindowCheck.argument)
-        if !rehearsal, !windowCheck { NSApp.activate(ignoringOtherApps: true) }
+        // So is each of the folder check's two (macos/folder-check.sh).
+        let folderCheck = CommandLine.arguments.contains(FolderCheck.argument)
+        if !rehearsal, !windowCheck, !folderCheck { NSApp.activate(ignoringOtherApps: true) }
 
         // Reminders are scheduled with the system, so they arrive whether or
         // not the app is running, and rescheduled whenever tasks change.
@@ -53,6 +55,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let passed = await WindowCheck.run(model)
                 exit(passed ? 0 : 1)
             }
+        }
+        if folderCheck, let model = Self.model {
+            Task { @MainActor in await FolderCheck.run(model) }
         }
         // For the update rehearsal (macos/update-rehearsal.sh): look two
         // seconds after launch and not at the next scheduled time, and say

@@ -221,3 +221,38 @@ impl Store {
         Ok(private.to_string_lossy().into_owned())
     }
 }
+
+#[uniffi::export]
+impl Store {
+    /// What `PRAGMA integrity_check` and `PRAGMA foreign_key_check` find
+    /// wrong in this library's database, a line for each; empty when both
+    /// find nothing. It exists for `macos/folder-check.sh`, whose two
+    /// copies of the app each check their own library at the end.
+    #[doc(hidden)]
+    pub fn folder_check_database(&self) -> Result<Vec<String>> {
+        self.read(|connection| {
+            let mut found = Vec::new();
+            let mut integrity = connection.prepare("PRAGMA integrity_check")?;
+            for line in integrity.query_map([], |row| row.get::<_, String>(0))? {
+                let line = line?;
+                if line != "ok" {
+                    found.push(line);
+                }
+            }
+            let mut keys = connection.prepare("PRAGMA foreign_key_check")?;
+            let broken = keys.query_map([], |row| {
+                let table: String = row.get(0)?;
+                let row_id: Option<i64> = row.get(1)?;
+                let parent: String = row.get(2)?;
+                Ok(format!(
+                    "{table} row {} names a {parent} that is not there",
+                    row_id.map_or_else(|| "without a rowid".to_owned(), |id| id.to_string())
+                ))
+            })?;
+            for line in broken {
+                found.push(line?);
+            }
+            Ok(found)
+        })
+    }
+}

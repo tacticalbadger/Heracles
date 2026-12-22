@@ -11,6 +11,7 @@
 #                           higher than the one in the published feed
 #   release.sh              stops before building when the update key is
 #                           not to be had
+#   folder-check.sh         uses no work folder outside build/
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -121,6 +122,16 @@ echo "== release.sh"
 expect "a release whose update key cannot be read stops at once" 1 \
     env -i PATH="$PATH" HOME="$HOME" HERACLES_UPDATE_KEY_FILE="$WORK/no-such-key" macos/release.sh
 said "and says it is about the update key" "update key"
+
+echo "== folder-check.sh"
+# Everything the folder check makes is inside build/. Asked for a work
+# folder anywhere else, it stops before it makes or starts anything.
+expect "a work folder outside build/ is refused" 1 macos/folder-check.sh "$WORK/folder-check"
+said "and the refusal says it must be inside build/" "must be inside build/"
+[ ! -e "$WORK/folder-check" ] && echo "PASS: and nothing was made there" || {
+    echo "FAIL: the refused work folder was made"
+    FAILED=1
+}
 
 echo
 if [ "$FAILED" = 0 ]; then

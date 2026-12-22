@@ -149,7 +149,7 @@ fn a_data_folder_copied_elsewhere_takes_a_fresh_id_before_it_stamps() {
     counted.sort();
     let mut both = vec![original.clone(), fresh.clone()];
     both.sort();
-    assert_eq!(counted, both, "the change is counted under the fresh id alone");
+    assert_eq!(counted, both, "the page holds the count it was copied with and one under the fresh id");
     assert_eq!(copies(&twin), both, "the copy knows both working copies");
     let name: String =
         raw(&twin).query_row("SELECT name FROM folder_copies WHERE id = ?1", [&fresh], |row| row.get(0)).unwrap();

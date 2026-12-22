@@ -10,7 +10,7 @@ use super::apply;
 use super::join::{self, File};
 use crate::error::{CoreError, Result};
 use crate::folder::{Device, JoinReport, UseReport};
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior, params};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -184,18 +184,19 @@ pub(super) fn safety_copy(
     // A copy made earlier today, by a library since put back, is the
     // library before the first join of the day, and stays. It may have
     // been cut short before its folder was whole, so what it names is kept
-    // beside it again: a file kept already is left as it is. A copy that is
-    // not a whole database is no copy, and is made again.
-    match path.exists().then(|| whole_database(&path)) {
-        Some(Some(copy)) => keep_files(&copy, store.data_dir(), &beside(&path))?,
-        Some(None) => {
-            std::fs::remove_file(&path)?;
-            let _ = std::fs::remove_dir_all(beside(&path));
-            copy_whole(connection, store.data_dir(), &name)?;
+    // beside it again: a file kept already is left as it is. A copy found
+    // for certain not to be a whole database is no copy: it is set aside,
+    // never deleted, and made again. Any other doubt stops the join.
+    if path.exists() {
+        match whole_database(&path)? {
+            Some(copy) => keep_files(&copy, store.data_dir(), &beside(&path))?,
+            None => {
+                std::fs::rename(&path, incomplete(&path))?;
+                copy_whole(connection, store.data_dir(), &name)?;
+            }
         }
-        None => {
-            copy_whole(connection, store.data_dir(), &name)?;
-        }
+    } else {
+        copy_whole(connection, store.data_dir(), &name)?;
     }
     set_meta(connection, "safety", today)?;
     prune(&store.data_dir().join(BACKUPS));
@@ -222,11 +223,57 @@ fn copy_whole(connection: &Connection, data_dir: &Path, name: &str) -> Result<Pa
     Ok(path)
 }
 
-/// The copy of the database at `path`, opened to be read, if it is whole.
-fn whole_database(path: &Path) -> Option<Connection> {
-    let copy = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
-    let checked: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0)).ok()?;
-    (checked == "ok").then_some(copy)
+/// The copy of the database at `path`, opened to be read, if it is whole;
+/// `None` if it is found for certain not to be: not a database, damaged,
+/// or failing its quick check. Any other failure is returned. It is opened
+/// as a file that cannot change, so that nothing is made beside it.
+fn whole_database(path: &Path) -> Result<Option<Connection>> {
+    let checked = Connection::open_with_flags(
+        unchanging(path),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .and_then(|copy| copy.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)).map(|answer| (copy, answer)));
+    match checked {
+        Ok((copy, answer)) => Ok((answer == "ok").then_some(copy)),
+        Err(rusqlite::Error::SqliteFailure(failure, _))
+            if matches!(failure.code, ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// A `file:` name for the database at `path`, read only and taken as a
+/// file nothing changes, so that SQLite keeps no log or index beside it.
+fn unchanging(path: &Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    let mut name = String::from("file:");
+    if !path.starts_with('/') {
+        name.push('/');
+    }
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~:".contains(&byte) {
+            name.push(byte as char);
+        } else {
+            name.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    name.push_str("?mode=ro&immutable=1");
+    name
+}
+
+/// The name a copy found not whole is set aside under, in its folder:
+/// `.incomplete` added to its name, and a number before that if taken.
+fn incomplete(path: &Path) -> PathBuf {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut aside = path.with_file_name(format!("{name}.incomplete"));
+    let mut number = 2;
+    while aside.exists() {
+        aside = path.with_file_name(format!("{name}.{number}.incomplete"));
+        number += 1;
+    }
+    aside
 }
 
 /// The folder kept beside a copy of the database: its name without `.db`.
@@ -271,8 +318,9 @@ fn keep_files(connection: &Connection, data_dir: &Path, beside: &Path) -> Result
 
 /// Remove all but the newest five safety copies, by name, each with the
 /// folder kept beside it, and every such folder whose copy is gone. Nothing
-/// else in the folder is touched. A copy or folder that cannot be removed
-/// now is removed another day.
+/// else in the folder is touched, a copy set aside as `.incomplete`
+/// included. A copy or folder that cannot be removed now is removed
+/// another day.
 fn prune(folder: &Path) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     let named: Vec<PathBuf> = entries

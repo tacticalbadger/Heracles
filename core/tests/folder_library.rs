@@ -1256,10 +1256,48 @@ fn a_days_safety_copy_cut_short_is_made_whole_before_the_join() {
     assert!(!study.dir.path().join("files").join(&hash[..2]).join(&hash).exists(), "Study has let the file go");
     assert_eq!(std::fs::read(kept_beside(&copy, "files", &hash)).unwrap(), TIMETABLE);
     assert_eq!(safety_copies(&study), vec![format!("before-folder-{}.db", day(0))]);
+    // Checking the copy left nothing beside it.
+    assert_eq!(backup_names(&study), [format!("before-folder-{}", day(0)), format!("before-folder-{}.db", day(0))]);
+}
+
+/// Every name in a Mac's `backups/`, in order.
+fn backup_names(mac: &Mac) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(backups(mac))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
 }
 
 #[test]
-fn a_days_safety_copy_that_is_not_a_whole_database_is_made_again() {
+fn a_days_safety_copy_cut_short_in_its_database_is_set_aside_and_made_again() {
+    let (study, kitchen) = two_macs();
+    let seeds = page(&study.store, "Seed list", "Runner beans");
+    settle(&[&study, &kitchen]);
+    a_new_day(&kitchen);
+    page(&study.store, "Frost dates", "Mid May");
+    give(&study, &kitchen);
+    let copy = backups(&kitchen).join(format!("before-folder-{}.db", day(0)));
+    // Its database cut short, and the day not recorded.
+    let whole = std::fs::read(&copy).unwrap();
+    let cut = &whole[..whole.len() / 2];
+    std::fs::write(&copy, cut).unwrap();
+    raw(&kitchen).execute("UPDATE folder_meta SET value = ?1 WHERE key = 'safety'", [day(1)]).unwrap();
+
+    page(&study.store, "Seed potatoes", "Earlies in March");
+    assert_eq!(give(&study, &kitchen).taken, 1);
+
+    let aside = backups(&kitchen).join(format!("before-folder-{}.db.incomplete", day(0)));
+    assert_eq!(std::fs::read(&aside).unwrap(), cut, "the copy cut short is set aside, not deleted");
+    let (_dir, kept) = opened(&copy);
+    assert_eq!(text_of(&kept, &seeds.id), "Runner beans", "a whole copy is made again");
+    assert!(copy.with_extension("").join("files").is_dir());
+    assert_eq!(safety_copies(&kitchen), vec![format!("before-folder-{}.db", day(0))]);
+}
+
+#[test]
+fn a_days_safety_copy_that_is_not_a_database_at_all_is_set_aside_and_made_again() {
     let (study, kitchen) = two_macs();
     let seeds = page(&study.store, "Seed list", "Runner beans");
     settle(&[&study, &kitchen]);
@@ -1274,6 +1312,32 @@ fn a_days_safety_copy_that_is_not_a_whole_database_is_made_again() {
     let (_dir, kept) = opened(&copy);
     assert_eq!(text_of(&kept, &seeds.id), "Runner beans", "the copy is the library before the join");
     assert!(copy.with_extension("").join("files").is_dir());
+    let aside = backups(&kitchen).join(format!("before-folder-{}.db.incomplete", day(0)));
+    assert_eq!(std::fs::read(aside).unwrap(), b"the first bytes of a copy cut short");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_days_safety_copy_that_cannot_be_read_stops_the_join_and_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let (study, kitchen) = two_macs();
+    a_new_day(&kitchen);
+    page(&study.store, "Frost dates", "Mid May");
+    give(&study, &kitchen);
+    let copy = backups(&kitchen).join(format!("before-folder-{}.db", day(0)));
+    let bytes = std::fs::read(&copy).unwrap();
+    raw(&kitchen).execute("UPDATE folder_meta SET value = ?1 WHERE key = 'safety'", [day(1)]).unwrap();
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let seeds = page(&study.store, "Seed potatoes", "Earlies in March");
+    let made = file_of(&study);
+    let refused = join(&kitchen, &made);
+
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(kitchen.store.get_note(&seeds.id).unwrap(), None, "nothing is joined");
+    assert_eq!(std::fs::read(&copy).unwrap(), bytes, "the copy is byte for byte what it was");
+    assert_eq!(backup_names(&kitchen), [format!("before-folder-{}", day(0)), format!("before-folder-{}.db", day(0))]);
 }
 
 #[test]

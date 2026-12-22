@@ -165,6 +165,12 @@ fn look(path: &str, whole: bool) -> Result<Option<LibraryFile>> {
     let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let present = schema::present_version();
     if version > present {
+        // Newer only if it is a Heracles library: one with a library id.
+        // Another program's database with a high number of its own is
+        // unreadable, as any file that is not a library is.
+        if library_id(&connection)?.is_none() {
+            return Err(CoreError::invalid("the file is not a library file"));
+        }
         return Ok(None);
     }
     if version < present {

@@ -222,6 +222,22 @@ fn a_file_from_a_newer_version_is_told_apart() {
 }
 
 #[test]
+fn another_programs_database_with_a_high_version_number_is_not_newer() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("library.heracles");
+    {
+        let connection = Connection::open(&file).unwrap();
+        connection.execute_batch("CREATE TABLE recipes (id INTEGER PRIMARY KEY, name TEXT); PRAGMA user_version = 42;").unwrap();
+    }
+    let before = std::fs::read(&file).unwrap();
+
+    let inspected = inspect(&file);
+
+    assert_eq!(inspected.state, LibraryFileState::Unreadable, "it is not a library of a newer Heracles");
+    assert_eq!(std::fs::read(&file).unwrap(), before, "the file is left as it was");
+}
+
+#[test]
 fn a_file_of_this_schema_is_good() {
     let study = mac(STUDY);
     page(&study.store, "Garden plan", "Beans by the fence");

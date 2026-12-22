@@ -37,8 +37,7 @@ struct LibraryFolderSetting: @unchecked Sendable {
                     return found
                 }
             }
-            guard let path = defaults.string(forKey: Self.pathKey), !path.isEmpty else { return nil }
-            return URL(fileURLWithPath: path, isDirectory: true)
+            return savedPath
         }
         nonmutating set {
             guard let newValue else {
@@ -54,6 +53,13 @@ struct LibraryFolderSetting: @unchecked Sendable {
     /// volume of its own.
     private static func isInATrash(_ place: URL) -> Bool {
         place.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
+    }
+
+    /// The path kept beside the bookmark, read without resolving anything:
+    /// nothing waits on a disk. Nil if no folder was chosen.
+    var savedPath: URL? {
+        guard let path = defaults.string(forKey: Self.pathKey), !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
     }
 
     /// Keep the folder's bookmark and its path. A folder that cannot be

@@ -90,7 +90,9 @@ final class LibraryFolderSync {
     @ObservationIgnored var watching = false
     /// True once quitting gave up on a round: what is left of it touches nothing more.
     @ObservationIgnored var givenUp = false
-    @ObservationIgnored lazy var watcher = FolderWatcher { [weak self] in
+    /// How long the watcher gathers events into one asking. A test shortens it before `start()`.
+    @ObservationIgnored var watcherGathers = FolderWatcher.together
+    @ObservationIgnored lazy var watcher = FolderWatcher(together: watcherGathers) { [weak self] in
         Task { @MainActor in await self?.folderMayHaveChanged() }
     }
     /// How the folder stood when this Mac's last round had finished with

@@ -78,6 +78,7 @@ extension LibraryFolderSync {
                 let found = try await judge(look, folder, privateFolder, before: before, mine: mine)
                 guard case .goOn(let joining, let mainFileID, let setAsideNow, let everyVersionJoined) = found else {
                     unreachableSince = nil
+                    await recordStanding(of: folder)
                     if case .stop(let stopped) = found { show(stopped) }
                     return
                 }
@@ -102,10 +103,12 @@ extension LibraryFolderSync {
                         }
                     }
                     if let mainFileID { lastJoined = mainFileID }
-                    // iCloud's versions are let go of only when every one
-                    // of them was this library's and has been joined.
-                    resolveHidden = resolveHidden || everyVersionJoined
                 }
+                // iCloud's versions are let go of only when every one of
+                // them was this library's and has been joined, as the last
+                // look found them: one that came after an earlier look is
+                // not let go of on that look's word.
+                resolveHidden = !joining.isEmpty && everyVersionJoined
                 if look.file?.state == .good { seen = look.mark }
 
                 // Write, when this Mac is ahead of the folder or the folder
@@ -133,6 +136,7 @@ extension LibraryFolderSync {
             arrived = arrived || !carried.brought.isEmpty
 
             // What was taken in from the service's copies is let go of.
+            try carryOn()
             let outside = outside
             let joinedStrays = strays
             let library = folder.appendingPathComponent("library.heracles")
@@ -155,12 +159,22 @@ extension LibraryFolderSync {
             // Read again next round, and nothing is written while it lasts.
             unreachableSince = nil
             seen = nil
+            await recordStanding(of: folder)
             show(.notJoined(message))
         } catch {
             let since = unreachableSince ?? outside.now()
             unreachableSince = since
+            await recordStanding(of: folder)
             show(.unreachable(since: since))
         }
+    }
+
+    /// How the folder stands as a round leaves it, failed or not, so that
+    /// what the round itself did there starts no other round.
+    private func recordStanding(of folder: URL) async {
+        let now = await queue.run { FolderStanding(folder) }
+        guard !givenUp else { return }
+        standing = now
     }
 
     /// Look at the folder, reading its file when it looks changed or when

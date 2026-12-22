@@ -122,8 +122,7 @@ public struct HeraclesApp: App {
             let environment = ProcessInfo.processInfo.environment
             let trial = !(environment["HERACLES_DATA_DIR"] ?? "").isEmpty
             let setting = trial ? nil : LibraryFolderSetting(defaults: .standard)
-            let chosen = setting?.defaults.string(forKey: LibraryFolderSetting.pathKey)
-                .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            let chosen = setting?.savedPath
             // The sync is there whether or not a folder is used, for File ▸
             // Library Location… to choose one. Its rounds start only with a folder.
             let folder = LibraryFolderPolicy.folder(environment: environment, chosen: chosen)

@@ -104,6 +104,10 @@ extension LibraryFolderSync {
     /// own last round left it, a round.
     func folderMayHaveChanged() async {
         guard watching else { return }
+        // While the folder cannot be reached, retries are left to the tick
+        // and the four notifications: a round that fails there can stir the
+        // folder itself, and must not start the next one.
+        if case .unreachable = state { return }
         if let folder, let standing {
             // On the round's queue, after whatever of a round is under way.
             let now = await queue.run { FolderStanding(folder) }
@@ -163,7 +167,11 @@ final class FolderWatcher: @unchecked Sendable {
     private var sources: [String: any DispatchSourceFileSystemObject] = [:]
     private var gathering = false
 
-    init(asks: @escaping @Sendable () -> Void) {
+    /// How long events are gathered into one asking.
+    private let together: DispatchTimeInterval
+
+    init(together: DispatchTimeInterval = FolderWatcher.together, asks: @escaping @Sendable () -> Void) {
+        self.together = together
         self.asks = asks
     }
 
@@ -218,7 +226,7 @@ final class FolderWatcher: @unchecked Sendable {
         arm(folder)
         guard !gathering else { return }
         gathering = true
-        queue.asyncAfter(deadline: .now() + Self.together) { [weak self] in
+        queue.asyncAfter(deadline: .now() + together) { [weak self] in
             guard let self, self.gathering else { return }
             self.gathering = false
             self.asks()

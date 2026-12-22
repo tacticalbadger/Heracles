@@ -71,6 +71,7 @@ struct LibraryFolderTimingTests {
         let started = await wait { a.sync.roundsRun >= 1 && isUpToDate(a) }
         #expect(started)
         let before = puts.value
+        let roundsBefore = a.sync.roundsRun
 
         var text = "Beans"
         for letter in " by the fence".prefix(10) {
@@ -78,6 +79,9 @@ struct LibraryFolderTimingTests {
             _ = try a.store.saveDocument(noteId: page.id, content: paragraphDocument(text), origin: nil)
             try await Task.sleep(for: .milliseconds(10))
         }
+        // No round began, and nothing was put, while the saves went on.
+        #expect(a.sync.roundsRun == roundsBefore)
+        #expect(puts.value == before)
         let saved = await wait {
             guard puts.value > before, isUpToDate(a) else { return false }
             let file = folder.appendingPathComponent("library.heracles")
@@ -182,9 +186,10 @@ struct LibraryFolderTimingTests {
 
     @Test func stoppingWatchingStopsEverything() async throws {
         let (a0, _, folder) = try twoMacs()
-        let a = a0.timed()
+        // No tick: no round can be under way when the watching stops.
+        let a = a0.timed(every: .seconds(3600))
         a.sync.start()
-        let started = await wait { a.sync.roundsRun >= 1 }
+        let started = await wait { a.sync.roundsRun >= 1 && isUpToDate(a) }
         #expect(started)
 
         a.sync.stopWatching()
@@ -211,24 +216,93 @@ struct LibraryFolderTimingTests {
     }
 
     @Test func quittingDoesNotWaitLongerThanItsLimit() async throws {
-        let (a0, _, _) = try twoMacs()
+        let (a0, b, folder) = try twoMacs()
+        // The folder holds a page of B's that A has not taken in.
+        let theirs = try b.page("Shopping list")
+        let written = b.place.file("kitchen")
+        _ = try b.store.folderWriteFile(path: written.path, device: b.device)
+        _ = try folderPut(file: written.path, folder: folder.path, copyId: b.store.folderCopyId(device: b.device), expect: nil)
+
+        let looked = Box(false)
+        let joins = Box(0)
+        let puts = Box(0)
         var core = FolderCore.real(a0.store)
         let look = core.look
+        let join = core.join
+        let put = core.put
         core.look = { folder, privateDir, seen, readAnyway in
             // A folder on a service that does not answer.
             Thread.sleep(forTimeInterval: 5)
+            defer { looked.value = true }
             return try look(folder, privateDir, seen, readAnyway)
+        }
+        core.join = { path, device in
+            joins.change { $0 += 1 }
+            return try join(path, device)
+        }
+        core.put = { file, folder, copyID, expect in
+            puts.change { $0 += 1 }
+            return try put(file, folder, copyID, expect)
         }
         let a = a0.timed(core: core)
         let page = try a.page("Garden plan")
+        let state = a.sync.state
         let began = ContinuousClock.now
 
         let finished = await a.sync.lastRound(limit: .milliseconds(200))
 
         #expect(!finished)
         #expect(ContinuousClock.now - began < .seconds(2))
+        let rounds = a.sync.roundsRun
+        let returned = await wait { looked.value }
+        #expect(returned)
+        // What is left of the round, once the folder answers, does nothing.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(a.sync.state == state)
+        #expect(a.sync.roundsRun == rounds)
+        #expect(joins.value == 0)
+        #expect(puts.value == 0)
+        #expect(a.model.library.note(theirs.id) == nil)
         let kept = try a.store.getNote(id: page.id)
         #expect(kept?.title == "Garden plan")
+    }
+
+    // MARK: A folder that keeps failing
+
+    @Test func aFolderThatKeepsFailingDoesNotStartRoundAfterRound() async throws {
+        let (a0, _, _) = try twoMacs()
+        let failing = Box(true)
+        var core = FolderCore.real(a0.store)
+        let put = core.put
+        core.put = { file, into, copyID, expect in
+            if failing.value {
+                // A full folder: the attempt stirs it, as the core's own
+                // partial file does, and then fails.
+                let partial = URL(fileURLWithPath: into).appendingPathComponent(".heracles-test-\(UUID().uuidString).partial")
+                try Data("half a library".utf8).write(to: partial)
+                try? FileManager.default.removeItem(at: partial)
+                throw CoreError.Io(message: "No space left on the folder's disk.")
+            }
+            return try put(file, into, copyID, expect)
+        }
+        // No tick, and no round after a change: only the watcher could start one.
+        let a = a0.timed(afterAChange: .seconds(3600), every: .seconds(3600), core: core)
+        a.sync.watcherGathers = .milliseconds(100)
+        a.sync.start()
+        defer { a.sync.stopWatching() }
+        let failed = await wait {
+            if case .unreachable = a.sync.state { return true }
+            return false
+        }
+        #expect(failed)
+
+        try await Task.sleep(for: Self.quiet)
+
+        #expect(a.sync.roundsRun <= 3)
+        failing.value = false
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        let recovered = await wait { isUpToDate(a) }
+        #expect(recovered)
     }
 }
 
